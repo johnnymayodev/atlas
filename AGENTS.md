@@ -1,0 +1,54 @@
+# AGENTS.md
+
+Atlas is a LAN-only web app that shows the state of the Proxmox containers on
+the user's homelab host, checks their Docker apps for new images, and updates
+them with one click. It runs in CT 111 (192.168.1.111) as a Docker Compose
+service and is **never** exposed to the internet.
+
+## Commands
+
+| Task | Command |
+|---|---|
+| Install deps | `bun install` |
+| Dev (API on :8080, Vite on :5173 with `/api` proxied) | `bun run dev` |
+| Typecheck | `bun run typecheck` |
+| Tests | `bun test` |
+| Build web assets | `bun run build` |
+| Run production build locally | `bun run build && bun run start` |
+| New DB migration after editing `server/src/db/schema.ts` | `bun run db:generate` |
+| Build the image | `docker build -t atlas:dev .` |
+
+Before a commit, run `bun run typecheck && bun test && bun run build`.
+
+## Layout
+
+- `server/src/`: Hono app on `Bun.serve`. `app.ts` builds the routes,
+  `main.ts` starts the server, `config.ts` reads env vars, `db/` holds the
+  Drizzle schema and client (`bun:sqlite`).
+- `drizzle/`: generated SQL migrations. They run at startup. Don't edit them by hand.
+- `web/`: Vite + React + Tailwind v4 + shadcn/ui on Base UI (`@base-ui/react`).
+  `web/src/components/ui/` holds shadcn-style components.
+- `deploy/docker-compose.yml`: the file that goes in `/root` of CT 111.
+- `docs/`: how Atlas works. Update it in the same change when behavior changes.
+
+## Rules
+
+- **Never add an endpoint that runs arbitrary commands or shells.** Atlas
+  reaches the host only through the Proxmox API token and the forced-command
+  SSH key (`atlas-ctl` verbs). See `docs/security.md`.
+- Never mount `/var/run/docker.sock` into the Atlas container.
+- Never log secrets (API token, password hash, session key, SSH key).
+- Atlas never edits a CT's `.env` or compose files and never runs
+  `docker system prune`, `volume prune` or `image prune -a`.
+- Dark mode is true black with white text. Follow the system color scheme. No
+  looping animations or spinners.
+- Ask before adding a dependency.
+
+## Env vars
+
+| Var | Default | Meaning |
+|---|---|---|
+| `ATLAS_PORT` | `8080` | Port inside the container |
+| `ATLAS_DATA_DIR` | `./.data` (image: `/data`) | SQLite DB, later TLS and SSH files |
+| `ATLAS_WEB_DIST` | `web/dist` | Built web assets (production only) |
+| `NODE_ENV` | unset (image: `production`) | `production` serves the web app |
