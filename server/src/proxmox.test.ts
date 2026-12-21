@@ -9,7 +9,17 @@ import {
   ProxmoxError,
   type ProxmoxOptions,
 } from "./proxmox";
-import { LXC_LIST, STATUS_107, STOPPED_CT, TASK_DONE, TASK_FAILED, TASK_RUNNING } from "./proxmox.fixtures";
+import {
+  CONFIG_107,
+  LOCAL_LVM_STATUS,
+  LXC_LIST,
+  NODE_STATUS,
+  STATUS_107,
+  STOPPED_CT,
+  TASK_DONE,
+  TASK_FAILED,
+  TASK_RUNNING,
+} from "./proxmox.fixtures";
 
 const SECRET = "0b5f4a3e-9c2d-4e1f-8a7b-6c5d4e3f2a1b";
 const CA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
@@ -147,6 +157,45 @@ describe("reading CTs", () => {
       await rejects(() => c.ctStatus(id));
     }
     expect(calls).toEqual([]);
+  });
+});
+
+describe("host and CT details for the overview", () => {
+  test("node status (recorded)", async () => {
+    const { c } = client({ "GET /nodes/pve/status": data(NODE_STATUS) });
+    expect(await c.nodeStatus()).toEqual({
+      cpu: 0,
+      cpus: 32,
+      cpuModel: "Intel(R) Xeon(R) CPU E5-2683 v4 @ 2.10GHz",
+      memUsed: 13438316544,
+      memTotal: 67329495040,
+      uptime: 1915337,
+      pveVersion: "pve-manager/9.2.32/60a22e26e411402f",
+    });
+  });
+
+  test("local-lvm usage (recorded)", async () => {
+    const { c } = client({ "GET /nodes/pve/storage/local-lvm/status": data(LOCAL_LVM_STATUS) });
+    expect(await c.storageStatus("local-lvm")).toEqual({
+      storage: "local-lvm",
+      used: 61566124818,
+      total: 343177953280,
+      avail: 281611828462,
+      active: true,
+    });
+    await rejects(() => c.storageStatus("../x"));
+  });
+
+  test("CT IP from net0 (recorded)", async () => {
+    const { c } = client({ "GET /nodes/pve/lxc/107/config": data(CONFIG_107) });
+    expect(await c.ctIp(107)).toBe("192.168.1.107");
+  });
+
+  test("a DHCP CT has no fixed IP", async () => {
+    const { c } = client({
+      "GET /nodes/pve/lxc/107/config": data({ ...CONFIG_107, net0: "name=eth0,bridge=vmbr0,ip=dhcp,type=veth" }),
+    });
+    expect(await c.ctIp(107)).toBeNull();
   });
 });
 

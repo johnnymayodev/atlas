@@ -18,6 +18,15 @@ if CT 111 itself is breached.
   `update`, `status`, `log`, `rollback`, `finalize`) and only CT IDs listed in
   the root-owned `/etc/atlas/cts.conf` on the host. Atlas can't add CTs or
   change what a recipe runs.
+- **SSH client** (`server/src/atlas-ctl.ts`, the `ssh2` package). The host
+  key is pinned: `ATLAS_SSH_HOST_KEY` (default: the host's ed25519 key,
+  `SHA256:ak2D…3Bg`) is compared on every connection, and a mismatch stops
+  the connection before the key is offered. (ssh2 accepts any host key when no
+  `hostVerifier` is set, so one is always set.) No password or
+  keyboard-interactive login. Each call opens a new connection with a fixed
+  command line (`<verb>` or `<verb> <id>`), a timeout and an 8 MiB output cap.
+  The private key is read from `/data/ssh/id_ed25519` and never logged or put
+  in an error message.
 - **What `atlas-ctl` accepts.** Over SSH it reads only
   `SSH_ORIGINAL_COMMAND`, which must match
   `^(inventory|update|status|log|rollback|finalize)( [1-9][0-9]{0,8})?$`.
@@ -68,7 +77,7 @@ if CT 111 itself is breached.
   CT 111, like the Proxmox UI. Without the files Atlas serves plain HTTP (dev).
 - **Secrets** (API token secret, password hash) live in
   `/root/atlas.env` on CT 111 (mode 600), loaded with `env_file`. The SSH key
-  and TLS cert live in `/var/lib/atlas`. Never in the repo, the image or logs.
+  (`/var/lib/atlas/ssh/id_ed25519`) and TLS cert live in `/var/lib/atlas`. Never in the repo, the image or logs.
   The password hash must stay single-quoted in `atlas.env`: compose expands
   `$` in unquoted `env_file` values, which mangles an argon2 hash. Atlas
   refuses to start with a hash that isn't argon2id and doesn't echo it.

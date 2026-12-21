@@ -44,6 +44,19 @@ export type TaskStatus = {
   ok: boolean;
 };
 
+export type NodeStatus = {
+  /** CPU load, 0..1 across all threads. */
+  cpu: number;
+  cpus: number;
+  cpuModel: string;
+  memUsed: number;
+  memTotal: number;
+  uptime: number;
+  pveVersion: string;
+};
+
+export type StorageStatus = { storage: string; used: number; total: number; avail: number; active: boolean };
+
 export type ProxmoxOptions = {
   /** e.g. `https://192.168.1.99:8006`. Must be https. */
   baseUrl: string;
@@ -81,6 +94,7 @@ export class PowerGuardError extends Error {
   }
 }
 
+const STORAGE_RE = /^[A-Za-z][A-Za-z0-9._-]{0,62}$/;
 const VMID_RE = /^[1-9][0-9]{2,8}$/;
 const NODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
 const TOKEN_ID_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$/;
@@ -263,7 +277,37 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     }
   }
 
-  return { listCts, ctStatus, power, taskStatus, waitForTask };
+  /** Host CPU, memory and uptime (Sys.Audit). */
+  async function nodeStatus(): Promise<NodeStatus> {
+    const r = ((await call("GET", `/nodes/${node}/status`)) ?? {}) as Record<string, unknown>;
+    const cpuinfo = (r.cpuinfo ?? {}) as Record<string, unknown>;
+    const memory = (r.memory ?? {}) as Record<string, unknown>;
+    return {
+      cpu: num(r.cpu),
+      cpus: num(cpuinfo.cpus),
+      cpuModel: str(cpuinfo.model),
+      memUsed: num(memory.used),
+      memTotal: num(memory.total),
+      uptime: num(r.uptime),
+      pveVersion: str(r.pveversion),
+    };
+  }
+
+  /** Usage of one storage, e.g. `local-lvm` (Datastore.Audit). */
+  async function storageStatus(storage: string): Promise<StorageStatus> {
+    if (!STORAGE_RE.test(storage)) throw new Error("bad storage name");
+    const r = ((await call("GET", `/nodes/${node}/storage/${storage}/status`)) ?? {}) as Record<string, unknown>;
+    return { storage, used: num(r.used), total: num(r.total), avail: num(r.avail), active: r.active === 1 };
+  }
+
+  /** The CT's IPv4 address from its `net0` config, or null (DHCP, or none). */
+  async function ctIp(vmid: number): Promise<string | null> {
+    const r = ((await call("GET", `/nodes/${node}/lxc/${checkVmid(vmid)}/config`)) ?? {}) as Record<string, unknown>;
+    const m = str(r.net0).match(/(?:^|,)ip=(\d{1,3}(?:\.\d{1,3}){3})(?:\/\d+)?(?:,|$)/);
+    return m?.[1] ?? null;
+  }
+
+  return { listCts, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, ctIp };
 }
 
 export type ProxmoxClient = ReturnType<typeof createProxmoxClient>;

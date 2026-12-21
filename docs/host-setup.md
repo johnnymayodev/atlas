@@ -13,9 +13,13 @@ Outline:
    (root, 755) and `host/cts.conf.example` as `/etc/atlas/cts.conf` (root,
    644), and add the restricted SSH key. atlas-ctl creates
    `/var/lib/atlas-ctl` and `/var/log/atlas` itself.
-5. **CT 111**: `mkdir -p /var/lib/atlas && chown 1000:1000 /var/lib/atlas`,
+5. **CT 111**: `mkdir -p /var/lib/atlas/ssh`,
    copy the host's `/etc/pve/pve-root-ca.pem` to
-   `/var/lib/atlas/pve-root-ca.pem`, and create the SSH key there.
+   `/var/lib/atlas/pve-root-ca.pem`, and create the SSH key with
+   `ssh-keygen -t ed25519 -N "" -f /var/lib/atlas/ssh/id_ed25519`, then
+   `chown -R 1000:1000 /var/lib/atlas` (the key stays mode 600). Its `.pub` goes in the host's
+   `authorized_keys` line from step 4. The host key needs no `known_hosts`:
+   Atlas pins it with `ATLAS_SSH_HOST_KEY` (the default is the host's key).
 6. **CT 111**: make the self-signed HTTPS cert in `/var/lib/atlas/tls/`
    (`cert.pem`, `key.pem`, readable by uid 1000) with `openssl`, with
    `subjectAltName=IP:192.168.1.111`.

@@ -4,8 +4,15 @@ import { join } from "node:path";
 import { installAuth } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
+import { createOps, type Services } from "./ops";
+import { installRoutes } from "./routes";
+import { buildServices } from "./services";
 
-export function createApp(config: Config, db: Db, opts: { now?: () => number } = {}) {
+export function createApp(
+  config: Config,
+  db: Db,
+  opts: { now?: () => number; services?: Services } = {},
+) {
   const app = new Hono();
 
   // Before every route: the same-origin check and the session check.
@@ -15,6 +22,8 @@ export function createApp(config: Config, db: Db, opts: { now?: () => number } =
     db.$client.query("SELECT 1").get();
     return c.json({ ok: true });
   });
+
+  installRoutes(app, createOps(db, opts.services ?? buildServices(config), { now: opts.now }));
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

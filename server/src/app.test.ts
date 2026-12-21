@@ -61,6 +61,13 @@ describe("config", () => {
       tokenSecret: null,
       caPath: "/data/pve-root-ca.pem",
     });
+    expect(c.ssh).toEqual({
+      host: "192.168.1.99",
+      port: 22,
+      user: "root",
+      keyPath: "/data/ssh/id_ed25519",
+      hostKey: "SHA256:ak2DpNvpQgiVfLAVhrBgQpmwSq5jIOFC8Z3kcOfq3Bg",
+    });
   });
 
   test("rejects a bad port", () => {

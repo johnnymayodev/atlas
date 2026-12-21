@@ -61,3 +61,6 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 | `ATLAS_PVE_TOKEN_ID` | `atlas@pve!app` | API token ID |
 | `ATLAS_PVE_TOKEN_SECRET` | unset | API token secret (secret: `/root/atlas.env`) |
 | `ATLAS_PVE_CA` | `<data dir>/pve-root-ca.pem` | Proxmox cluster CA used to verify the API's cert |
+| `ATLAS_SSH_HOST` / `ATLAS_SSH_PORT` / `ATLAS_SSH_USER` | `192.168.1.99` / `22` / `root` | Where atlas-ctl runs |
+| `ATLAS_SSH_KEY` | `<data dir>/ssh/id_ed25519` | Private key forced to atlas-ctl (secret) |
+| `ATLAS_SSH_HOST_KEY` | `SHA256:ak2DpNvpQgiVfLAVhrBgQpmwSq5jIOFC8Z3kcOfq3Bg` | Pinned host key fingerprint |

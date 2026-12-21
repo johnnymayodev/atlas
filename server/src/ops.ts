@@ -1,0 +1,435 @@
+// What the API does: joins live Proxmox data with what atlas-ctl and the
+// registry checker last said (kept in SQLite), and records every action in
+// `events`. Routes (routes.ts) are thin wrappers around these functions.
+import { desc, eq, inArray, notInArray } from "drizzle-orm";
+import type { AtlasCtl, ContainerLine, CtLine, CtStatus, Job, RestorePoint } from "./atlas-ctl";
+import type { Db } from "./db/client";
+import { events, imageChecks, managedCts } from "./db/schema";
+import { OUTAGE_WARNINGS, type PowerAction, type ProxmoxClient, SELF_CT, type TaskStatus } from "./proxmox";
+import type { CheckStatus, RegistryClient } from "./registry";
+
+/** A service isn't set up yet (missing secret or file). Routes answer 503. */
+export class NotConfiguredError extends Error {
+  override name = "NotConfiguredError";
+}
+
+export type Services = {
+  proxmox: ProxmoxClient | NotConfiguredError;
+  atlasCtl: AtlasCtl | NotConfiguredError;
+  /** A fresh registry client per check run (it caches per run). */
+  registry: () => RegistryClient;
+};
+
+export type ImageView = {
+  container: string;
+  image: string;
+  imageId: string;
+  state: string;
+  health: string | null;
+  status: CheckStatus;
+  remoteDigest: string | null;
+  reason: string | null;
+};
+
+export type CtView = {
+  id: number;
+  name: string;
+  ip: string | null;
+  /** From Proxmox; null when Proxmox couldn't be read. */
+  status: string | null;
+  cpu: number | null;
+  cpus: number | null;
+  mem: number | null;
+  maxmem: number | null;
+  disk: number | null;
+  maxdisk: number | null;
+  uptime: number | null;
+  /** Atlas's own CT: no shutdown, stop or reboot from here. */
+  self: boolean;
+  /** Set for CTs whose stop/shutdown/reboot needs a second confirm. */
+  outageWarning: string | null;
+  /** Null when the CT isn't in /etc/atlas/cts.conf. */
+  managed: {
+    recipe: string;
+    freeBytes: number | null;
+    restore: RestorePoint | null;
+    job: Job | null;
+    images: ImageView[];
+    /** Containers whose image has an update. */
+    updates: number;
+  } | null;
+};
+
+export type EventView = { id: number; ct: number; kind: string; message: string; at: number };
+
+export type Overview = {
+  host: {
+    cpu: number;
+    cpus: number;
+    cpuModel: string;
+    memUsed: number;
+    memTotal: number;
+    uptime: number;
+    pveVersion: string;
+    storage: { name: string; used: number; total: number } | null;
+  } | null;
+  cts: CtView[];
+  /** Why host or CT data from Proxmox is missing, if it is. */
+  proxmoxError: string | null;
+  /** Last Check now, ms. */
+  lastCheck: number | null;
+  events: EventView[];
+};
+
+/** Job statuses after which the job is over (see docs/update-flow.md). */
+const DONE = new Set(["healthy", "failed", "up-to-date", "error", "rolled-back", "rollback-failed", "interrupted"]);
+const IP_TTL_MS = 10 * 60 * 1000;
+
+function need<T>(service: T | NotConfiguredError): T {
+  if (service instanceof NotConfiguredError) throw service;
+  return service;
+}
+
+function resultMessage(job: Job): string {
+  const msg = job.message ? `: ${job.message}` : "";
+  if (job.kind === "rollback") {
+    return job.status === "rolled-back" ? "Rolled back; restore point deleted." : `Rollback ${job.status}${msg}`;
+  }
+  switch (job.status) {
+    case "healthy":
+      return "Update healthy. Restore point waiting: keep or roll back.";
+    case "up-to-date":
+      return "Update found no new images; restore point dropped.";
+    default:
+      return `Update ${job.status}${msg}`;
+  }
+}
+
+export function createOps(db: Db, services: Services, opts: { now?: () => number } = {}) {
+  const now = opts.now ?? Date.now;
+  const ipCache = new Map<number, { ip: string | null; at: number }>();
+  let checking: Promise<Overview> | null = null;
+  const background = new Set<Promise<unknown>>();
+
+  function logEvent(ct: number, kind: string, message: string) {
+    db.insert(events).values({ ctId: ct, kind, message, at: new Date(now()) }).run();
+  }
+
+  function recentEvents(limit: number, ct?: number): EventView[] {
+    const q = db.select().from(events);
+    const rows = (ct === undefined ? q : q.where(inArray(events.ctId, [ct, 0])))
+      .orderBy(desc(events.at), desc(events.id))
+      .limit(limit)
+      .all();
+    return rows.map((r) => ({ id: r.id, ct: r.ctId, kind: r.kind, message: r.message, at: r.at.getTime() }));
+  }
+
+  /** Write atlas-ctl's view of one CT (from inventory or status) to managed_cts. */
+  function saveCt(ct: number, fields: { recipe?: string; state?: string; freeBytes?: number | null }, status?: CtStatus) {
+    const existing = db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get();
+    const restore = status ? status.restore : undefined;
+    const job = status ? status.job : undefined;
+    const row = {
+      ctId: ct,
+      recipe: fields.recipe ?? existing?.recipe ?? "",
+      state: fields.state ?? existing?.state ?? "unknown",
+      freeBytes: fields.freeBytes !== undefined ? fields.freeBytes : (existing?.freeBytes ?? null),
+      ...(restore !== undefined && {
+        restoreKind: restore?.kind ?? null,
+        restoreName: restore?.name ?? null,
+        restoreCreated: restore?.created ?? null,
+      }),
+      ...(job !== undefined && {
+        jobKind: job?.kind ?? null,
+        jobStatus: job?.status ?? null,
+        jobStarted: job?.started ?? null,
+        jobFinished: job?.finished ?? null,
+        jobMessage: job?.message ?? null,
+        jobResolution: job?.resolution ?? null,
+      }),
+      seenAt: new Date(now()),
+    };
+    db.insert(managedCts).values(row).onConflictDoUpdate({ target: managedCts.ctId, set: row }).run();
+  }
+
+  /** Check every container's image and store the results for the given CTs. */
+  async function storeChecks(cts: CtLine[], containers: ContainerLine[], onlyCt?: number) {
+    const registry = services.registry();
+    const results = await Promise.all(
+      containers.map(async (c) => ({
+        c,
+        r: await registry.check(c.image, { repoDigests: c.repo_digests, imageId: c.image_id }),
+      })),
+    );
+    const at = new Date(now());
+    db.transaction((tx) => {
+      for (const ct of cts) {
+        const row = {
+          ctId: ct.ct,
+          recipe: ct.recipe,
+          state: ct.state,
+          freeBytes: ct.free_bytes,
+          restoreKind: ct.restore?.kind ?? null,
+          restoreName: ct.restore?.name ?? null,
+          restoreCreated: ct.restore?.created ?? null,
+          seenAt: at,
+        };
+        tx.insert(managedCts).values(row).onConflictDoUpdate({ target: managedCts.ctId, set: row }).run();
+      }
+      if (onlyCt === undefined) {
+        // CTs removed from cts.conf drop out of the managed list.
+        const ids = cts.map((c) => c.ct);
+        tx.delete(managedCts).where(ids.length ? notInArray(managedCts.ctId, ids) : undefined).run();
+        tx.delete(imageChecks).run();
+      } else {
+        tx.delete(imageChecks).where(eq(imageChecks.ctId, onlyCt)).run();
+      }
+      for (const { c, r } of results) {
+        tx.insert(imageChecks)
+          .values({
+            ctId: c.ct,
+            container: c.name,
+            image: c.image,
+            imageId: c.image_id,
+            containerState: c.state,
+            health: c.health,
+            status: r.status,
+            remoteDigest: r.remoteDigest,
+            reason: r.reason,
+            checkedAt: at,
+          })
+          .run();
+      }
+    });
+    return results;
+  }
+
+  /** Check now: inventory over SSH, then the registry for every image. One run at a time. */
+  function check(): Promise<Overview> {
+    if (!checking) {
+      checking = (async () => {
+        const ctl = need(services.atlasCtl);
+        const inv = await ctl.inventory();
+        const results = await storeChecks(inv.cts, inv.containers);
+        const updates = results.filter((x) => x.r.status === "update").length;
+        const unknown = results.filter((x) => x.r.status === "unknown").length;
+        const parts = [`${updates} update${updates === 1 ? "" : "s"} available`];
+        if (unknown) parts.push(`${unknown} couldn't be checked`);
+        logEvent(0, "check", `Checked ${inv.cts.length} CTs: ${parts.join(", ")}.`);
+        return overview();
+      })().finally(() => {
+        checking = null;
+      });
+    }
+    return checking;
+  }
+
+  /** Re-check one CT after a job changed its images. */
+  async function refreshCt(ct: number) {
+    const inv = await need(services.atlasCtl).inventory();
+    await storeChecks(
+      inv.cts.filter((c) => c.ct === ct),
+      inv.containers.filter((c) => c.ct === ct),
+      ct,
+    );
+  }
+
+  function inBackground(p: Promise<unknown>) {
+    const tracked = p
+      .catch((err: Error) => console.error(`background refresh failed: ${err.message}`))
+      .finally(() => background.delete(tracked));
+    background.add(tracked);
+  }
+
+  /** atlas-ctl status for one CT; records it, and logs a finished job's result once. */
+  async function jobStatus(ct: number): Promise<CtStatus> {
+    const status = await need(services.atlasCtl).status(ct);
+    const before = db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get();
+    saveCt(ct, {}, status);
+    const job = status.job;
+    if (job && DONE.has(job.status) && job.started !== null && before?.jobLoggedStarted !== job.started) {
+      db.update(managedCts).set({ jobLoggedStarted: job.started }).where(eq(managedCts.ctId, ct)).run();
+      logEvent(ct, job.kind, resultMessage(job));
+      if (job.status !== "up-to-date" && job.status !== "error") inBackground(refreshCt(ct));
+    }
+    return status;
+  }
+
+  async function ips(ids: number[]): Promise<Map<number, string | null>> {
+    const px = services.proxmox;
+    const out = new Map<number, string | null>();
+    await Promise.all(
+      ids.map(async (id) => {
+        const cached = ipCache.get(id);
+        if (cached && now() - cached.at < IP_TTL_MS) return out.set(id, cached.ip);
+        if (px instanceof NotConfiguredError) return out.set(id, null);
+        try {
+          const ip = await px.ctIp(id);
+          ipCache.set(id, { ip, at: now() });
+          out.set(id, ip);
+        } catch {
+          out.set(id, null);
+        }
+      }),
+    );
+    return out;
+  }
+
+  function managedViews(ids?: number[]) {
+    const rows = ids
+      ? db.select().from(managedCts).where(inArray(managedCts.ctId, ids)).all()
+      : db.select().from(managedCts).all();
+    const checks = db.select().from(imageChecks).all();
+    const map = new Map<number, NonNullable<CtView["managed"]>>();
+    for (const r of rows) {
+      const images = checks
+        .filter((c) => c.ctId === r.ctId)
+        .map((c) => ({
+          container: c.container,
+          image: c.image,
+          imageId: c.imageId,
+          state: c.containerState,
+          health: c.health,
+          status: c.status as CheckStatus,
+          remoteDigest: c.remoteDigest,
+          reason: c.reason,
+        }))
+        .sort((a, b) => a.container.localeCompare(b.container));
+      map.set(r.ctId, {
+        recipe: r.recipe,
+        freeBytes: r.freeBytes,
+        restore:
+          r.restoreKind === "snapshot" || r.restoreKind === "vzdump"
+            ? { kind: r.restoreKind, name: r.restoreName ?? "", created: r.restoreCreated }
+            : null,
+        job:
+          r.jobKind === "update" || r.jobKind === "rollback"
+            ? {
+                kind: r.jobKind,
+                status: r.jobStatus ?? "unknown",
+                started: r.jobStarted,
+                finished: r.jobFinished,
+                message: r.jobMessage ?? "",
+                resolution:
+                  r.jobResolution === "kept" || r.jobResolution === "rolled-back" ? r.jobResolution : null,
+              }
+            : null,
+        images,
+        updates: images.filter((i) => i.status === "update").length,
+      });
+    }
+    return map;
+  }
+
+  async function overview(): Promise<Overview> {
+    const px = services.proxmox;
+    let proxmoxError: string | null = px instanceof NotConfiguredError ? px.message : null;
+    let list: Awaited<ReturnType<ProxmoxClient["listCts"]>> = [];
+    let host: Overview["host"] = null;
+    if (!(px instanceof NotConfiguredError)) {
+      try {
+        const [cts, node, storage] = await Promise.all([
+          px.listCts(),
+          px.nodeStatus(),
+          px.storageStatus("local-lvm").catch(() => null),
+        ]);
+        list = cts;
+        host = {
+          ...node,
+          storage: storage ? { name: storage.storage, used: storage.used, total: storage.total } : null,
+        };
+      } catch (err) {
+        proxmoxError = (err as Error).message;
+      }
+    }
+    const managed = managedViews();
+    const ids = [...new Set([...list.map((c) => c.vmid), ...managed.keys()])].sort((a, b) => a - b);
+    const ipMap = await ips(ids);
+    const cts: CtView[] = ids.map((id) => {
+      const p = list.find((c) => c.vmid === id);
+      return {
+        id,
+        name: p?.name ?? "",
+        ip: ipMap.get(id) ?? null,
+        status: p?.status ?? null,
+        cpu: p?.cpu ?? null,
+        cpus: p?.cpus ?? null,
+        mem: p?.mem ?? null,
+        maxmem: p?.maxmem ?? null,
+        disk: p?.disk ?? null,
+        maxdisk: p?.maxdisk ?? null,
+        uptime: p?.uptime ?? null,
+        self: id === SELF_CT,
+        outageWarning: OUTAGE_WARNINGS[id] ?? null,
+        managed: managed.get(id) ?? null,
+      };
+    });
+    const last = db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get();
+    return { host, cts, proxmoxError, lastCheck: last?.at.getTime() ?? null, events: recentEvents(20) };
+  }
+
+  /** One CT, with fresh atlas-ctl status when it's managed. */
+  async function ctDetail(ct: number) {
+    const isManaged = db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get() !== undefined;
+    if (isManaged && !(services.atlasCtl instanceof NotConfiguredError)) {
+      try {
+        await jobStatus(ct);
+      } catch {
+        // Show what's stored; the UI's job panel reports live errors.
+      }
+    }
+    const all = await overview();
+    const view = all.cts.find((c) => c.id === ct);
+    if (!view) return null;
+    return { ct: view, events: recentEvents(50, ct), proxmoxError: all.proxmoxError };
+  }
+
+  async function startUpdate(ct: number) {
+    const started = await need(services.atlasCtl).update(ct);
+    logEvent(ct, "update", "Update started.");
+    await jobStatus(ct).catch(() => undefined);
+    return started;
+  }
+
+  async function rollback(ct: number) {
+    const started = await need(services.atlasCtl).rollback(ct);
+    logEvent(ct, "rollback", "Rollback started.");
+    await jobStatus(ct).catch(() => undefined);
+    return started;
+  }
+
+  async function finalize(ct: number) {
+    await need(services.atlasCtl).finalize(ct);
+    logEvent(ct, "finalize", "Kept the update; restore point deleted.");
+    await jobStatus(ct).catch(() => undefined);
+  }
+
+  async function power(ct: number, action: PowerAction, confirmOutage: boolean): Promise<string> {
+    const upid = await need(services.proxmox).power(ct, action, { confirmOutage });
+    logEvent(ct, "power", `${action[0]!.toUpperCase()}${action.slice(1)} requested.`);
+    return upid;
+  }
+
+  async function task(upid: string): Promise<TaskStatus> {
+    return need(services.proxmox).taskStatus(upid);
+  }
+
+  return {
+    overview,
+    check,
+    ctDetail,
+    jobStatus,
+    log: (ct: number) => need(services.atlasCtl).log(ct),
+    startUpdate,
+    rollback,
+    finalize,
+    power,
+    task,
+    events: (limit: number, ct?: number) => recentEvents(limit, ct),
+    isManaged: (ct: number) => db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get() !== undefined,
+    /** For tests: wait for background refreshes. */
+    idle: () => Promise.all([...background]),
+  };
+}
+
+export type Ops = ReturnType<typeof createOps>;

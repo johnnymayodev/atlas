@@ -1,0 +1,122 @@
+// The /api routes the UI uses. All of them sit behind the session check and
+// the same-origin check (auth.ts). None runs a command of the caller's
+// choosing: atlas-ctl gets a fixed verb and a numeric CT ID, Proxmox gets a
+// fixed power action. See docs/api.md.
+import type { Context, Hono } from "hono";
+import { AtlasCtlError } from "./atlas-ctl";
+import { NotConfiguredError, type Ops } from "./ops";
+import { POWER_ACTIONS, PowerGuardError, type PowerAction, ProxmoxError } from "./proxmox";
+
+const ID_RE = /^[1-9][0-9]{2,8}$/;
+const UPID_RE = /^UPID:[A-Za-z0-9.:!@_-]+$/;
+
+/** Turn service errors into JSON with a fitting status. Anything else is a 500 without details. */
+function fail(c: Context, err: unknown) {
+  if (err instanceof NotConfiguredError) return c.json({ error: err.message }, 503);
+  if (err instanceof PowerGuardError) return c.json({ error: err.message, code: err.code }, 409);
+  if (err instanceof AtlasCtlError) {
+    const status = err.kind === "refused" ? 409 : err.kind === "usage" ? 400 : 502;
+    return c.json({ error: err.message, kind: err.kind }, status);
+  }
+  if (err instanceof ProxmoxError) return c.json({ error: err.message }, 502);
+  console.error(`unexpected error on ${c.req.method} ${c.req.path}: ${(err as Error)?.message ?? err}`);
+  return c.json({ error: "internal error" }, 500);
+}
+
+function ctId(c: Context): number | null {
+  const id = c.req.param("id") ?? "";
+  return ID_RE.test(id) ? Number(id) : null;
+}
+
+export function installRoutes(app: Hono, ops: Ops) {
+  const guard =
+    (handler: (c: Context, id: number) => Promise<Response>, opts: { managed?: boolean } = {}) =>
+    async (c: Context) => {
+      const id = ctId(c);
+      if (id === null) return c.json({ error: "bad CT id" }, 400);
+      if (opts.managed && !ops.isManaged(id)) {
+        return c.json({ error: `CT ${id} isn't managed by Atlas (not in /etc/atlas/cts.conf, or no Check now yet)` }, 404);
+      }
+      try {
+        return await handler(c, id);
+      } catch (err) {
+        return fail(c, err);
+      }
+    };
+
+  app.get("/api/overview", async (c) => {
+    try {
+      return c.json(await ops.overview());
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
+  app.post("/api/check", async (c) => {
+    try {
+      return c.json(await ops.check());
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
+  app.get("/api/events", (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 500);
+    const ct = c.req.query("ct");
+    if (ct !== undefined && !ID_RE.test(ct)) return c.json({ error: "bad CT id" }, 400);
+    return c.json({ events: ops.events(limit, ct === undefined ? undefined : Number(ct)) });
+  });
+
+  app.get(
+    "/api/cts/:id",
+    guard(async (c, id) => {
+      const detail = await ops.ctDetail(id);
+      return detail ? c.json(detail) : c.json({ error: `no CT ${id}` }, 404);
+    }),
+  );
+
+  app.get("/api/cts/:id/job", guard(async (c, id) => c.json(await ops.jobStatus(id)), { managed: true }));
+
+  app.get(
+    "/api/cts/:id/log",
+    guard(async (c, id) => c.text(await ops.log(id), 200, { "Cache-Control": "no-store" }), { managed: true }),
+  );
+
+  app.post("/api/cts/:id/update", guard(async (c, id) => c.json(await ops.startUpdate(id), 202), { managed: true }));
+  app.post("/api/cts/:id/rollback", guard(async (c, id) => c.json(await ops.rollback(id), 202), { managed: true }));
+  app.post(
+    "/api/cts/:id/finalize",
+    guard(async (c, id) => {
+      await ops.finalize(id);
+      return c.json({ ok: true });
+    }, { managed: true }),
+  );
+
+  app.post(
+    "/api/cts/:id/power",
+    guard(async (c, id) => {
+      let body: { action?: unknown; confirmOutage?: unknown };
+      try {
+        body = (await c.req.json()) as typeof body;
+      } catch {
+        return c.json({ error: 'send JSON: {"action": "start|shutdown|stop|reboot"}' }, 400);
+      }
+      if (!POWER_ACTIONS.includes(body.action as PowerAction)) {
+        return c.json({ error: 'send JSON: {"action": "start|shutdown|stop|reboot"}' }, 400);
+      }
+      const upid = await ops.power(id, body.action as PowerAction, body.confirmOutage === true);
+      return c.json({ upid }, 202);
+    }),
+  );
+
+  app.get("/api/tasks/:upid", async (c) => {
+    const upid = c.req.param("upid");
+    if (!UPID_RE.test(upid)) return c.json({ error: "bad task id" }, 400);
+    try {
+      return c.json(await ops.task(upid));
+    } catch (err) {
+      if (err instanceof Error && err.message === "bad task ID") return c.json({ error: "bad task id" }, 400);
+      return fail(c, err);
+    }
+  });
+}

@@ -1,9 +1,10 @@
 # Update check
 
 Atlas finds new images without root and without pulling anything.
-`server/src/registry.ts` does the registry side. Wiring it to
-`atlas-ctl inventory`, storing results in SQLite and the "Check now" button
-come with the UI.
+`server/src/registry.ts` does the registry side. `POST /api/check`
+(`server/src/ops.ts`) runs `atlas-ctl inventory`, checks every image and
+stores the results in `image_checks` (see `api.md`). Only one check runs at a
+time; clicks during a check wait for it.
 
 1. **Local digests** come from `atlas-ctl inventory`: each container's image
    reference, its `repo_digests` and its `image_id`. The host uses Docker's

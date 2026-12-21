@@ -351,3 +351,58 @@ export const TASK_FAILED: Record<string, unknown> = {
   ...TASK_DONE,
   exitstatus: "startup for container '110' failed",
 };
+
+/** GET /nodes/pve/status (recorded; cpuinfo.flags shortened). */
+export const NODE_STATUS: Record<string, unknown> = {
+  "boot-info": { mode: "efi", secureboot: 0 },
+  cpu: 0,
+  cpuinfo: {
+    cores: 16,
+    cpus: 32,
+    family: "6",
+    flags: "…",
+    hvm: "1",
+    mhz: "2095.773",
+    model: "Intel(R) Xeon(R) CPU E5-2683 v4 @ 2.10GHz",
+    sockets: 1,
+    user_hz: 100,
+    vendor: "GenuineIntel",
+  },
+  idle: 60478530,
+  ksm: { shared: 0 },
+  loadavg: ["0.26", "0.28", "0.26"],
+  memory: { available: 53891178496, free: 37565747200, total: 67329495040, used: 13438316544 },
+  pveversion: "pve-manager/9.2.32/60a22e26e411402f",
+  rootfs: { avail: 85071396864, free: 90242134016, total: 100861726720, used: 10619592704 },
+  swap: { free: 7276261376, total: 8589930496, used: 1313669120 },
+  uptime: 1915337,
+  wait: 0,
+};
+
+/** GET /nodes/pve/storage/local-lvm/status (recorded). */
+export const LOCAL_LVM_STATUS: Record<string, unknown> = {
+  active: 1,
+  avail: 281611828462,
+  content: "rootdir,images",
+  enabled: 1,
+  shared: 0,
+  total: 343177953280,
+  type: "lvmthin",
+  used: 61566124818,
+};
+
+/** GET /nodes/pve/lxc/107/config (recorded). */
+export const CONFIG_107: Record<string, unknown> = {
+  arch: "amd64",
+  cores: 1,
+  digest: "29c2e8f8ba882ed8035a041bc937bfc0236ae448",
+  features: "nesting=1",
+  hostname: "ntfy",
+  memory: 512,
+  net0: "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.1.1,hwaddr=BC:24:11:53:C9:72,ip=192.168.1.107/24,type=veth",
+  onboot: 1,
+  ostype: "debian",
+  rootfs: "local-lvm:vm-107-disk-0,size=8G",
+  swap: 512,
+  unprivileged: 1,
+};

@@ -41,9 +41,20 @@ CT is mounted at `/data`. See `deploy/docker-compose.yml`.
 |---|---|
 | `events` | Activity history: CT ID, kind, message, time |
 | `sessions` | Signed-in sessions: SHA-256 of the cookie token, created, last seen |
+| `managed_cts` | What atlas-ctl last said per managed CT: recipe, free disk, restore point, job |
+| `image_checks` | The last check of each container's image: status, remote digest, reason |
 
-More tables (update-check results, restore points) arrive with
-their features.
+`events.ct_id` 0 means the whole host (a Check now).
+
+## Server modules
+
+| File | Job |
+|---|---|
+| `routes.ts` | `/api` routes, error to status mapping (see `api.md`) |
+| `ops.ts` | Joins Proxmox, atlas-ctl and the registry; writes `managed_cts`, `image_checks`, `events` |
+| `services.ts` | Builds the Proxmox and atlas-ctl clients from config, or says what's missing |
+| `atlas-ctl.ts` | SSH client for the `atlas-ctl` verbs |
+| `proxmox.ts`, `registry.ts`, `auth.ts`, `server.ts` | Proxmox API, registry checks, sign-in, HTTP/HTTPS |
 
 ## Status
 
@@ -51,4 +62,6 @@ Built: the scaffold, the host script `atlas-ctl` (`host/`, see
 `update-flow.md`) and the registry checker (`server/src/registry.ts`, see
 `update-check.md`) and the Proxmox API client (`server/src/proxmox.ts`, see
 `proxmox-api.md`), and sign-in with HTTPS (`server/src/auth.ts`,
-`server/src/server.ts`). Not built yet: the real UI.
+`server/src/server.ts`), and the `/api` routes with the atlas-ctl SSH client
+(`server/src/routes.ts`, `ops.ts`, `atlas-ctl.ts`, see `api.md`). Not built
+yet: the real UI.

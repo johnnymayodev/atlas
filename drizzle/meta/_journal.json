@@ -15,6 +15,13 @@
       "when": 1797896425029,
       "tag": "0001_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797897085919,
+      "tag": "0002_inventory",
+      "breakpoints": true
     }
   ]
 }
