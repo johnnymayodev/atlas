@@ -1,0 +1,8 @@
+#!/bin/bash
+# Test stub for systemd-run: runs the unit's command in the foreground with no
+# SSH environment, as a real transient unit would.
+set -u
+printf 'systemd-run %s\n' "$*" >>"$STUB_DIR/calls.log"
+[[ -e $STUB_DIR/fail_systemd_run ]] && { echo "stub: unit exists" >&2; exit 1; }
+while [[ ${1:-} == -* ]]; do shift; done
+exec env -u SSH_ORIGINAL_COMMAND -u SSH_CONNECTION "$@"

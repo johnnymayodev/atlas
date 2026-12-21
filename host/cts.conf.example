@@ -1,0 +1,63 @@
+# /etc/atlas/cts.conf: the CTs atlas-ctl may touch, and how to update each.
+# Root-owned, mode 644. Atlas can't change this file; only the user can.
+#
+# Format: one [<CT id>] section per CT, then "key = value" lines. "#" starts a
+# comment. A CT that isn't listed here is refused by every verb. An unknown
+# key, a bad value, a duplicate CT or a missing recipe stops atlas-ctl with
+# exit code 3, so a typo can't widen what it does.
+#
+# Keys (default in brackets):
+#   recipe          compose | kuma | cloudflared (required)
+#                     compose:     docker compose pull, then up -d --remove-orphans
+#                                  in <dir>
+#                     kuma:        docker pull <image>, then stop, rm and
+#                                  docker run uptime-kuma like /root/kuma.sh
+#                     cloudflared: docker pull <image>, then rm -f the old
+#                                  container and rerun <dir>/cloudflared.sh
+#   dir             directory in the CT with docker-compose.yml or
+#                   cloudflared.sh [/root]
+#   quiesce         yes | no: docker compose stop before the restore point,
+#                   start after it. compose only [no]
+#   min_free_gib    free GiB needed on the CT's / before an update [2]
+#   health_timeout  seconds to wait for every container to be running and
+#                   healthy [180]
+#   probe           http(s) URL that must answer 2xx/3xx before the update
+#                   counts as healthy [none]
+#   image           image for kuma / cloudflared
+#                   [louislam/uptime-kuma:2 / cloudflare/cloudflared:latest]
+#
+# CTs with a bind mount (mpN: /host/path) get a vzdump restore point instead
+# of a snapshot. atlas-ctl reads that from `pct config`; there is no key.
+
+[101]
+# cloudflared tunnel. The token stays in /root/cloudflared.sh; logs redact it.
+recipe = cloudflared
+
+[102]
+# bind mount: vzdump restore point
+recipe = compose
+quiesce = yes
+
+[103]
+recipe = compose
+
+[106]
+recipe = compose
+quiesce = yes
+
+[107]
+# ntfy has its own healthcheck
+recipe = compose
+probe = http://192.168.1.107
+
+[108]
+recipe = kuma
+probe = http://192.168.1.108
+
+[109]
+recipe = compose
+probe = http://192.168.1.109
+
+[110]
+# bind mount (mp0: /mnt/nas/git): vzdump restore point
+recipe = compose

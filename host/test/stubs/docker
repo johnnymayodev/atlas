@@ -1,0 +1,144 @@
+#!/bin/bash
+# Test stub for docker inside a CT ($STUB_CT is set by the pct stub).
+# containers: id|name|ref|image_id|state|health   tags: ref|image_id
+# pull: ref|image_id applied to tags on pull. Flags: pull_fail, after_state,
+# after_health, run_echo.
+set -u
+d="$STUB_DIR/ct${STUB_CT:?}"
+C="$d/containers"
+T="$d/tags"
+touch "$C" "$T"
+printf 'ct%s docker %s\n' "$STUB_CT" "$*" >>"$STUB_DIR/calls.log"
+
+tag_of() { awk -F'|' -v r="$1" '$1 == r { print $2 }' "$T"; }
+rewrite() { awk -F'|' -v OFS='|' "$@" "$C" >"$C.tmp" && mv "$C.tmp" "$C"; }
+
+apply_pull() { # [ref]
+  [[ -e $d/pull_fail ]] && { echo "stub: pull failed" >&2; exit 1; }
+  [[ -f $d/pull ]] || return 0
+  local ref img
+  while IFS='|' read -r ref img; do
+    [[ -n ${1:-} && $ref != "$1" ]] && continue
+    awk -F'|' -v OFS='|' -v r="$ref" '$1 != r' "$T" >"$T.tmp"
+    printf '%s|%s\n' "$ref" "$img" >>"$T.tmp"
+    mv "$T.tmp" "$T"
+  done <"$d/pull"
+}
+
+recreate_all() {
+  local state health tags
+  state=$(cat "$d/after_state" 2>/dev/null || echo running)
+  health=$(cat "$d/after_health" 2>/dev/null || echo keep)
+  tags=$(tr '\n' ' ' <"$T")
+  rewrite -v st="$state" -v he="$health" -v tags="$tags" '
+    BEGIN { n = split(tags, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "|"); m[kv[1]] = kv[2] } }
+    { if ($3 in m) $4 = m[$3]; $5 = st; if (he != "keep") $6 = he; else if ($6 != "-") $6 = "healthy"; print }'
+}
+
+print_inspect() { # fmt id
+  local line
+  line=$(awk -F'|' -v c="$2" '$1 == c || $2 == c' "$C")
+  [[ -n $line ]] || { echo "no such container $2" >&2; return 1; }
+  IFS='|' read -r cid name ref img state health <<<"$line"
+  case $1 in
+    '{{.Image}}') echo "$img" ;;
+    '{{.Config.Image}} {{.Image}}'*) echo "$ref $img $state $health" ;;
+    '{"name":'*)
+      local h=null
+      [[ $health != - ]] && h="\"$health\""
+      printf '{"name":"/%s","image":"%s","image_id":"%s","state":"%s","health":%s,"compose_project":"","compose_service":"%s"' \
+        "$name" "$ref" "$img" "$state" "$h" "$name"
+      echo
+      ;;
+    *) echo "stub docker: unknown format $1" >&2; return 1 ;;
+  esac
+}
+
+cmd=$1
+shift
+case $cmd in
+  ps)
+    filter=""
+    while (($#)); do
+      case $1 in --filter) filter=$2; shift 2 ;; *) shift ;; esac
+    done
+    case $filter in
+      "") cut -d'|' -f1 "$C" ;;
+      name=*)
+        n=${filter#name=}; n=${n#^}; n=${n%\$}
+        awk -F'|' -v n="$n" '$2 == n { print $1 }' "$C"
+        ;;
+      ancestor=*)
+        img=$(tag_of "${filter#ancestor=}")
+        awk -F'|' -v i="$img" '$4 == i { print $1 }' "$C"
+        ;;
+    esac
+    ;;
+  compose)
+    sub=$1
+    shift
+    case $sub in
+      ps) cut -d'|' -f1 "$C" ;;
+      pull) apply_pull ;;
+      up) recreate_all ;;
+      stop) rewrite '{ $5 = "exited"; print }' ;;
+      start) rewrite '{ $5 = "running"; print }' ;;
+      *) echo "stub docker compose: unexpected $sub" >&2; exit 99 ;;
+    esac
+    ;;
+  pull) apply_pull "$1" ;;
+  inspect)
+    [[ $1 == --format ]] || exit 99
+    fmt=$2
+    shift 2
+    for c in "$@"; do print_inspect "$fmt" "$c" || exit 1; done
+    ;;
+  image)
+    sub=$1
+    shift
+    case $sub in
+      inspect)
+        fmt=$2
+        ref=$3
+        if [[ $fmt == '{{.Id}}' ]]; then
+          img=$(tag_of "$ref")
+          [[ -n $img ]] || exit 1
+          echo "$img"
+        else
+          echo "[\"repo@$ref\"]"
+        fi
+        ;;
+      prune) echo "Total reclaimed space: 0B" ;;
+    esac
+    ;;
+  stop) rewrite -v c="$1" '{ if ($1 == c || $2 == c) $5 = "exited"; print }' ;;
+  rm)
+    [[ $1 == -f ]] && shift
+    for c in "$@"; do rewrite -v c="$c" '$1 != c && $2 != c'; done
+    ;;
+  run)
+    [[ -e $d/run_echo ]] && echo "docker run $*" >&2
+    name=""
+    ref=""
+    while (($#)); do
+      case $1 in
+        --name) name=$2; shift 2 ;;
+        -p | -v | --restart) shift 2 ;;
+        -*) shift ;;
+        *) ref=$1; break ;;
+      esac
+    done
+    [[ -n $name ]] && rewrite -v c="$name" '$2 != c'
+    id="c$RANDOM$RANDOM"
+    [[ -n $name ]] || name=$id
+    state=$(cat "$d/after_state" 2>/dev/null || echo running)
+    health=$(cat "$d/after_health" 2>/dev/null || echo -)
+    [[ $health == keep ]] && health=-
+    printf '%s|%s|%s|%s|%s|%s\n' "$id" "$name" "$ref" "$(tag_of "$ref")" "$state" "$health" >>"$C"
+    echo "$id"
+    ;;
+  *)
+    echo "stub docker: unexpected $cmd" >&2
+    exit 99
+    ;;
+esac

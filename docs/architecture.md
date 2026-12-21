@@ -43,5 +43,6 @@ their features.
 
 ## Status
 
-Scaffold only. Not built yet: `atlas-ctl` (see `update-flow.md`), the
-registry checker, the Proxmox client, sign-in and TLS, and the real UI.
+Built: the scaffold and the host script `atlas-ctl` (`host/`, see
+`update-flow.md`). Not built yet: the registry checker, the Proxmox client,
+sign-in and TLS, and the real UI.

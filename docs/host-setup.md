@@ -9,8 +9,10 @@ Outline:
 2. **Host**: create CT 111 `atlas` (Debian 13, unprivileged, `nesting=1`,
    192.168.1.111, `onboot=1`) and install Docker in it.
 3. **Host**: create role `AtlasOps`, user `atlas@pve` and token `atlas@pve!app`.
-4. **Host**: install `atlas-ctl` and `/etc/atlas/cts.conf`, and add the
-   restricted SSH key.
+4. **Host**: install `host/atlas-ctl` as `/usr/local/sbin/atlas-ctl`
+   (root, 755) and `host/cts.conf.example` as `/etc/atlas/cts.conf` (root,
+   644), and add the restricted SSH key. atlas-ctl creates
+   `/var/lib/atlas-ctl` and `/var/log/atlas` itself.
 5. **CT 111**: `mkdir -p /var/lib/atlas && chown 1000:1000 /var/lib/atlas`,
    create the SSH key and TLS cert there, write `/root/atlas.env` (mode 600),
    copy `deploy/docker-compose.yml` to `/root/docker-compose.yml`, then
