@@ -22,7 +22,10 @@ Browser ──HTTP(S)──▶ CT 111: Docker container "atlas" (uid 1000)
 - With `NODE_ENV=production` it also serves `web/dist`. Unknown non-API paths
   return `index.html`, so client-side routes work on reload.
 - `GET /api/health` checks the DB and answers `{ "ok": true }`. The image's
-  Docker `HEALTHCHECK` calls it.
+  Docker `HEALTHCHECK` calls it over HTTP on 8080.
+- With a cert in `/data/tls/`, the app is on HTTPS 8443 and 8080 redirects
+  (see `security.md`). `bun server/src/main.ts hash-password` prints the
+  `ATLAS_PASSWORD_HASH` line instead of starting the server.
 
 ## Deployment
 
@@ -37,8 +40,9 @@ CT is mounted at `/data`. See `deploy/docker-compose.yml`.
 | Table | Purpose |
 |---|---|
 | `events` | Activity history: CT ID, kind, message, time |
+| `sessions` | Signed-in sessions: SHA-256 of the cookie token, created, last seen |
 
-More tables (update-check results, sessions, restore points) arrive with
+More tables (update-check results, restore points) arrive with
 their features.
 
 ## Status
@@ -46,4 +50,5 @@ their features.
 Built: the scaffold, the host script `atlas-ctl` (`host/`, see
 `update-flow.md`) and the registry checker (`server/src/registry.ts`, see
 `update-check.md`) and the Proxmox API client (`server/src/proxmox.ts`, see
-`proxmox-api.md`). Not built yet: sign-in and TLS, and the real UI.
+`proxmox-api.md`), and sign-in with HTTPS (`server/src/auth.ts`,
+`server/src/server.ts`). Not built yet: the real UI.

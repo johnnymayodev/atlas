@@ -15,7 +15,14 @@ Outline:
    `/var/lib/atlas-ctl` and `/var/log/atlas` itself.
 5. **CT 111**: `mkdir -p /var/lib/atlas && chown 1000:1000 /var/lib/atlas`,
    copy the host's `/etc/pve/pve-root-ca.pem` to
-   `/var/lib/atlas/pve-root-ca.pem`, create the SSH key and TLS cert there, write `/root/atlas.env` (mode 600),
-   copy `deploy/docker-compose.yml` to `/root/docker-compose.yml`, then
-   `docker compose up -d`.
-6. **Mac**: open Atlas and sign in.
+   `/var/lib/atlas/pve-root-ca.pem`, and create the SSH key there.
+6. **CT 111**: make the self-signed HTTPS cert in `/var/lib/atlas/tls/`
+   (`cert.pem`, `key.pem`, readable by uid 1000) with `openssl`, with
+   `subjectAltName=IP:192.168.1.111`.
+7. **CT 111**: write `/root/atlas.env` (mode 600) with the
+   `ATLAS_PASSWORD_HASH='…'` line from
+   `docker run --rm -it ghcr.io/johnnymayodev/atlas:v0 bun server/src/main.ts hash-password`
+   (keep the single quotes) and `ATLAS_PVE_TOKEN_SECRET=…`.
+8. **CT 111**: copy `deploy/docker-compose.yml` to `/root/docker-compose.yml`,
+   then `docker compose up -d`.
+9. **Mac**: open `https://192.168.1.111`, accept the cert, and sign in.

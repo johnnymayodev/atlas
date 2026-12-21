@@ -15,11 +15,11 @@ describe("app", () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
-  test("unknown API paths are JSON 404s", async () => {
+  test("unknown API paths need a session first (404s are in auth.test.ts)", async () => {
     const app = createApp(loadConfig({}), openDb(":memory:"));
     const res = await app.request("/api/nope");
-    expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "not found" });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "sign in required" });
   });
 
   test("production serves the built web app and falls back to index.html", async () => {

@@ -8,3 +8,13 @@ export const events = sqliteTable("events", {
   message: text("message").notNull(),
   at: integer("at", { mode: "timestamp_ms" }).notNull(),
 });
+
+/**
+ * Signed-in sessions. `id` is the SHA-256 (hex) of the cookie's random token,
+ * so a leaked DB can't be replayed as a cookie.
+ */
+export const sessions = sqliteTable("sessions", {
+  id: text("id").primaryKey(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+});

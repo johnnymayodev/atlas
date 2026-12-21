@@ -48,10 +48,14 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 
 | Var | Default | Meaning |
 |---|---|---|
-| `ATLAS_PORT` | `8080` | Port inside the container |
+| `ATLAS_PORT` | `8080` | HTTP port inside the container (only redirects once HTTPS is on) |
 | `ATLAS_DATA_DIR` | `./.data` (image: `/data`) | SQLite DB, later TLS and SSH files |
 | `ATLAS_WEB_DIST` | `web/dist` | Built web assets (production only) |
 | `NODE_ENV` | unset (image: `production`) | `production` serves the web app |
+| `ATLAS_PASSWORD_HASH` | unset | argon2id hash of the admin password (secret; `bun server/src/main.ts hash-password` makes the line). Unset: sign-in disabled |
+| `ATLAS_TLS_PORT` | `8443` | HTTPS port inside the container |
+| `ATLAS_PUBLIC_HTTPS_PORT` | `443` | Port HTTP requests are redirected to |
+| `ATLAS_TLS_CERT` / `ATLAS_TLS_KEY` | `<data dir>/tls/cert.pem` / `key.pem` | HTTPS is on only when both exist |
 | `ATLAS_PVE_URL` | `https://192.168.1.99:8006` | Proxmox API |
 | `ATLAS_PVE_NODE` | `pve` | Proxmox node name |
 | `ATLAS_PVE_TOKEN_ID` | `atlas@pve!app` | API token ID |

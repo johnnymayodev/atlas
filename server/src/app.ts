@@ -1,11 +1,15 @@
 import { Hono } from "hono";
 import { serveStatic } from "hono/serve-static";
 import { join } from "node:path";
+import { installAuth } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
 
-export function createApp(config: Config, db: Db) {
+export function createApp(config: Config, db: Db, opts: { now?: () => number } = {}) {
   const app = new Hono();
+
+  // Before every route: the same-origin check and the session check.
+  installAuth(app, db, { passwordHash: config.passwordHash, production: config.production, now: opts.now });
 
   app.get("/api/health", (c) => {
     db.$client.query("SELECT 1").get();

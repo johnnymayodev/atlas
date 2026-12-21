@@ -6,7 +6,9 @@ services:
     container_name: atlas
     restart: unless-stopped
     ports:
-      - "80:8080"
+      - "80:8080"   # redirects to https (and answers the healthcheck)
+      - "443:8443"  # HTTPS, once /var/lib/atlas/tls/{cert,key}.pem exist
+    env_file: /root/atlas.env  # mode 600: ATLAS_PASSWORD_HASH, ATLAS_PVE_TOKEN_SECRET
     environment:
       - TZ=America/New_York
     volumes:

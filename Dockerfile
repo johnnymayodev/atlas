@@ -22,7 +22,7 @@ COPY --from=build /app/web/dist ./web/dist
 RUN mkdir -p /data && chown bun:bun /data
 USER bun
 VOLUME /data
-EXPOSE 8080
+EXPOSE 8080 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.ATLAS_PORT ?? 8080) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 CMD ["bun", "server/src/main.ts"]

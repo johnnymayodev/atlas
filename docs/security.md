@@ -39,11 +39,36 @@ if CT 111 itself is breached.
   changes and no secrets from other CTs.
 - **Container**: runs as uid 1000, not root. No `docker.sock` mount. Only
   `/var/lib/atlas` is writable from the CT.
-- **Sign-in** (planned): one admin password hashed with argon2id
-  (`Bun.password`). Sessions live in SQLite with an
-  `HttpOnly; Secure; SameSite=Strict` cookie and a 12 h idle timeout. Login is
-  limited to 5 tries per 15 min per IP. Every POST needs a same-origin check.
-  HTTPS uses a self-signed cert, like the Proxmox UI.
-- **Secrets** (API token secret, password hash, session key) live in
+- **Sign-in**: one admin password, stored only as an argon2id hash
+  (`Bun.password`) in `ATLAS_PASSWORD_HASH`. Without it, sign-in is disabled
+  (503). Code: `server/src/auth.ts`.
+  - Every `/api/*` path except `health`, `login`, `logout` and `session` needs
+    a session (401 otherwise).
+  - Sessions live in SQLite. The `atlas_session` cookie holds a random 256-bit
+    token; the DB stores only its SHA-256, so a copied DB can't be used as a
+    cookie. Cookie: `HttpOnly; Secure; SameSite=Strict; Path=/`. Sessions end
+    after 12 h without a request (`Max-Age` follows along). `Secure` is left
+    off only in development over plain `http://` (Safari drops Secure cookies
+    on localhost).
+  - Sign-in is limited to 5 attempts per 15 min per client IP (sliding
+    window, 429 with `Retry-After`). The attempt is counted before the
+    password check, so parallel guesses can't slip past; a correct password
+    clears the count. The count is in memory. The IP comes from the socket:
+    nothing proxies Atlas, so `X-Forwarded-For` is ignored.
+  - **Same-origin check** on every request that isn't GET, HEAD or OPTIONS,
+    JSON included: `Origin` must equal Atlas's own origin, or, if a browser
+    leaves it out, `Sec-Fetch-Site` must be `same-origin`. Anything else is a
+    403. (Hono's `csrf` middleware only checks form content types, so it
+    isn't used.) A DNS-rebinding page could pass this check, but it carries
+    no Atlas cookie, so it can only reach the rate-limited login.
+- **HTTPS**: with `/data/tls/cert.pem` and `key.pem` present, Atlas serves
+  HTTPS on 8443 (compose maps 443), and port 8080 (mapped to 80) only answers
+  `/api/health` for the Docker healthcheck and redirects everything else to
+  `https://` with a 308. The cert is self-signed, made with `openssl` in
+  CT 111, like the Proxmox UI. Without the files Atlas serves plain HTTP (dev).
+- **Secrets** (API token secret, password hash) live in
   `/root/atlas.env` on CT 111 (mode 600), loaded with `env_file`. The SSH key
   and TLS cert live in `/var/lib/atlas`. Never in the repo, the image or logs.
+  The password hash must stay single-quoted in `atlas.env`: compose expands
+  `$` in unquoted `env_file` values, which mangles an argon2 hash. Atlas
+  refuses to start with a hash that isn't argon2id and doesn't echo it.
