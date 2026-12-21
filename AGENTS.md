@@ -52,3 +52,8 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 | `ATLAS_DATA_DIR` | `./.data` (image: `/data`) | SQLite DB, later TLS and SSH files |
 | `ATLAS_WEB_DIST` | `web/dist` | Built web assets (production only) |
 | `NODE_ENV` | unset (image: `production`) | `production` serves the web app |
+| `ATLAS_PVE_URL` | `https://192.168.1.99:8006` | Proxmox API |
+| `ATLAS_PVE_NODE` | `pve` | Proxmox node name |
+| `ATLAS_PVE_TOKEN_ID` | `atlas@pve!app` | API token ID |
+| `ATLAS_PVE_TOKEN_SECRET` | unset | API token secret (secret: `/root/atlas.env`) |
+| `ATLAS_PVE_CA` | `<data dir>/pve-root-ca.pem` | Proxmox cluster CA used to verify the API's cert |

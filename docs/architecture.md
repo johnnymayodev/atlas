@@ -45,5 +45,5 @@ their features.
 
 Built: the scaffold, the host script `atlas-ctl` (`host/`, see
 `update-flow.md`) and the registry checker (`server/src/registry.ts`, see
-`update-check.md`). Not built yet: the Proxmox client, sign-in and TLS, and
-the real UI.
+`update-check.md`) and the Proxmox API client (`server/src/proxmox.ts`, see
+`proxmox-api.md`). Not built yet: sign-in and TLS, and the real UI.

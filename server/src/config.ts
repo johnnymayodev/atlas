@@ -9,6 +9,15 @@ export type Config = {
   /** Built web assets. Served only in production. */
   webDist: string;
   production: boolean;
+  proxmox: {
+    url: string;
+    node: string;
+    tokenId: string;
+    /** Secret. Never log it. Null until set in /root/atlas.env. */
+    tokenSecret: string | null;
+    /** Cluster CA PEM copied from /etc/pve/pve-root-ca.pem on the host. */
+    caPath: string;
+  };
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -23,5 +32,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     dbPath: join(dataDir, "atlas.db"),
     webDist: env.ATLAS_WEB_DIST ?? join(import.meta.dir, "../../web/dist"),
     production: env.NODE_ENV === "production",
+    proxmox: {
+      url: env.ATLAS_PVE_URL ?? "https://192.168.1.99:8006",
+      node: env.ATLAS_PVE_NODE ?? "pve",
+      tokenId: env.ATLAS_PVE_TOKEN_ID ?? "atlas@pve!app",
+      tokenSecret: env.ATLAS_PVE_TOKEN_SECRET || null,
+      caPath: env.ATLAS_PVE_CA ?? join(dataDir, "pve-root-ca.pem"),
+    },
   };
 }

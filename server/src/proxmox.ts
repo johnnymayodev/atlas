@@ -1,0 +1,269 @@
+// Proxmox VE API client: list CTs, read their status, power them on and off,
+// and follow the task a power action starts. Authenticates with the
+// privilege-separated token `atlas@pve!app` (role AtlasOps: audit and power
+// only) and verifies the host's certificate against the cluster CA.
+// See docs/proxmox-api.md.
+
+/** The CT Atlas itself runs in. Atlas never powers it off or reboots it. */
+export const SELF_CT = 111;
+
+/** CTs whose stop, shutdown or reboot needs a second confirm, and why. */
+export const OUTAGE_WARNINGS: Readonly<Record<number, string>> = {
+  101: "This cuts all public hostnames (Cloudflare tunnel).",
+};
+
+export const POWER_ACTIONS = ["start", "shutdown", "stop", "reboot"] as const;
+export type PowerAction = (typeof POWER_ACTIONS)[number];
+
+export type CtSummary = {
+  vmid: number;
+  name: string;
+  /** `running` or `stopped` (Proxmox may report others, passed through). */
+  status: string;
+  cpus: number;
+  /** CPU load, 0..cpus. */
+  cpu: number;
+  mem: number;
+  maxmem: number;
+  swap: number;
+  maxswap: number;
+  disk: number;
+  maxdisk: number;
+  /** Seconds. 0 when stopped. */
+  uptime: number;
+};
+
+export type TaskStatus = {
+  upid: string;
+  type: string;
+  /** `running` or `stopped`. */
+  status: string;
+  /** Set once stopped: `OK`, or the error Proxmox recorded. */
+  exitstatus: string | null;
+  /** True when stopped with `OK`. */
+  ok: boolean;
+};
+
+export type ProxmoxOptions = {
+  /** e.g. `https://192.168.1.99:8006`. Must be https. */
+  baseUrl: string;
+  node: string;
+  /** `user@realm!tokenname` */
+  tokenId: string;
+  tokenSecret: string;
+  /** PEM of the cluster CA (`/etc/pve/pve-root-ca.pem`). Required: no unverified TLS. */
+  ca: string;
+  /** Per request. Default 15 s. */
+  timeoutMs?: number;
+  fetch?: (input: string, init?: RequestInit & { tls?: { ca?: string } }) => Promise<Response>;
+};
+
+/** The API answered with an error, or couldn't be reached. Never contains the token. */
+export class ProxmoxError extends Error {
+  constructor(
+    message: string,
+    /** HTTP status, or 0 when the request didn't complete. */
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ProxmoxError";
+  }
+}
+
+/** A power action Atlas refuses by policy before any request is made. */
+export class PowerGuardError extends Error {
+  constructor(
+    message: string,
+    readonly code: "self" | "confirm-required",
+  ) {
+    super(message);
+    this.name = "PowerGuardError";
+  }
+}
+
+const VMID_RE = /^[1-9][0-9]{2,8}$/;
+const NODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
+const TOKEN_ID_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$/;
+const TOKEN_SECRET_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UPID_RE = /^UPID:[A-Za-z0-9.-]+:[0-9A-F]{8}:[0-9A-F]{8,16}:[0-9A-F]{8}:[a-z0-9]+:[^:\s]*:[^:\s]+:$/;
+
+function checkVmid(vmid: number): string {
+  const s = String(vmid);
+  if (!Number.isInteger(vmid) || !VMID_RE.test(s)) throw new Error(`bad CT id ${vmid}`);
+  return s;
+}
+
+/**
+ * Policy for power actions, checked before any request. `start` is always
+ * allowed. Atlas never stops, shuts down or reboots its own CT (it would cut
+ * itself off mid-request). The CTs in OUTAGE_WARNINGS need `confirmOutage`.
+ */
+export function checkPowerGuard(vmid: number, action: PowerAction, confirmOutage = false): void {
+  if (action === "start") return;
+  if (vmid === SELF_CT) {
+    throw new PowerGuardError(`Atlas runs in CT ${SELF_CT} and won't ${action} it. Use the Proxmox UI.`, "self");
+  }
+  const warning = OUTAGE_WARNINGS[vmid];
+  if (warning && !confirmOutage) throw new PowerGuardError(warning, "confirm-required");
+}
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+function toCt(raw: unknown): CtSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const vmid = typeof r.vmid === "string" ? Number(r.vmid) : r.vmid;
+  if (typeof vmid !== "number" || !Number.isInteger(vmid)) return null;
+  return {
+    vmid,
+    name: str(r.name),
+    status: str(r.status) || "unknown",
+    cpus: num(r.cpus),
+    cpu: num(r.cpu),
+    mem: num(r.mem),
+    maxmem: num(r.maxmem),
+    swap: num(r.swap),
+    maxswap: num(r.maxswap),
+    disk: num(r.disk),
+    maxdisk: num(r.maxdisk),
+    uptime: num(r.uptime),
+  };
+}
+
+export function createProxmoxClient(options: ProxmoxOptions) {
+  const base = new URL(options.baseUrl);
+  if (base.protocol !== "https:") throw new Error("Proxmox URL must be https");
+  if (!NODE_RE.test(options.node)) throw new Error("bad Proxmox node name");
+  if (!TOKEN_ID_RE.test(options.tokenId)) throw new Error("bad Proxmox token id (want user@realm!name)");
+  // The secret is never echoed, not even in this error.
+  if (!TOKEN_SECRET_RE.test(options.tokenSecret)) throw new Error("bad Proxmox token secret (want a UUID)");
+  if (!options.ca.includes("-----BEGIN CERTIFICATE-----")) throw new Error("Proxmox CA must be a PEM certificate");
+
+  const origin = base.origin;
+  const node = options.node;
+  const auth = `PVEAPIToken=${options.tokenId}=${options.tokenSecret}`;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
+
+  async function call(method: "GET" | "POST", path: string, form?: Record<string, string>): Promise<unknown> {
+    const init: RequestInit & { tls: { ca: string } } = {
+      method,
+      headers: { Authorization: auth, Accept: "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+      // Verify against the cluster CA. Bun ignores checkServerIdentity when
+      // rejectUnauthorized is false, so fingerprint pinning that way would
+      // accept any certificate; the CA keeps full chain and hostname checks.
+      tls: { ca: options.ca },
+    };
+    if (form) {
+      init.body = new URLSearchParams(form);
+    }
+    let res: Response;
+    try {
+      res = await fetchFn(`${origin}/api2/json${path}`, init);
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new ProxmoxError(`Proxmox did not answer within ${timeoutMs / 1000} s`, 0);
+      }
+      const detail = err instanceof Error && /cert|tls|ssl|altname/i.test(err.message) ? ` (${err.message})` : "";
+      throw new ProxmoxError(`cannot reach Proxmox at ${base.host}${detail}`, 0);
+    }
+
+    let body: unknown = null;
+    const text = await res.text();
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        if (res.ok) throw new ProxmoxError("Proxmox sent a response that is not JSON", res.status);
+      }
+    }
+    if (!res.ok) {
+      // pveproxy puts the reason in the status line; some errors also add
+      // `message` or per-parameter `errors` to the body.
+      const b = (body ?? {}) as { message?: unknown; errors?: unknown };
+      const parts = [res.statusText, typeof b.message === "string" ? b.message.trim() : ""];
+      if (b.errors && typeof b.errors === "object") {
+        for (const [k, v] of Object.entries(b.errors)) parts.push(`${k}: ${String(v).trim()}`);
+      }
+      const reason = [...new Set(parts.filter(Boolean))].join("; ") || "request failed";
+      const prefix = res.status === 401 ? "Proxmox rejected the API token" : `Proxmox HTTP ${res.status}`;
+      throw new ProxmoxError(`${prefix}: ${reason}`, res.status);
+    }
+    if (!body || typeof body !== "object" || !("data" in body)) {
+      throw new ProxmoxError("Proxmox sent a response without data", res.status);
+    }
+    return (body as { data: unknown }).data;
+  }
+
+  /** Every LXC on the node, sorted by ID. */
+  async function listCts(): Promise<CtSummary[]> {
+    const data = await call("GET", `/nodes/${node}/lxc`);
+    if (!Array.isArray(data)) throw new ProxmoxError("Proxmox CT list is not an array", 200);
+    return data
+      .map(toCt)
+      .filter((c): c is CtSummary => c !== null)
+      .sort((a, b) => a.vmid - b.vmid);
+  }
+
+  async function ctStatus(vmid: number): Promise<CtSummary> {
+    const data = await call("GET", `/nodes/${node}/lxc/${checkVmid(vmid)}/status/current`);
+    const ct = toCt(data);
+    if (!ct) throw new ProxmoxError(`Proxmox sent no status for CT ${vmid}`, 200);
+    return ct;
+  }
+
+  /**
+   * Start a power action. Returns the task ID (UPID) to follow with
+   * `waitForTask`. Throws PowerGuardError before any request when policy
+   * refuses it (see checkPowerGuard).
+   */
+  async function power(vmid: number, action: PowerAction, opts: { confirmOutage?: boolean } = {}): Promise<string> {
+    if (!POWER_ACTIONS.includes(action)) throw new Error(`bad power action ${String(action)}`);
+    const id = checkVmid(vmid);
+    checkPowerGuard(vmid, action, opts.confirmOutage === true);
+    const data = await call("POST", `/nodes/${node}/lxc/${id}/status/${action}`, {});
+    if (typeof data !== "string" || !UPID_RE.test(data)) {
+      throw new ProxmoxError(`Proxmox sent no task ID for ${action} CT ${vmid}`, 200);
+    }
+    return data;
+  }
+
+  async function taskStatus(upid: string): Promise<TaskStatus> {
+    if (!UPID_RE.test(upid)) throw new Error("bad task ID");
+    const data = await call("GET", `/nodes/${node}/tasks/${encodeURIComponent(upid)}/status`);
+    const r = (data ?? {}) as Record<string, unknown>;
+    const status = str(r.status) || "unknown";
+    const exitstatus = typeof r.exitstatus === "string" ? r.exitstatus : null;
+    return { upid, type: str(r.type), status, exitstatus, ok: status === "stopped" && exitstatus === "OK" };
+  }
+
+  /**
+   * Poll a task until it stops or `timeoutMs` passes (default 120 s; a CT
+   * shutdown waits up to 60 s by default before Proxmox gives up). Returns the
+   * last status; check `ok`. Throws ProxmoxError on timeout.
+   */
+  async function waitForTask(
+    upid: string,
+    opts: { timeoutMs?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+  ): Promise<TaskStatus> {
+    const timeout = opts.timeoutMs ?? 120_000;
+    const interval = opts.intervalMs ?? 1_000;
+    const sleep = opts.sleep ?? ((ms: number) => Bun.sleep(ms));
+    let waited = 0;
+    for (;;) {
+      const t = await taskStatus(upid);
+      if (t.status !== "running") return t;
+      if (waited >= timeout) throw new ProxmoxError(`task still running after ${timeout / 1000} s`, 0);
+      await sleep(interval);
+      waited += interval;
+    }
+  }
+
+  return { listCts, ctStatus, power, taskStatus, waitForTask };
+}
+
+export type ProxmoxClient = ReturnType<typeof createProxmoxClient>;

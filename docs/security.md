@@ -7,7 +7,11 @@ if CT 111 itself is breached.
 - **Proxmox API token** `atlas@pve!app`, privilege-separated, with a custom
   role `AtlasOps` = `VM.Audit, VM.PowerMgmt, Sys.Audit, Datastore.Audit` on
   `/`. It can read status and start, stop and reboot guests. It can't change
-  config, disks, network, users or storage.
+  config, disks, network, users or storage. Atlas verifies the API's
+  certificate against the Proxmox cluster CA (`pve-root-ca.pem`), never with
+  TLS checks off. Shutdown, stop and reboot of CT 111 (Atlas itself) are
+  refused, and those actions on CT 101 (the tunnel) need a second confirm. See
+  `proxmox-api.md`.
 - **SSH key** in `/etc/pve/priv/authorized_keys` on the host with
   `from="192.168.1.111",restrict,command="/usr/local/sbin/atlas-ctl"`. The
   key can run only `atlas-ctl`, which accepts fixed verbs (`inventory`,

@@ -52,6 +52,17 @@ describe("config", () => {
     expect(c.production).toBe(false);
   });
 
+  test("Proxmox defaults, and an empty secret counts as unset", () => {
+    const c = loadConfig({ ATLAS_DATA_DIR: "/data", ATLAS_PVE_TOKEN_SECRET: "" });
+    expect(c.proxmox).toEqual({
+      url: "https://192.168.1.99:8006",
+      node: "pve",
+      tokenId: "atlas@pve!app",
+      tokenSecret: null,
+      caPath: "/data/pve-root-ca.pem",
+    });
+  });
+
   test("rejects a bad port", () => {
     expect(() => loadConfig({ ATLAS_PORT: "http" })).toThrow("ATLAS_PORT");
   });

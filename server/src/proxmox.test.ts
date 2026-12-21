@@ -1,0 +1,377 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  checkPowerGuard,
+  createProxmoxClient,
+  PowerGuardError,
+  ProxmoxError,
+  type ProxmoxOptions,
+} from "./proxmox";
+import { LXC_LIST, STATUS_107, STOPPED_CT, TASK_DONE, TASK_FAILED, TASK_RUNNING } from "./proxmox.fixtures";
+
+const SECRET = "0b5f4a3e-9c2d-4e1f-8a7b-6c5d4e3f2a1b";
+const CA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+const UPID_STOP = "UPID:pve:0029A1B2:0B1C2D3E:6B290000:vzstop:107:atlas@pve!app:";
+
+type Call = {
+  url: string;
+  method: string;
+  headers: Headers;
+  body: string;
+  init: RequestInit & { tls?: { ca?: string } };
+};
+type Handler = (call: Call) => Response | Promise<Response>;
+
+function fake(routes: Record<string, Handler>) {
+  const calls: Call[] = [];
+  const fetch = async (url: string, init: RequestInit & { tls?: { ca?: string } } = {}) => {
+    const call: Call = {
+      url,
+      method: init.method ?? "GET",
+      headers: new Headers(init.headers),
+      body: init.body ? String(init.body) : "",
+      init,
+    };
+    calls.push(call);
+    const path = url.replace("https://192.168.1.99:8006/api2/json", "");
+    const handler = routes[`${call.method} ${path}`];
+    if (!handler) throw new Error(`unexpected request ${call.method} ${path}`);
+    return handler(call);
+  };
+  return { fetch, calls };
+}
+
+const data = (d: unknown) => () => Response.json({ data: d });
+const pveError = (status: number, statusText: string, body: unknown = { data: null }) => () =>
+  Response.json(body, { status, statusText });
+
+function client(routes: Record<string, Handler>, extra: Partial<ProxmoxOptions> = {}) {
+  const f = fake(routes);
+  const c = createProxmoxClient({
+    baseUrl: "https://192.168.1.99:8006",
+    node: "pve",
+    tokenId: "atlas@pve!app",
+    tokenSecret: SECRET,
+    ca: CA,
+    fetch: f.fetch,
+    ...extra,
+  });
+  return { c, calls: f.calls };
+}
+
+/** Run fn, expect it to throw, and check the token secret isn't in the message. */
+async function rejects(fn: () => Promise<unknown>) {
+  try {
+    await fn();
+  } catch (err) {
+    expect((err as Error).message).not.toContain(SECRET);
+    return err as Error;
+  }
+  throw new Error("expected a rejection");
+}
+
+describe("setup", () => {
+  const base: ProxmoxOptions = {
+    baseUrl: "https://192.168.1.99:8006",
+    node: "pve",
+    tokenId: "atlas@pve!app",
+    tokenSecret: SECRET,
+    ca: CA,
+  };
+
+  test.each([
+    ["plain http", { baseUrl: "http://192.168.1.99:8006" }, "must be https"],
+    ["bad node", { node: "pve/../x" }, "bad Proxmox node name"],
+    ["bad token id", { tokenId: "atlas" }, "bad Proxmox token id"],
+    ["bad secret", { tokenSecret: `${SECRET}x` }, "bad Proxmox token secret"],
+    ["no CA", { ca: "" }, "Proxmox CA must be a PEM certificate"],
+  ])("refuses %s", (_name, override, message) => {
+    let err: Error | null = null;
+    try {
+      createProxmoxClient({ ...base, ...override });
+    } catch (e) {
+      err = e as Error;
+    }
+    expect(err?.message).toContain(message);
+    expect(err?.message).not.toContain(SECRET);
+  });
+});
+
+describe("reading CTs", () => {
+  test("lists every CT from the recorded response, sorted by ID", async () => {
+    const { c, calls } = client({ "GET /nodes/pve/lxc": data(LXC_LIST) });
+    const cts = await c.listCts();
+    expect(cts.map((ct) => ct.vmid)).toEqual([101, 102, 103, 104, 105, 106, 107, 108, 109, 110]);
+    expect(cts.find((ct) => ct.vmid === 107)).toEqual({
+      vmid: 107,
+      name: "ntfy",
+      status: "running",
+      cpus: 1,
+      cpu: 0,
+      mem: LXC_LIST.find((r) => r.vmid === 107)!.mem as number,
+      maxmem: 536870912,
+      swap: 0,
+      maxswap: 536870912,
+      disk: 1578717184,
+      maxdisk: 8350298112,
+      uptime: LXC_LIST.find((r) => r.vmid === 107)!.uptime as number,
+    });
+    const call = calls[0]!;
+    expect(call.url).toBe("https://192.168.1.99:8006/api2/json/nodes/pve/lxc");
+    expect(call.headers.get("authorization")).toBe(`PVEAPIToken=atlas@pve!app=${SECRET}`);
+    expect(call.init.tls).toEqual({ ca: CA });
+    expect(call.init.redirect).toBe("error");
+  });
+
+  test("a stopped CT reads as stopped with zero uptime", async () => {
+    const { c } = client({ "GET /nodes/pve/lxc": data([STOPPED_CT]) });
+    expect(await c.listCts()).toEqual([expect.objectContaining({ vmid: 111, status: "stopped", uptime: 0, mem: 0 })]);
+  });
+
+  test("skips entries without a numeric vmid", async () => {
+    const { c } = client({ "GET /nodes/pve/lxc": data([{ name: "?" }, STOPPED_CT, null]) });
+    expect((await c.listCts()).map((ct) => ct.vmid)).toEqual([111]);
+  });
+
+  test("status of one CT", async () => {
+    const { c, calls } = client({ "GET /nodes/pve/lxc/107/status/current": data(STATUS_107) });
+    expect(await c.ctStatus(107)).toEqual(expect.objectContaining({ vmid: 107, name: "ntfy", status: "running" }));
+    expect(calls[0]!.method).toBe("GET");
+  });
+
+  test("rejects a bad CT id before any request", async () => {
+    const { c, calls } = client({});
+    for (const id of [0, 99, 1.5, -107, Number.NaN]) {
+      await rejects(() => c.ctStatus(id));
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("power", () => {
+  test.each(["start", "shutdown", "stop", "reboot"] as const)("%s POSTs and returns the task ID", async (action) => {
+    const { c, calls } = client({ [`POST /nodes/pve/lxc/107/status/${action}`]: data(UPID_STOP) });
+    expect(await c.power(107, action)).toBe(UPID_STOP);
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.init.body).toBeInstanceOf(URLSearchParams);
+  });
+
+  test.each(["shutdown", "stop", "reboot"] as const)("refuses to %s Atlas's own CT 111", async (action) => {
+    const { c, calls } = client({});
+    const err = await rejects(() => c.power(111, action));
+    expect(err).toBeInstanceOf(PowerGuardError);
+    expect((err as PowerGuardError).code).toBe("self");
+    expect(calls).toEqual([]);
+  });
+
+  test("starting CT 111 is allowed", async () => {
+    const { c } = client({ "POST /nodes/pve/lxc/111/status/start": data(UPID_STOP) });
+    expect(await c.power(111, "start")).toBe(UPID_STOP);
+  });
+
+  test.each(["shutdown", "stop", "reboot"] as const)("%s on CT 101 needs a second confirm", async (action) => {
+    const { c, calls } = client({ [`POST /nodes/pve/lxc/101/status/${action}`]: data(UPID_STOP) });
+    const err = await rejects(() => c.power(101, action));
+    expect(err).toBeInstanceOf(PowerGuardError);
+    expect((err as PowerGuardError).code).toBe("confirm-required");
+    expect(err.message).toBe("This cuts all public hostnames (Cloudflare tunnel).");
+    expect(calls).toEqual([]);
+    expect(await c.power(101, action, { confirmOutage: true })).toBe(UPID_STOP);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("checkPowerGuard can be asked up front (for the UI)", () => {
+    expect(() => checkPowerGuard(101, "start")).not.toThrow();
+    expect(() => checkPowerGuard(107, "stop")).not.toThrow();
+    expect(() => checkPowerGuard(101, "reboot")).toThrow(PowerGuardError);
+    expect(() => checkPowerGuard(111, "reboot", true)).toThrow(PowerGuardError);
+  });
+
+  test("an unknown action is refused", async () => {
+    const { c, calls } = client({});
+    await rejects(() => c.power(107, "destroy" as "stop"));
+    expect(calls).toEqual([]);
+  });
+
+  test("a response that isn't a task ID is an error", async () => {
+    const { c } = client({ "POST /nodes/pve/lxc/107/status/stop": data(null) });
+    const err = await rejects(() => c.power(107, "stop"));
+    expect(err.message).toBe("Proxmox sent no task ID for stop CT 107");
+  });
+});
+
+describe("tasks", () => {
+  const upid = TASK_DONE.upid as string;
+  const path = `GET /nodes/pve/tasks/${encodeURIComponent(upid)}/status`;
+
+  test("reads a finished task (recorded)", async () => {
+    const { c, calls } = client({ [path]: data(TASK_DONE) });
+    expect(await c.taskStatus(upid)).toEqual({ upid, type: "vzstart", status: "stopped", exitstatus: "OK", ok: true });
+    expect(calls[0]!.url).toContain("UPID%3Apve%3A000452FB");
+  });
+
+  test("a failed task is not ok and keeps Proxmox's reason", async () => {
+    const { c } = client({ [path]: data(TASK_FAILED) });
+    const t = await c.taskStatus(upid);
+    expect(t.ok).toBe(false);
+    expect(t.exitstatus).toBe("startup for container '110' failed");
+  });
+
+  test("waitForTask polls until the task stops", async () => {
+    const replies = [TASK_RUNNING, TASK_RUNNING, TASK_DONE];
+    const { c, calls } = client({ [path]: () => Response.json({ data: replies.shift() }) });
+    const slept: number[] = [];
+    const t = await c.waitForTask(upid, { intervalMs: 500, sleep: async (ms) => void slept.push(ms) });
+    expect(t.ok).toBe(true);
+    expect(calls).toHaveLength(3);
+    expect(slept).toEqual([500, 500]);
+  });
+
+  test("waitForTask gives up after its timeout", async () => {
+    const { c } = client({ [path]: data(TASK_RUNNING) });
+    const err = await rejects(() =>
+      c.waitForTask(upid, { timeoutMs: 2000, intervalMs: 1000, sleep: async () => {} }),
+    );
+    expect(err).toBeInstanceOf(ProxmoxError);
+    expect(err.message).toBe("task still running after 2 s");
+  });
+
+  test("rejects a malformed task ID before any request", async () => {
+    const { c, calls } = client({});
+    await rejects(() => c.taskStatus("UPID:pve:../../x"));
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("errors never leak the token", () => {
+  const route = "GET /nodes/pve/lxc";
+
+  test.each([
+    [
+      "bad token",
+      pveError(401, "authentication failure"),
+      401,
+      "Proxmox rejected the API token: authentication failure",
+    ],
+    [
+      "missing privilege",
+      pveError(403, "Permission check failed (/vms/107, VM.PowerMgmt)"),
+      403,
+      "Proxmox HTTP 403: Permission check failed (/vms/107, VM.PowerMgmt)",
+    ],
+    [
+      "parameter errors in the body",
+      pveError(400, "Parameter verification failed.", { data: null, errors: { vmid: "invalid format\n" } }),
+      400,
+      "Proxmox HTTP 400: Parameter verification failed.; vmid: invalid format",
+    ],
+    [
+      "server error with an HTML body",
+      () => new Response("<html>oops</html>", { status: 500, statusText: "Internal Server Error" }),
+      500,
+      "Proxmox HTTP 500: Internal Server Error",
+    ],
+    ["OK but not JSON", () => new Response("<html>"), 200, "Proxmox sent a response that is not JSON"],
+    ["OK without data", () => Response.json({}), 200, "Proxmox sent a response without data"],
+    [
+      "network error",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+      0,
+      "cannot reach Proxmox at 192.168.1.99:8006",
+    ],
+    [
+      "certificate error",
+      () => {
+        throw new TypeError("self signed certificate");
+      },
+      0,
+      "cannot reach Proxmox at 192.168.1.99:8006 (self signed certificate)",
+    ],
+  ])("%s", async (_name, handler, status, message) => {
+    const { c } = client({ [route]: handler as Handler });
+    const err = await rejects(() => c.listCts());
+    expect(err).toBeInstanceOf(ProxmoxError);
+    expect((err as ProxmoxError).status).toBe(status);
+    expect(err.message).toBe(message);
+  });
+
+  test("timeout", async () => {
+    const { c } = client(
+      {
+        [route]: ({ init }) =>
+          new Promise<Response>((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      },
+      { timeoutMs: 50 },
+    );
+    const err = await rejects(() => c.listCts());
+    expect(err.message).toBe("Proxmox did not answer within 0.05 s");
+  });
+});
+
+// Real TLS against a local server, to prove the CA pin works on this Bun:
+// the right chain passes, a self-signed cert for the same IP is refused.
+// Certificates are generated with openssl for each run; nothing is committed.
+describe("TLS verification against the cluster CA", () => {
+  let dir: string;
+  let ca: string;
+  let good: ReturnType<typeof Bun.serve>;
+  let evil: ReturnType<typeof Bun.serve>;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "atlas-tls-"));
+    const sh = (cmd: string[]) => {
+      const p = Bun.spawnSync(cmd, { cwd: dir, stderr: "pipe" });
+      if (p.exitCode !== 0) throw new Error(`${cmd.join(" ")}: ${p.stderr.toString()}`);
+    };
+    const subj = (cn: string) => ["-subj", `/CN=${cn}`];
+    const key = (name: string) => ["-newkey", "rsa:2048", "-nodes", "-keyout", `${name}.key`];
+    sh(["openssl", "req", "-x509", ...key("ca"), "-out", "ca.pem", "-days", "1", ...subj("Test PVE CA")]);
+    sh(["openssl", "req", ...key("node"), "-out", "node.csr", ...subj("pve.local")]);
+    await Bun.write(join(dir, "ext"), "subjectAltName=IP:127.0.0.1,DNS:pve\n");
+    sh(["openssl", "x509", "-req", "-in", "node.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial"]
+      .concat(["-out", "node.pem", "-days", "1", "-extfile", "ext"]));
+    sh(["openssl", "req", "-x509", ...key("evil"), "-out", "evil.pem", "-days", "1", ...subj("evil")]
+      .concat(["-addext", "subjectAltName=IP:127.0.0.1"]));
+    ca = await Bun.file(join(dir, "ca.pem")).text();
+    const serve = (name: string) =>
+      Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        tls: { cert: Bun.file(join(dir, `${name}.pem`)), key: Bun.file(join(dir, `${name}.key`)) },
+        fetch: () => Response.json({ data: [STOPPED_CT] }),
+      });
+    good = serve("node");
+    evil = serve("evil");
+  });
+
+  afterAll(() => {
+    good?.stop(true);
+    evil?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const real = (port: number) =>
+    createProxmoxClient({
+      baseUrl: `https://127.0.0.1:${port}`,
+      node: "pve",
+      tokenId: "atlas@pve!app",
+      tokenSecret: SECRET,
+      ca,
+    });
+
+  test("the node cert signed by the CA is accepted", async () => {
+    expect((await real(good.port!).listCts()).map((c) => c.vmid)).toEqual([111]);
+  });
+
+  test("a different cert for the same address is refused", async () => {
+    const err = await rejects(() => real(evil.port!).listCts());
+    expect(err).toBeInstanceOf(ProxmoxError);
+    expect(err.message).toBe(`cannot reach Proxmox at 127.0.0.1:${evil.port} (self signed certificate)`);
+  });
+});

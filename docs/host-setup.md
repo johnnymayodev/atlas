@@ -14,7 +14,8 @@ Outline:
    644), and add the restricted SSH key. atlas-ctl creates
    `/var/lib/atlas-ctl` and `/var/log/atlas` itself.
 5. **CT 111**: `mkdir -p /var/lib/atlas && chown 1000:1000 /var/lib/atlas`,
-   create the SSH key and TLS cert there, write `/root/atlas.env` (mode 600),
+   copy the host's `/etc/pve/pve-root-ca.pem` to
+   `/var/lib/atlas/pve-root-ca.pem`, create the SSH key and TLS cert there, write `/root/atlas.env` (mode 600),
    copy `deploy/docker-compose.yml` to `/root/docker-compose.yml`, then
    `docker compose up -d`.
 6. **Mac**: open Atlas and sign in.
