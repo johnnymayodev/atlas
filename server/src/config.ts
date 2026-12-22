@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { PowerPolicy } from "./proxmox";
 
 export type Config = {
   /** Port the HTTP server listens on inside the container. */
@@ -22,23 +23,28 @@ export type Config = {
   };
   /** SSH to the Proxmox host, where the key is forced to atlas-ctl. */
   ssh: {
-    host: string;
+    /** Defaults to the host in the Proxmox URL. Null: not set up. */
+    host: string | null;
     port: number;
     user: string;
     /** Private key file (`ssh-keygen -t ed25519 -N ""`). Secret. */
     keyPath: string;
-    /** Pinned host key, `SHA256:…` as `ssh-keygen -lf` prints it. */
-    hostKey: string;
+    /** Pinned host key, `SHA256:…` as `ssh-keygen -lf` prints it. Null: not set up. */
+    hostKey: string | null;
   };
   proxmox: {
-    url: string;
+    /** e.g. `https://192.0.2.10:8006`. Null: not set up. */
+    url: string | null;
     node: string;
     tokenId: string;
-    /** Secret. Never log it. Null until set in /root/atlas.env. */
+    /** Secret. Never log it. Null: not set up. */
     tokenSecret: string | null;
     /** Cluster CA PEM copied from /etc/pve/pve-root-ca.pem on the host. */
     caPath: string;
+    /** Storage whose usage the overview shows. */
+    storage: string;
   };
+  power: PowerPolicy;
 };
 
 /** What Bun.password.hash(…, { algorithm: "argon2id" }) produces. */
@@ -52,6 +58,21 @@ function portVar(env: Record<string, string | undefined>, name: string, fallback
   return port;
 }
 
+/** A CT ID as Proxmox allows them (100 and up). */
+const CT_ID_RE = /^[1-9][0-9]{2,8}$/;
+
+function ctIdsVar(env: Record<string, string | undefined>, name: string): number[] {
+  const ids = (env[name] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const id of ids) {
+    if (!CT_ID_RE.test(id)) throw new Error(`${name} must be CT IDs separated by commas, got "${env[name]}"`);
+  }
+  return ids.map(Number);
+}
+
+function hostOf(url: string | null): string | null {
+  return url && URL.canParse(url) ? new URL(url).hostname.replace(/^\[|\]$/g, "") || null : null;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const port = portVar(env, "ATLAS_PORT", 8080);
   const passwordHash = env.ATLAS_PASSWORD_HASH || null;
@@ -62,6 +83,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         "and keep the single quotes in atlas.env.",
     );
   }
+  const pveUrl = env.ATLAS_PVE_URL || null;
+  const selfCts = ctIdsVar(env, "ATLAS_SELF_CT");
+  if (selfCts.length > 1) throw new Error("ATLAS_SELF_CT must be one CT ID");
   const dataDir = env.ATLAS_DATA_DIR ?? join(process.cwd(), ".data");
   return {
     port,
@@ -77,18 +101,20 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       keyPath: env.ATLAS_TLS_KEY ?? join(dataDir, "tls", "key.pem"),
     },
     ssh: {
-      host: env.ATLAS_SSH_HOST ?? "192.168.1.99",
+      host: env.ATLAS_SSH_HOST || hostOf(pveUrl),
       port: portVar(env, "ATLAS_SSH_PORT", 22),
       user: env.ATLAS_SSH_USER ?? "root",
       keyPath: env.ATLAS_SSH_KEY ?? join(dataDir, "ssh", "id_ed25519"),
-      hostKey: env.ATLAS_SSH_HOST_KEY ?? "SHA256:ak2DpNvpQgiVfLAVhrBgQpmwSq5jIOFC8Z3kcOfq3Bg",
+      hostKey: env.ATLAS_SSH_HOST_KEY || null,
     },
     proxmox: {
-      url: env.ATLAS_PVE_URL ?? "https://192.168.1.99:8006",
+      url: pveUrl,
       node: env.ATLAS_PVE_NODE ?? "pve",
       tokenId: env.ATLAS_PVE_TOKEN_ID ?? "atlas@pve!app",
       tokenSecret: env.ATLAS_PVE_TOKEN_SECRET || null,
       caPath: env.ATLAS_PVE_CA ?? join(dataDir, "pve-root-ca.pem"),
+      storage: env.ATLAS_PVE_STORAGE || "local-lvm",
     },
+    power: { selfCt: selfCts[0] ?? null, criticalCts: ctIdsVar(env, "ATLAS_CRITICAL_CTS") },
   };
 }

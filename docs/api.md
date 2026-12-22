@@ -15,7 +15,7 @@ actions.
 |---|---|
 | `GET /api/overview` | Host, CTs, last check time, the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
-| `GET /api/events?limit=50&ct=107` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
+| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |
 | `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point |
 | `GET /api/cts/:id/log` | The last job's log, as plain text |
@@ -30,11 +30,12 @@ CTs in `/etc/atlas/cts.conf` that a Check now has seen. Others get 404.
 
 ## Overview
 
-- **Host**: CPU, memory, uptime and PVE version from `/nodes/pve/status`, plus
-  `local-lvm` usage.
+- **Host**: CPU, memory, uptime and PVE version from `/nodes/<node>/status`, plus
+  the usage of `ATLAS_PVE_STORAGE`.
 - **CTs**: every CT Proxmox lists, plus managed CTs Proxmox didn't return.
   Each has its IP (from `net0` in the CT config, cached 10 min), `self`
-  (CT 111: no shutdown, stop or reboot) and `outageWarning` (CT 101).
+  (`ATLAS_SELF_CT`: no shutdown, stop or reboot) and `outageWarning` (set for
+  the CTs in `ATLAS_CRITICAL_CTS`).
 - **managed**: what atlas-ctl and the registry said at the last check: recipe,
   free disk, restore point, job, and each container's image with its status
   (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also
@@ -54,7 +55,7 @@ Errors are JSON `{"error": "…"}`.
 | 404 | CT not found, or not managed |
 | 409 | atlas-ctl refused (`kind: "refused"`: preflight failed, a job is running, no restore point), or a power guard (`code: "self"` or `"confirm-required"`) |
 | 502 | atlas-ctl config error or SSH failure (`kind: "config"` or `"transport"`), or the Proxmox API failed |
-| 503 | A service isn't set up: no token secret, CA file or SSH key. The message names what's missing |
+| 503 | A service isn't set up: no Proxmox URL, token secret, CA file, SSH key or host key pin. The message names what's missing |
 | 500 | Anything else. Details go to the server log, not the response |
 
 ## Events

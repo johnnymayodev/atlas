@@ -1,5 +1,5 @@
 // `atlas hash-password`: read the admin password and print the line to put in
-// /root/atlas.env. Interactive: asks twice without echo. Piped: reads stdin.
+// atlas.env. Interactive: asks twice without echo. Piped: reads stdin.
 //
 //   docker run --rm -it ghcr.io/johnnymayodev/atlas:v0 bun server/src/main.ts hash-password
 //
@@ -68,6 +68,6 @@ export async function runHashPassword(hash: (password: string) => Promise<string
   }
   const hashed = await hash(password);
   io.out(`ATLAS_PASSWORD_HASH='${hashed}'\n`);
-  io.err("Put that line in /root/atlas.env on CT 111 (keep the single quotes), then: docker compose up -d\n");
+  io.err("Put that line in atlas.env (keep the single quotes), then: docker compose up -d\n");
   return 0;
 }

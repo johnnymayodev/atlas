@@ -1,18 +1,18 @@
 # Architecture
 
 ```
-Browser ──HTTP(S)──▶ CT 111: Docker container "atlas" (uid 1000)
+Browser ──HTTP(S)──▶ Atlas CT: Docker container "atlas" (uid 1000)
                        ├─ Hono API  /api/*
                        ├─ built React app (everything else, SPA fallback)
                        └─ SQLite /data/atlas.db  (CT path /var/lib/atlas)
                              │
           Proxmox API token  │  status, start/shutdown/stop/reboot
                              ▼
-                     pve:8006 Proxmox API
+                     host:8006 Proxmox API
                              │
      forced-command SSH key  │  atlas-ctl verbs only
                              ▼
-                     pve root ──pct exec──▶ allowlisted CTs
+                     host root ──pct exec──▶ allowlisted CTs
 ```
 
 ## Runtime
@@ -29,11 +29,15 @@ Browser ──HTTP(S)──▶ CT 111: Docker container "atlas" (uid 1000)
 
 ## Deployment
 
-Atlas runs like the other Docker apps on the host: a `docker-compose.yml` in
-`/root` of CT 111 that pulls a published image. `docker compose up -d` starts
-the production build. The image is `ghcr.io/johnnymayodev/atlas`, with a
-moving major tag (`v0`) like Zerobyte and Homarr use. `/var/lib/atlas` on the
-CT is mounted at `/data`. See `deploy/docker-compose.yml`.
+A `docker-compose.yml` in Atlas's own container pulls a published image, and
+`docker compose up -d` starts the production build. The image is
+`ghcr.io/johnnymayodev/atlas`, with a moving major tag (`v0`). `/var/lib/atlas`
+in the container is mounted at `/data`. See `deploy/docker-compose.yml` and
+`host-setup.md`.
+
+Everything that differs between servers is a setting: env vars for Atlas
+(listed in `AGENTS.md`) and `/etc/atlas/cts.conf` for `atlas-ctl`. Required
+settings have no default; Atlas starts without them and says what's missing.
 
 ## Data
 
@@ -56,11 +60,3 @@ CT is mounted at `/data`. See `deploy/docker-compose.yml`.
 | `services.ts` | Builds the Proxmox and atlas-ctl clients from config, or says what's missing |
 | `atlas-ctl.ts` | SSH client for the `atlas-ctl` verbs |
 | `proxmox.ts`, `registry.ts`, `auth.ts`, `server.ts` | Proxmox API, registry checks, sign-in, HTTP/HTTPS |
-
-## Status
-
-Built: the host script `atlas-ctl` (`host/`, see `update-flow.md`), the
-registry checker (`update-check.md`), the Proxmox API client
-(`proxmox-api.md`), sign-in with HTTPS (`security.md`), the `/api` routes
-(`api.md`), the web UI (`web-ui.md`), and image publishing (`releasing.md`).
-Nothing is deployed to the server yet; `host-setup.md` is the guide for that.

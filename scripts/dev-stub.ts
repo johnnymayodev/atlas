@@ -1,7 +1,7 @@
 // The real Atlas API with a made-up homelab behind it, for working on the UI
 // without touching the server: `bun run dev:stub`, password "atlas-dev-stub".
 // State is in memory. Updates, rollbacks and power actions play out in a few
-// seconds. CT 110's update fails its health check, CT 106 is low on disk.
+// seconds. CT 210's update fails its health check, CT 206 is low on disk.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable. Never part of the image.
 import { createApp } from "../server/src/app";
 import type { Job, RestorePoint, TaskStatus } from "../server/src/api-types";
@@ -56,38 +56,38 @@ const ct = (id: number, name: string, over: Partial<Fake> & { use?: [mem: number
 const img = (name: string, image: string, outdated = false) => ({ name, image, id: outdated ? old(image) : latest(image) });
 
 const cts = [
-  ct(101, "cloudflared", { recipe: "cloudflared", use: [61, 512, 2, 8], images: [img("peaceful_curran", "cloudflare/cloudflared:latest", true)] }),
-  ct(102, "immich", {
+  ct(201, "proxy", { recipe: "script", use: [61, 512, 2, 8], images: [img("nginx", "nginx:stable", true)] }),
+  ct(202, "nextcloud", {
     recipe: "compose", vzdump: true, quiesce: true, cores: 4, cpu: 0.09, use: [2860, 6144, 19, 32],
     images: [
-      img("immich_server", "ghcr.io/immich-app/immich-server:v3"),
-      img("immich_machine_learning", "ghcr.io/immich-app/immich-machine-learning:v3"),
-      img("immich_postgres", `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@${digest("pg")}`),
-      img("immich_redis", `docker.io/valkey/valkey:9@${digest("valkey")}`),
+      img("nextcloud", "nextcloud:stable"),
+      img("nextcloud_cron", "nextcloud:stable"),
+      img("nextcloud_db", `postgres:17-alpine@${digest("pg")}`),
+      img("nextcloud_redis", `redis:7-alpine@${digest("redis")}`),
     ],
   }),
-  ct(103, "zerobyte", { recipe: "compose", use: [210, 1024, 4.6, 8], images: [img("zerobyte", "ghcr.io/nicotsx/zerobyte:v0", true)] }),
-  ct(104, "unifi", { cores: 2, cpu: 0.06, use: [2210, 4096, 6.8, 20] }),
-  ct(105, "plex", { status: "stopped", cores: 4, use: [0, 4096, 0, 16] }),
-  ct(106, "dawarich", {
+  ct(203, "vaultwarden", { recipe: "compose", use: [210, 1024, 4.6, 8], images: [img("vaultwarden", "vaultwarden/server:latest", true)] }),
+  ct(204, "dns", { cores: 2, cpu: 0.06, use: [2210, 4096, 6.8, 20] }),
+  ct(205, "jellyfin", { status: "stopped", cores: 4, use: [0, 4096, 0, 16] }),
+  ct(206, "paperless", {
     recipe: "compose", quiesce: true, cores: 2, cpu: 0.31, use: [1320, 1536, 6.6, 8],
     images: [
-      img("dawarich_app", "freikin/dawarich:latest", true),
-      img("dawarich_sidekiq", "freikin/dawarich:latest", true),
-      img("dawarich_db", "postgis/postgis:17-3.5-alpine"),
-      img("dawarich_redis", "redis:7.4-alpine"),
+      img("paperless_web", "ghcr.io/paperless-ngx/paperless-ngx:latest", true),
+      img("paperless_worker", "ghcr.io/paperless-ngx/paperless-ngx:latest", true),
+      img("paperless_db", "postgres:17-alpine"),
+      img("paperless_redis", "redis:7-alpine"),
     ],
   }),
-  ct(107, "ntfy", { recipe: "compose", use: [48, 512, 2.1, 8], images: [img("ntfy", "binwiederhier/ntfy:v2", true)] }),
-  ct(108, "kuma", { recipe: "kuma", use: [190, 1024, 5.9, 8], images: [img("uptime-kuma", "louislam/uptime-kuma:2")] }),
-  ct(109, "homarr", {
-    recipe: "compose", use: [340, 512, 3.2, 8], images: [{ ...img("homarr", "ghcr.io/homarr-labs/homarr:v2"), previous: old("ghcr.io/homarr-labs/homarr:v2") }],
+  ct(207, "gitea", { recipe: "compose", use: [48, 512, 2.1, 8], images: [img("gitea", "gitea/gitea:1", true)] }),
+  ct(208, "grafana", { recipe: "script", use: [190, 1024, 5.9, 8], images: [img("grafana", "grafana/grafana:latest")] }),
+  ct(209, "wiki", {
+    recipe: "compose", use: [340, 512, 3.2, 8], images: [{ ...img("wiki", "ghcr.io/requarks/wiki:2"), previous: old("ghcr.io/requarks/wiki:2") }],
     restore: { kind: "snapshot", name: "atlas_20261221093000", created: sec() - 5700 },
     job: { kind: "update", status: "healthy", started: sec() - 5702, finished: sec() - 5640, message: "keep or roll back", resolution: null },
     jobStart: Date.now() - 5_702_000,
   }),
-  ct(110, "gickup", { recipe: "compose", vzdump: true, fails: true, use: [22, 512, 1.9, 8], images: [img("gickup", "ghcr.io/cooperspencer/gickup:latest", true)] }),
-  ct(111, "atlas", { use: [70, 512, 1.4, 8], bootedAt: Date.now() - 7_300_000 }),
+  ct(210, "backup", { recipe: "compose", vzdump: true, fails: true, use: [22, 512, 1.9, 8], images: [img("backup", "ghcr.io/example/backup:latest", true)] }),
+  ct(211, "atlas", { use: [70, 512, 1.4, 8], bootedAt: Date.now() - 7_300_000 }),
 ];
 
 const find = (id: number) => {
@@ -175,7 +175,7 @@ const atlasCtl: AtlasCtl = {
       const name = c.vzdump ? `vzdump-lxc-${id}-2026_12_21-10_00_00.tar.zst` : "atlas_20261221100000";
       c.restore = { kind: c.vzdump ? "vzdump" : "snapshot", name, created: sec() };
       return c.fails
-        ? ["failed", "not healthy after 180s (gickup is unhealthy); restore point kept, prune skipped"]
+        ? ["failed", "not healthy after 180s (backup is unhealthy); restore point kept, prune skipped"]
         : ["healthy", "keep or roll back"];
     });
   },
@@ -199,9 +199,10 @@ const atlasCtl: AtlasCtl = {
   },
 };
 
+const power = { selfCt: 211, criticalCts: [201] };
 const tasks = new Map<string, number>();
 const reachable = () => {
-  if (process.env.ATLAS_STUB === "pve-down") throw new ProxmoxError("cannot reach Proxmox at 192.168.1.99:8006", 0);
+  if (process.env.ATLAS_STUB === "pve-down") throw new ProxmoxError("cannot reach Proxmox at 192.0.2.10:8006", 0);
 };
 const proxmox: ProxmoxClient = {
   listCts: async () => {
@@ -222,14 +223,14 @@ const proxmox: ProxmoxClient = {
   storageStatus: async (storage) => ({ storage, used: 168 * GiB, total: 816 * GiB, avail: 648 * GiB, active: true }),
   ctIp: async (id) => {
     reachable();
-    return `192.168.1.${id}`;
+    return `192.0.2.${id}`;
   },
   power: async (id, action, opts = {}) => {
-    checkPowerGuard(id, action, opts.confirmOutage === true);
+    checkPowerGuard(power, id, action, opts.confirmOutage === true);
     const upid = `UPID:pve:00000001:00000002:${Date.now().toString(16)}:vz${action}:${id}:atlas@pve!app:`;
     tasks.set(upid, Date.now() + STEP_MS);
     setTimeout(() => {
-      if (id === 104 && action === "stop") return; // see taskStatus
+      if (id === 204 && action === "stop") return; // see taskStatus
       const c = find(id);
       c.status = action === "shutdown" || action === "stop" ? "stopped" : "running";
       if (action === "start" || action === "reboot") c.bootedAt = Date.now();
@@ -238,11 +239,11 @@ const proxmox: ProxmoxClient = {
   },
   taskStatus: async (upid): Promise<TaskStatus> => {
     const done = Date.now() >= (tasks.get(upid) ?? 0);
-    // Force stop fails for CT 104, to see how the UI shows it.
-    const fails = upid.includes(":vzstop:104:");
+    // Force stop fails for CT 204, to see how the UI shows it.
+    const fails = upid.includes(":vzstop:204:");
     return {
       upid, type: "vz", status: done ? "stopped" : "running",
-      exitstatus: done ? (fails ? "command 'lxc-stop -n 104 --kill' failed: exit code 1" : "OK") : null,
+      exitstatus: done ? (fails ? "command 'lxc-stop -n 204 --kill' failed: exit code 1" : "OK") : null,
       ok: done && !fails,
     };
   },
@@ -252,7 +253,7 @@ const proxmox: ProxmoxClient = {
 const registry = (): RegistryClient => ({
   check: async (image, local) => {
     if (image.includes("@")) return { image, status: "pinned", remoteDigest: null, reason: null };
-    if (image.startsWith("postgis/")) {
+    if (image.startsWith("postgres:")) {
       return { image, status: "unknown", remoteDigest: null, reason: "registry-1.docker.io answered 503" };
     }
     const remoteDigest = latest(image);
@@ -262,7 +263,7 @@ const registry = (): RegistryClient => ({
 });
 
 const config = loadConfig({ ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) });
-const app = createApp(config, openDb(":memory:"), { services: { proxmox, atlasCtl, registry } satisfies Services });
+const app = createApp(config, openDb(":memory:"), { services: { power, storage: "local-lvm", proxmox, atlasCtl, registry } satisfies Services });
 const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.ATLAS_PORT ?? 8080), fetch: app.fetch });
 console.log(`Stub API on ${server.url} (password: ${PASSWORD})`);
 

@@ -36,7 +36,7 @@ export function OverviewPane({ overview, now, onAction }: {
           pct={host && percent(host.memUsed, host.memTotal)}
         />
         <Stat
-          label={storage?.name ?? "local-lvm"}
+          label={storage?.name ?? "Storage"}
           value={storage ? `${bytes(storage.used)} of ${bytes(storage.total)}` : "–"}
           pct={storage && percent(storage.used, storage.total)}
         />

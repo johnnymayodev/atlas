@@ -7,8 +7,8 @@ stores the results in `image_checks` (see `api.md`). Only one check runs at a
 time; clicks during a check wait for it.
 
 1. **Local digests** come from `atlas-ctl inventory`: each container's image
-   reference, its `repo_digests` and its `image_id`. The host uses Docker's
-   containerd image store, so the image ID is the digest that was pulled and
+   reference, its `repo_digests` and its `image_id`. With Docker's
+   containerd image store the image ID is the digest that was pulled, so it
    counts as a local digest too.
 2. **Parse the reference** the way Docker does: no registry means
    `docker.io`, a one-part Docker Hub name gets `library/` (`redis` →
@@ -38,5 +38,5 @@ it reuses tokens until 10 s before they expire and looks each reference up
 once, so an image used by several containers costs one request.
 
 Tests (`server/src/registry.test.ts`) run against responses recorded from
-Docker Hub and GHCR on 2026-12-21 for every v1 image
+Docker Hub and GHCR for some well-known images
 (`server/src/registry.fixtures.ts`). They make no network requests.

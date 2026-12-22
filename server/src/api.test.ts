@@ -15,33 +15,35 @@ beforeAll(async () => {
 });
 
 const ORIGIN = "http://localhost";
-const IP = { requestIP: () => ({ address: "192.168.1.50" }) };
-const NTFY_OLD = "sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559";
-const NTFY_NEW = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const IP = { requestIP: () => ({ address: "192.0.2.50" }) };
+const GITEA_OLD = "sha256:87a67ee09d3ae0d1df5fda5dcda3e2a1f9236a45b0a59025d6e00e46adc43bef";
+const GITEA_NEW = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
-const inventoryLines = (ntfyId: string, restore107: string | null = null) =>
+const inventoryLines = (giteaId: string, restore207: string | null = null) =>
   [
-    `{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":2147483648,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":${restore107 ?? "null"}}`,
-    `{"type":"container","ct":107,"name":"/ntfy","image":"binwiederhier/ntfy:v2","image_id":"${ntfyId}","state":"running","health":"healthy","compose_project":"root","compose_service":"ntfy","repo_digests":["binwiederhier/ntfy@${ntfyId}"]}`,
-    '{"type":"ct","ct":101,"recipe":"cloudflared","state":"running","free_bytes":4294967296,"restore":null}',
-    '{"type":"container","ct":101,"name":"/peaceful_curran","image":"cloudflare/cloudflared:latest","image_id":"sha256:55c7","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":["cloudflare/cloudflared@sha256:55c7"]}',
-    '{"type":"container","ct":101,"name":"/valkey","image":"valkey/valkey:9@sha256:4186","image_id":"sha256:4186","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":null}',
+    `{"type":"ct","ct":207,"recipe":"compose","state":"running","free_bytes":2147483648,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":${restore207 ?? "null"}}`,
+    `{"type":"container","ct":207,"name":"/gitea","image":"gitea/gitea:1","image_id":"${giteaId}","state":"running","health":"healthy","compose_project":"root","compose_service":"gitea","repo_digests":["gitea/gitea@${giteaId}"]}`,
+    '{"type":"ct","ct":201,"recipe":"script","state":"running","free_bytes":4294967296,"restore":null}',
+    '{"type":"container","ct":201,"name":"/grafana","image":"grafana/grafana:latest","image_id":"sha256:55c7","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":["grafana/grafana@sha256:55c7"]}',
+    '{"type":"container","ct":201,"name":"/valkey","image":"valkey/valkey:9@sha256:4186","image_id":"sha256:4186","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":null}',
   ].join("\n");
+
+const power = { selfCt: 211, criticalCts: [201] };
 
 function fakes() {
   const calls: string[] = [];
   const state = {
-    ntfyId: NTFY_OLD,
-    restore107: null as string | null,
-    status107: { ct: 107, job: null, restore: null } as CtStatus,
+    giteaId: GITEA_OLD,
+    restore207: null as string | null,
+    status207: { ct: 207, job: null, restore: null } as CtStatus,
     refuse: null as AtlasCtlError | null,
-    remote: { "binwiederhier/ntfy:v2": NTFY_NEW, "cloudflare/cloudflared:latest": "sha256:55c7" } as Record<string, string>,
+    remote: { "gitea/gitea:1": GITEA_NEW, "grafana/grafana:latest": "sha256:55c7" } as Record<string, string>,
     proxmoxDown: false,
   };
   const atlasCtl: AtlasCtl = {
     inventory: async () => {
       calls.push("inventory");
-      return parseInventory(inventoryLines(state.ntfyId, state.restore107));
+      return parseInventory(inventoryLines(state.giteaId, state.restore207));
     },
     update: async (id) => {
       calls.push(`update ${id}`);
@@ -54,7 +56,7 @@ function fakes() {
     },
     status: async (id) => {
       calls.push(`status ${id}`);
-      return id === 107 ? state.status107 : { ct: id, job: null, restore: null };
+      return id === 207 ? state.status207 : { ct: id, job: null, restore: null };
     },
     log: async (id) => {
       calls.push(`log ${id}`);
@@ -80,23 +82,23 @@ function fakes() {
   });
   const down = () => {
     if (state.proxmoxDown) {
-      throw Object.assign(new Error("cannot reach Proxmox at 192.168.1.99:8006"), { name: "ProxmoxError" });
+      throw Object.assign(new Error("cannot reach Proxmox at 192.0.2.10:8006"), { name: "ProxmoxError" });
     }
   };
   const proxmox = {
     listCts: async () => {
       down();
-      return [ct(101, "cloudflared"), ct(104, "unifi"), ct(107, "ntfy"), ct(111, "atlas")];
+      return [ct(201, "grafana"), ct(204, "dns"), ct(207, "gitea"), ct(211, "atlas")];
     },
     nodeStatus: async () => {
       down();
       return { cpu: 0.05, cpus: 32, cpuModel: "Xeon", memUsed: 1, memTotal: 2, uptime: 3, pveVersion: "pve-manager/9.2.32" };
     },
     storageStatus: async (s: string) => ({ storage: s, used: 1, total: 4, avail: 3, active: true }),
-    ctIp: async (id: number) => `192.168.1.${id}`,
-    ctStatus: async () => ct(107, "ntfy"),
+    ctIp: async (id: number) => `192.0.2.${id}`,
+    ctStatus: async () => ct(207, "gitea"),
     power: async (id: number, action: "start" | "shutdown" | "stop" | "reboot", o: { confirmOutage?: boolean } = {}) => {
-      checkPowerGuard(id, action, o.confirmOutage === true);
+      checkPowerGuard(power, id, action, o.confirmOutage === true);
       calls.push(`power ${id} ${action}`);
       return `UPID:pve:00000001:00000002:00000003:vz${action}:${id}:atlas@pve!app:`;
     },
@@ -121,7 +123,7 @@ function fakes() {
     },
     remoteDigest: async () => "",
   });
-  return { calls, state, services: { proxmox, atlasCtl, registry } satisfies Services };
+  return { calls, state, services: { power, storage: "local-lvm", proxmox, atlasCtl, registry } satisfies Services };
 }
 
 async function setup(services?: Services) {
@@ -159,13 +161,13 @@ describe("overview and Check now", () => {
     const { get } = await setup();
     const o = (await (await get("/api/overview")).json()) as Json;
     expect(o.cts.map((c: Json) => [c.id, c.ip, c.status, c.managed])).toEqual([
-      [101, "192.168.1.101", "running", null],
-      [104, "192.168.1.104", "running", null],
-      [107, "192.168.1.107", "running", null],
-      [111, "192.168.1.111", "running", null],
+      [201, "192.0.2.201", "running", null],
+      [204, "192.0.2.204", "running", null],
+      [207, "192.0.2.207", "running", null],
+      [211, "192.0.2.211", "running", null],
     ]);
-    expect(o.cts.find((c: Json) => c.id === 111).self).toBe(true);
-    expect(o.cts.find((c: Json) => c.id === 101).outageWarning).toContain("public hostnames");
+    expect(o.cts.find((c: Json) => c.id === 211).self).toBe(true);
+    expect(o.cts.find((c: Json) => c.id === 201).outageWarning).toContain("marked as critical");
     expect(o.host).toEqual(expect.objectContaining({ cpus: 32, storage: { name: "local-lvm", used: 1, total: 4 } }));
     expect(o.lastCheck).toBeNull();
     expect(o.proxmoxError).toBeNull();
@@ -176,8 +178,8 @@ describe("overview and Check now", () => {
     const res = await post("/api/check");
     expect(res.status).toBe(200);
     const o = (await res.json()) as Json;
-    const ntfy = o.cts.find((c: Json) => c.id === 107);
-    expect(ntfy.managed).toEqual({
+    const gitea = o.cts.find((c: Json) => c.id === 207);
+    expect(gitea.managed).toEqual({
       recipe: "compose",
       freeBytes: 2147483648,
       minFreeGib: 2,
@@ -188,42 +190,42 @@ describe("overview and Check now", () => {
       updates: 1,
       images: [
         {
-          container: "ntfy",
-          image: "binwiederhier/ntfy:v2",
-          imageId: NTFY_OLD,
+          container: "gitea",
+          image: "gitea/gitea:1",
+          imageId: GITEA_OLD,
           state: "running",
           health: "healthy",
           status: "update",
-          remoteDigest: NTFY_NEW,
+          remoteDigest: GITEA_NEW,
           reason: null,
         },
       ],
     });
-    const cf = o.cts.find((c: Json) => c.id === 101).managed;
+    const cf = o.cts.find((c: Json) => c.id === 201).managed;
     expect(cf.images.map((i: Json) => [i.container, i.status])).toEqual([
-      ["peaceful_curran", "up-to-date"],
+      ["grafana", "up-to-date"],
       ["valkey", "pinned"],
     ]);
-    expect(o.cts.find((c: Json) => c.id === 104).managed).toBeNull();
+    expect(o.cts.find((c: Json) => c.id === 204).managed).toBeNull();
     expect(o.lastCheck).toBe(1_800_000_000_000);
     expect(o.events[0]).toEqual(expect.objectContaining({ ct: 0, kind: "check", message: "Checked 2 CTs: 1 update available." }));
     // Stored: a later overview shows the same without another inventory.
     const again = (await (await get("/api/overview")).json()) as Json;
-    expect(again.cts.find((c: Json) => c.id === 107).managed.updates).toBe(1);
+    expect(again.cts.find((c: Json) => c.id === 207).managed.updates).toBe(1);
   });
 
   test("Check now finds out how the job behind an open restore point ended", async () => {
     const { post, state, calls } = await setup();
     const restore = { kind: "snapshot" as const, name: "atlas_20261221100000", created: 1797800001 };
-    state.restore107 = JSON.stringify(restore);
-    state.status107 = {
-      ct: 107,
+    state.restore207 = JSON.stringify(restore);
+    state.status207 = {
+      ct: 207,
       job: { kind: "update", status: "failed", started: 1, finished: 2, message: "not healthy", resolution: null },
       restore,
     };
     const o = (await (await post("/api/check")).json()) as Json;
-    expect(o.cts.find((c: Json) => c.id === 107).managed.job.status).toBe("failed");
-    expect(calls).not.toContain("status 101"); // no restore point, no extra call
+    expect(o.cts.find((c: Json) => c.id === 207).managed.job.status).toBe("failed");
+    expect(calls).not.toContain("status 201"); // no restore point, no extra call
   });
 
   test("parallel Check now clicks share one run", async () => {
@@ -237,11 +239,11 @@ describe("overview and Check now", () => {
     await post("/api/check");
     state.proxmoxDown = true;
     const o = (await (await get("/api/overview")).json()) as Json;
-    expect(o.proxmoxError).toBe("cannot reach Proxmox at 192.168.1.99:8006");
+    expect(o.proxmoxError).toBe("cannot reach Proxmox at 192.0.2.10:8006");
     expect(o.host).toBeNull();
     expect(o.cts.map((c: Json) => [c.id, c.status])).toEqual([
-      [101, null],
-      [107, null],
+      [201, null],
+      [207, null],
     ]);
   });
 
@@ -261,7 +263,7 @@ describe("overview and Check now", () => {
 
   test("everything here needs a session", async () => {
     const { app } = await setup();
-    for (const path of ["/api/overview", "/api/cts/107", "/api/cts/107/log", "/api/events"]) {
+    for (const path of ["/api/overview", "/api/cts/207", "/api/cts/207/log", "/api/events"]) {
       expect((await app.request(path, {}, IP)).status).toBe(401);
     }
   });
@@ -272,27 +274,27 @@ describe("update flow", () => {
     const { post, get, state, calls } = await setup();
     await post("/api/check");
 
-    const started = await post("/api/cts/107/update");
+    const started = await post("/api/cts/207/update");
     expect(started.status).toBe(202);
-    expect(await started.json()).toEqual({ ct: 107, job: "update", unit: "atlas-update-107" });
+    expect(await started.json()).toEqual({ ct: 207, job: "update", unit: "atlas-update-207" });
 
     const job = { kind: "update" as const, started: 1797800000, finished: null, message: "", resolution: null };
-    state.status107 = { ct: 107, job: { ...job, status: "running" }, restore: null };
-    expect(((await (await get("/api/cts/107/job")).json()) as Json).job.status).toBe("running");
+    state.status207 = { ct: 207, job: { ...job, status: "running" }, restore: null };
+    expect(((await (await get("/api/cts/207/job")).json()) as Json).job.status).toBe("running");
 
     // The job finishes: images changed, restore point open.
-    state.ntfyId = NTFY_NEW;
+    state.giteaId = GITEA_NEW;
     const restore = { kind: "snapshot" as const, name: "atlas_20261221100000", created: 1797800001 };
-    state.restore107 = JSON.stringify(restore);
-    state.status107 = {
-      ct: 107,
+    state.restore207 = JSON.stringify(restore);
+    state.status207 = {
+      ct: 207,
       job: { ...job, status: "healthy", finished: 1797800100, message: "keep or roll back" },
       restore,
     };
-    await get("/api/cts/107/job");
-    await get("/api/cts/107/job"); // polled again: the result is logged once
+    await get("/api/cts/207/job");
+    await get("/api/cts/207/job"); // polled again: the result is logged once
 
-    const detail = (await (await get("/api/cts/107")).json()) as Json;
+    const detail = (await (await get("/api/cts/207")).json()) as Json;
     expect(detail.ct.managed.job.status).toBe("healthy");
     expect(detail.ct.managed.restore).toEqual(restore);
     const msgs = detail.events.map((e: Json) => e.message);
@@ -304,16 +306,16 @@ describe("update flow", () => {
     for (let i = 0; i < 100 && status !== "up-to-date"; i++) {
       await Bun.sleep(1);
       const ov = (await (await get("/api/overview")).json()) as Json;
-      status = ov.cts.find((c: Json) => c.id === 107).managed.images[0].status;
+      status = ov.cts.find((c: Json) => c.id === 207).managed.images[0].status;
     }
     expect(status).toBe("up-to-date");
     expect(calls.filter((c) => c === "inventory").length).toBeGreaterThanOrEqual(2);
 
-    state.status107 = { ct: 107, job: { ...state.status107.job!, resolution: "kept" }, restore: null };
-    const keep = await post("/api/cts/107/finalize");
+    state.status207 = { ct: 207, job: { ...state.status207.job!, resolution: "kept" }, restore: null };
+    const keep = await post("/api/cts/207/finalize");
     expect(keep.status).toBe(200);
-    expect(calls).toContain("finalize 107");
-    const after = (await (await get("/api/cts/107")).json()) as Json;
+    expect(calls).toContain("finalize 207");
+    const after = (await (await get("/api/cts/207")).json()) as Json;
     expect(after.ct.managed.restore).toBeNull();
     expect(after.events[0].message).toBe("Kept the update; restore point deleted.");
   });
@@ -321,11 +323,11 @@ describe("update flow", () => {
   test("a refusal from atlas-ctl is a 409 with its reason", async () => {
     const { post, state } = await setup();
     await post("/api/check");
-    state.refuse = new AtlasCtlError("CT 107 has an open restore point; finalize or roll back first", "refused");
-    const res = await post("/api/cts/107/update");
+    state.refuse = new AtlasCtlError("CT 207 has an open restore point; finalize or roll back first", "refused");
+    const res = await post("/api/cts/207/update");
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({
-      error: "CT 107 has an open restore point; finalize or roll back first",
+      error: "CT 207 has an open restore point; finalize or roll back first",
       kind: "refused",
     });
   });
@@ -334,22 +336,22 @@ describe("update flow", () => {
     const { post, state } = await setup();
     await post("/api/check");
     state.refuse = new AtlasCtlError("cannot read /etc/atlas/cts.conf", "config");
-    expect((await post("/api/cts/107/update")).status).toBe(502);
+    expect((await post("/api/cts/207/update")).status).toBe(502);
   });
 
   test("rollback starts a job and logs it", async () => {
     const { post, get, calls } = await setup();
     await post("/api/check");
-    expect((await post("/api/cts/107/rollback")).status).toBe(202);
-    expect(calls).toContain("rollback 107");
-    const ev = (await (await get("/api/events?ct=107")).json()) as Json;
+    expect((await post("/api/cts/207/rollback")).status).toBe(202);
+    expect(calls).toContain("rollback 207");
+    const ev = (await (await get("/api/events?ct=207")).json()) as Json;
     expect(ev.events[0].message).toBe("Rollback started.");
   });
 
   test("the log comes back as plain text", async () => {
     const { post, get } = await setup();
     await post("/api/check");
-    const res = await get("/api/cts/107/log");
+    const res = await get("/api/cts/207/log");
     expect(res.headers.get("content-type")).toStartWith("text/plain");
     expect(await res.text()).toBe("== preflight\nok\n");
   });
@@ -357,12 +359,12 @@ describe("update flow", () => {
   test("CTs Atlas doesn't manage can't be updated", async () => {
     const { post, calls } = await setup();
     await post("/api/check");
-    const res = await post("/api/cts/104/update");
+    const res = await post("/api/cts/204/update");
     expect(res.status).toBe(404);
-    expect(calls).not.toContain("update 104");
+    expect(calls).not.toContain("update 204");
   });
 
-  test.each(["/api/cts/abc/update", "/api/cts/1/update", "/api/cts/107;id/update"])("bad id %s", async (path) => {
+  test.each(["/api/cts/abc/update", "/api/cts/1/update", "/api/cts/207;id/update"])("bad id %s", async (path) => {
     const { post } = await setup();
     const res = await post(path);
     expect([400, 404]).toContain(res.status);
@@ -372,38 +374,38 @@ describe("update flow", () => {
 describe("power", () => {
   test("reboot a CT, then follow its task", async () => {
     const { post, get, calls } = await setup();
-    const res = await post("/api/cts/107/power", { action: "reboot" });
+    const res = await post("/api/cts/207/power", { action: "reboot" });
     expect(res.status).toBe(202);
     const { upid } = (await res.json()) as Json;
-    expect(calls).toContain("power 107 reboot");
+    expect(calls).toContain("power 207 reboot");
     const task = await get(`/api/tasks/${encodeURIComponent(upid)}`);
     expect(((await task.json()) as Json).ok).toBe(true);
-    const ev = (await (await get("/api/events?ct=107")).json()) as Json;
+    const ev = (await (await get("/api/events?ct=207")).json()) as Json;
     expect(ev.events[0].message).toBe("Reboot requested.");
   });
 
   test("Atlas's own CT can't be stopped", async () => {
     const { post, calls } = await setup();
-    const res = await post("/api/cts/111/power", { action: "stop" });
+    const res = await post("/api/cts/211/power", { action: "stop" });
     expect(res.status).toBe(409);
     expect(((await res.json()) as Json).code).toBe("self");
     expect(calls.some((c) => c.startsWith("power"))).toBe(false);
   });
 
-  test("CT 101 needs the second confirm", async () => {
+  test("a critical CT needs the second confirm", async () => {
     const { post } = await setup();
-    const first = await post("/api/cts/101/power", { action: "shutdown" });
+    const first = await post("/api/cts/201/power", { action: "shutdown" });
     expect(first.status).toBe(409);
     expect(await first.json()).toEqual({
-      error: "This cuts all public hostnames (Cloudflare tunnel).",
+      error: "CT 201 is marked as critical. Other services may stop working while it's down.",
       code: "confirm-required",
     });
-    expect((await post("/api/cts/101/power", { action: "shutdown", confirmOutage: true })).status).toBe(202);
+    expect((await post("/api/cts/201/power", { action: "shutdown", confirmOutage: true })).status).toBe(202);
   });
 
   test.each([{}, { action: "destroy" }, { action: ["stop"] }])("refuses body %j", async (body) => {
     const { post } = await setup();
-    expect((await post("/api/cts/107/power", body)).status).toBe(400);
+    expect((await post("/api/cts/207/power", body)).status).toBe(400);
   });
 
   test("a malformed task id is a 400", async () => {

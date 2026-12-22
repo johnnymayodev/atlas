@@ -6,6 +6,7 @@ import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDb } from "./db/client";
 import { events } from "./db/schema";
+import { buildServices } from "./services";
 
 describe("app", () => {
   test("health check answers ok", async () => {
@@ -30,7 +31,7 @@ describe("app", () => {
       const config = loadConfig({ NODE_ENV: "production", ATLAS_WEB_DIST: dist });
       const app = createApp(config, openDb(":memory:"));
       expect(await (await app.request("/app.js")).text()).toBe("console.log(1)");
-      expect(await (await app.request("/ct/107")).text()).toBe("<p>atlas</p>");
+      expect(await (await app.request("/ct/207")).text()).toBe("<p>atlas</p>");
     } finally {
       rmSync(dist, { recursive: true, force: true });
     }
@@ -40,7 +41,7 @@ describe("app", () => {
 describe("db", () => {
   test("migrations create the events table", () => {
     const db = openDb(":memory:");
-    db.insert(events).values({ ctId: 107, kind: "update", message: "pulled", at: new Date(0) }).run();
+    db.insert(events).values({ ctId: 207, kind: "update", message: "pulled", at: new Date(0) }).run();
     expect(db.select().from(events).all()).toHaveLength(1);
   });
 });
@@ -53,21 +54,51 @@ describe("config", () => {
   });
 
   test("Proxmox defaults, and an empty secret counts as unset", () => {
-    const c = loadConfig({ ATLAS_DATA_DIR: "/data", ATLAS_PVE_TOKEN_SECRET: "" });
+    const c = loadConfig({ ATLAS_DATA_DIR: "/data", ATLAS_PVE_URL: "https://192.0.2.10:8006", ATLAS_PVE_TOKEN_SECRET: "" });
     expect(c.proxmox).toEqual({
-      url: "https://192.168.1.99:8006",
+      url: "https://192.0.2.10:8006",
       node: "pve",
       tokenId: "atlas@pve!app",
       tokenSecret: null,
       caPath: "/data/pve-root-ca.pem",
+      storage: "local-lvm",
     });
     expect(c.ssh).toEqual({
-      host: "192.168.1.99",
+      host: "192.0.2.10",
       port: 22,
       user: "root",
       keyPath: "/data/ssh/id_ed25519",
-      hostKey: "SHA256:ak2DpNvpQgiVfLAVhrBgQpmwSq5jIOFC8Z3kcOfq3Bg",
+      hostKey: null,
     });
+    expect(c.power).toEqual({ selfCt: null, criticalCts: [] });
+  });
+
+  test("nothing points at a host until it's set", () => {
+    const c = loadConfig({});
+    expect([c.proxmox.url, c.ssh.host, c.ssh.hostKey]).toEqual([null, null, null]);
+    const s = buildServices(c);
+    expect((s.proxmox as Error).message).toBe("Proxmox isn't set up: ATLAS_PVE_URL is missing");
+    expect((s.atlasCtl as Error).message).toBe("atlas-ctl isn't set up: ATLAS_PVE_URL or ATLAS_SSH_HOST is missing");
+  });
+
+  test("a missing host key pin is reported, never skipped", () => {
+    const s = buildServices(loadConfig({ ATLAS_SSH_HOST: "192.0.2.10" }));
+    expect((s.atlasCtl as Error).message).toBe("atlas-ctl isn't set up: ATLAS_SSH_HOST_KEY is missing");
+  });
+
+  test("ATLAS_SSH_HOST wins over the Proxmox URL's host", () => {
+    const c = loadConfig({ ATLAS_PVE_URL: "https://pve.example.com:8006", ATLAS_SSH_HOST: "192.0.2.10" });
+    expect(c.ssh.host).toBe("192.0.2.10");
+  });
+
+  test("Atlas's own CT and the critical CTs", () => {
+    expect(loadConfig({ ATLAS_SELF_CT: "211", ATLAS_CRITICAL_CTS: "201, 204" }).power).toEqual({
+      selfCt: 211,
+      criticalCts: [201, 204],
+    });
+    expect(() => loadConfig({ ATLAS_SELF_CT: "atlas" })).toThrow("ATLAS_SELF_CT");
+    expect(() => loadConfig({ ATLAS_SELF_CT: "211,212" })).toThrow("ATLAS_SELF_CT");
+    expect(() => loadConfig({ ATLAS_CRITICAL_CTS: "201;204" })).toThrow("ATLAS_CRITICAL_CTS");
   });
 
   test("rejects a bad port", () => {

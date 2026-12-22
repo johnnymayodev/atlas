@@ -19,7 +19,7 @@ export function navigate(path: string) {
 
 export const ctPath = (id: number) => `/ct/${id}`;
 
-/** The CT in the URL (`/ct/107`), or null for the overview. */
+/** The CT in the URL (`/ct/207`), or null for the overview. */
 export function useSelectedCt(): number | null {
   const path = useSyncExternalStore(subscribe, () => location.pathname);
   const id = /^\/ct\/(\d+)\/?$/.exec(path)?.[1];

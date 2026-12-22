@@ -17,8 +17,8 @@ beforeAll(async () => {
 });
 
 const ORIGIN = "http://localhost";
-const IP_A = { requestIP: () => ({ address: "192.168.1.50" }) };
-const IP_B = { requestIP: () => ({ address: "192.168.1.51" }) };
+const IP_A = { requestIP: () => ({ address: "192.0.2.50" }) };
+const IP_B = { requestIP: () => ({ address: "192.0.2.51" }) };
 
 function setup(extraEnv: Record<string, string> = {}) {
   let now = 1_800_000_000_000;
@@ -259,9 +259,9 @@ describe("HTTP redirect", () => {
   const redirect = httpRedirect(443);
 
   test("sends browsers to https on the same host, keeping path and query", () => {
-    const res = redirect(new Request("http://192.168.1.111/ct/107?tab=log", { headers: { Host: "192.168.1.111" } }));
+    const res = redirect(new Request("http://192.0.2.211/ct/207?tab=log", { headers: { Host: "192.0.2.211" } }));
     expect(res.status).toBe(308);
-    expect(res.headers.get("location")).toBe("https://192.168.1.111/ct/107?tab=log");
+    expect(res.headers.get("location")).toBe("https://192.0.2.211/ct/207?tab=log");
   });
 
   test("drops the HTTP port and adds a non-default HTTPS port", () => {
@@ -315,9 +315,9 @@ describe("HTTPS server", () => {
     const ca = await Bun.file(join(dir, "cert.pem")).text();
     const res = await fetch("https://127.0.0.1:18443/api/health", { tls: { ca } } as RequestInit);
     expect(await res.json()).toEqual({ ok: true });
-    const r = await fetch("http://127.0.0.1:18080/ct/107", { redirect: "manual" });
+    const r = await fetch("http://127.0.0.1:18080/ct/207", { redirect: "manual" });
     expect(r.status).toBe(308);
-    expect(r.headers.get("location")).toBe("https://127.0.0.1:18443/ct/107");
+    expect(r.headers.get("location")).toBe("https://127.0.0.1:18443/ct/207");
   });
 
   test("without a cert it serves plain HTTP only", () => {

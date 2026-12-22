@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createRegistryClient, MANIFEST_ACCEPT, parseImageRef } from "./registry";
-import { GHCR_DENIED, MANIFEST_NOT_FOUND, TOKEN_RESPONSES, V1_IMAGES } from "./registry.fixtures";
+import { GHCR_DENIED, IMAGES, MANIFEST_NOT_FOUND, TOKEN_RESPONSES } from "./registry.fixtures";
 
 type Call = { url: string; method: string; headers: Headers };
 
 /** A fetch that serves the recorded responses and fails on anything else. */
 function recordedFetch(overrides: Record<string, () => Response | Promise<Response>> = {}) {
   const calls: Call[] = [];
-  const heads = new Map(V1_IMAGES.filter((i) => i.manifestUrl).map((i) => [i.manifestUrl as string, i.head]));
+  const heads = new Map(IMAGES.filter((i) => i.manifestUrl).map((i) => [i.manifestUrl as string, i.head]));
   const fetch = async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     calls.push({ url: input, method, headers: new Headers(init.headers) });
@@ -33,49 +33,49 @@ function recordedFetch(overrides: Record<string, () => Response | Promise<Respon
   return { fetch, calls };
 }
 
-const NTFY = V1_IMAGES.find((i) => i.ct === 107)!;
-const ZEROBYTE = V1_IMAGES.find((i) => i.ct === 103)!;
-const CLOUDFLARED = V1_IMAGES.find((i) => i.ct === 101)!;
+const GITEA = IMAGES.find((i) => i.image === "gitea/gitea:1")!;
+const PAPERLESS = IMAGES.find((i) => i.image === "ghcr.io/paperless-ngx/paperless-ngx:latest")!;
+const GRAFANA = IMAGES.find((i) => i.image === "grafana/grafana:latest")!;
 
 describe("parseImageRef", () => {
   test.each([
     ["redis:7.4-alpine", { registry: "docker.io", repository: "library/redis", tag: "7.4-alpine", digest: null }],
     ["redis", { registry: "docker.io", repository: "library/redis", tag: "latest", digest: null }],
-    ["louislam/uptime-kuma:2", { registry: "docker.io", repository: "louislam/uptime-kuma", tag: "2", digest: null }],
+    ["gitea/gitea:1", { registry: "docker.io", repository: "gitea/gitea", tag: "1", digest: null }],
     ["docker.io/library/redis", { registry: "docker.io", repository: "library/redis", tag: "latest", digest: null }],
     ["index.docker.io/redis:7", { registry: "docker.io", repository: "library/redis", tag: "7", digest: null }],
     [
-      "ghcr.io/immich-app/immich-server:v3",
-      { registry: "ghcr.io", repository: "immich-app/immich-server", tag: "v3", digest: null },
+      "ghcr.io/home-assistant/home-assistant:stable",
+      { registry: "ghcr.io", repository: "home-assistant/home-assistant", tag: "stable", digest: null },
     ],
     [
       "localhost:5000/team/app:1.0",
       { registry: "localhost:5000", repository: "team/app", tag: "1.0", digest: null },
     ],
     [
-      "docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd",
+      "docker.io/library/postgres:17@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
       {
         registry: "docker.io",
-        repository: "valkey/valkey",
-        tag: "9",
-        digest: "sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd",
+        repository: "library/postgres",
+        tag: "17",
+        digest: "sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
       },
     ],
     [
-      "ghcr.io/immich-app/postgres@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23",
+      "ghcr.io/example/postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
       {
         registry: "ghcr.io",
-        repository: "immich-app/postgres",
+        repository: "example/postgres",
         tag: null,
-        digest: "sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23",
+        digest: "sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
       },
     ],
   ])("%s", (input, expected) => {
     expect(parseImageRef(input)).toEqual(expected);
   });
 
-  test("every v1 image parses", () => {
-    for (const img of V1_IMAGES) expect(() => parseImageRef(img.image)).not.toThrow();
+  test("every recorded image parses", () => {
+    for (const img of IMAGES) expect(() => parseImageRef(img.image)).not.toThrow();
   });
 
   test.each([
@@ -93,8 +93,8 @@ describe("parseImageRef", () => {
   });
 });
 
-describe("check against recorded v1 responses", () => {
-  test.each(V1_IMAGES.map((i) => [`CT ${i.ct} ${i.image.split("@")[0]}`, i] as const))(
+describe("check against recorded responses", () => {
+  test.each(IMAGES.map((i) => [i.image.split("@")[0]!, i] as const))(
     "%s",
     async (_name, img) => {
       const { fetch, calls } = recordedFetch();
@@ -112,28 +112,28 @@ describe("check against recorded v1 responses", () => {
 
   test("asks for a pull-scoped anonymous token, then HEADs the manifest with it", async () => {
     const { fetch, calls } = recordedFetch();
-    await createRegistryClient({ fetch }).check(NTFY.image, NTFY.local);
+    await createRegistryClient({ fetch }).check(GITEA.image, GITEA.local);
     expect(calls).toHaveLength(2);
     const [tokenCall, headCall] = calls as [Call, Call];
     const tokenUrl = new URL(tokenCall.url);
     expect(tokenCall.method).toBe("GET");
     expect(tokenUrl.origin + tokenUrl.pathname).toBe("https://auth.docker.io/token");
     expect(tokenUrl.searchParams.get("service")).toBe("registry.docker.io");
-    expect(tokenUrl.searchParams.get("scope")).toBe("repository:binwiederhier/ntfy:pull");
+    expect(tokenUrl.searchParams.get("scope")).toBe("repository:gitea/gitea:pull");
     expect(tokenCall.headers.get("authorization")).toBeNull();
     expect(headCall.method).toBe("HEAD");
-    expect(headCall.url).toBe(NTFY.manifestUrl!);
+    expect(headCall.url).toBe(GITEA.manifestUrl!);
     expect(headCall.headers.get("authorization")).toBe("Bearer fake-hub-token");
     expect(headCall.headers.get("accept")).toBe(MANIFEST_ACCEPT);
   });
 
   test("GHCR uses its own token endpoint", async () => {
     const { fetch, calls } = recordedFetch();
-    await createRegistryClient({ fetch }).check(ZEROBYTE.image, ZEROBYTE.local);
+    await createRegistryClient({ fetch }).check(PAPERLESS.image, PAPERLESS.local);
     const tokenUrl = new URL(calls[0]!.url);
     expect(tokenUrl.origin + tokenUrl.pathname).toBe("https://ghcr.io/token");
     expect(tokenUrl.searchParams.get("service")).toBe("ghcr.io");
-    expect(tokenUrl.searchParams.get("scope")).toBe("repository:nicotsx/zerobyte:pull");
+    expect(tokenUrl.searchParams.get("scope")).toBe("repository:paperless-ngx/paperless-ngx:pull");
     expect(calls[1]!.headers.get("authorization")).toBe("Bearer fake-ghcr-token");
   });
 
@@ -141,7 +141,7 @@ describe("check against recorded v1 responses", () => {
     const { fetch, calls } = recordedFetch();
     const client = createRegistryClient({ fetch });
     const results = await Promise.all(
-      Array.from({ length: 7 }, () => client.check(CLOUDFLARED.image, CLOUDFLARED.local)),
+      Array.from({ length: 7 }, () => client.check(GRAFANA.image, GRAFANA.local)),
     );
     expect(results.every((r) => r.status === "update")).toBe(true);
     expect(calls.map((c) => c.method)).toEqual(["GET", "HEAD"]);
@@ -166,9 +166,9 @@ describe("check against recorded v1 responses", () => {
 
   test("the image ID counts as a local digest (containerd image store)", async () => {
     const { fetch } = recordedFetch();
-    const r = await createRegistryClient({ fetch }).check(NTFY.image, {
+    const r = await createRegistryClient({ fetch }).check(GITEA.image, {
       repoDigests: null,
-      imageId: NTFY.local.imageId,
+      imageId: GITEA.local.imageId,
     });
     expect(r.status).toBe("up-to-date");
   });
@@ -186,33 +186,33 @@ function headOk(digest: string) {
 }
 
 describe("unknown results carry a reason", () => {
-  const ZB_HEAD = "HEAD https://ghcr.io/v2/nicotsx/zerobyte/manifests/v0";
+  const HEAD_KEY = "HEAD https://ghcr.io/v2/paperless-ngx/paperless-ngx/manifests/latest";
 
-  async function checkZerobyte(override: Record<string, () => Response | Promise<Response>>, timeoutMs?: number) {
+  async function checkPaperless(override: Record<string, () => Response | Promise<Response>>, timeoutMs?: number) {
     const { fetch } = recordedFetch(override);
-    return createRegistryClient({ fetch, timeoutMs }).check(ZEROBYTE.image, ZEROBYTE.local);
+    return createRegistryClient({ fetch, timeoutMs }).check(PAPERLESS.image, PAPERLESS.local);
   }
 
   test.each([
     [
       "missing tag",
-      { [ZB_HEAD]: () => new Response(null, { status: MANIFEST_NOT_FOUND.status }) },
-      "tag v0 not found on ghcr.io",
+      { [HEAD_KEY]: () => new Response(null, { status: MANIFEST_NOT_FOUND.status }) },
+      "tag latest not found on ghcr.io",
     ],
     [
       "private or missing repository",
       { "GET https://ghcr.io/token": () => Response.json(GHCR_DENIED.body, { status: GHCR_DENIED.status }) },
-      "ghcr.io refused anonymous access to nicotsx/zerobyte (private or missing)",
+      "ghcr.io refused anonymous access to paperless-ngx/paperless-ngx (private or missing)",
     ],
     [
       "rate limit",
-      { [ZB_HEAD]: () => new Response(null, { status: 429 }) },
+      { [HEAD_KEY]: () => new Response(null, { status: 429 }) },
       "ghcr.io rate limit reached, try again later",
     ],
-    ["server error", { [ZB_HEAD]: () => new Response(null, { status: 503 }) }, "ghcr.io answered HTTP 503"],
+    ["server error", { [HEAD_KEY]: () => new Response(null, { status: 503 }) }, "ghcr.io answered HTTP 503"],
     [
       "no digest header",
-      { [ZB_HEAD]: () => new Response(null, { status: 200 }) },
+      { [HEAD_KEY]: () => new Response(null, { status: 200 }) },
       "ghcr.io sent no usable Docker-Content-Digest",
     ],
     [
@@ -223,15 +223,15 @@ describe("unknown results carry a reason", () => {
     [
       "network error",
       {
-        [ZB_HEAD]: () => {
+        [HEAD_KEY]: () => {
           throw new TypeError("fetch failed");
         },
       },
       "cannot reach ghcr.io",
     ],
   ])("%s", async (_name, override, reason) => {
-    expect(await checkZerobyte(override)).toEqual({
-      image: ZEROBYTE.image,
+    expect(await checkPaperless(override)).toEqual({
+      image: PAPERLESS.image,
       status: "unknown",
       remoteDigest: null,
       reason,
@@ -246,7 +246,7 @@ describe("unknown results carry a reason", () => {
             init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
           })
         : fetch(input, init);
-    const r = await createRegistryClient({ fetch: hanging, timeoutMs: 50 }).check(ZEROBYTE.image, ZEROBYTE.local);
+    const r = await createRegistryClient({ fetch: hanging, timeoutMs: 50 }).check(PAPERLESS.image, PAPERLESS.local);
     expect(r.reason).toBe("ghcr.io did not answer within 0.05 s");
   });
 
@@ -266,7 +266,7 @@ describe("unknown results carry a reason", () => {
 
   test("no local digest to compare with", async () => {
     const { fetch, calls } = recordedFetch();
-    const r = await createRegistryClient({ fetch }).check(NTFY.image, { repoDigests: [] });
+    const r = await createRegistryClient({ fetch }).check(GITEA.image, { repoDigests: [] });
     expect(r.reason).toBe("no local digest to compare with");
     expect(calls).toEqual([]);
   });
@@ -285,7 +285,7 @@ describe("unknown results carry a reason", () => {
         seen.push(init?.redirect);
         return fetch(input, init);
       },
-    }).check(NTFY.image, NTFY.local);
+    }).check(GITEA.image, GITEA.local);
     expect(seen).toEqual(["error", "error"]);
   });
 });

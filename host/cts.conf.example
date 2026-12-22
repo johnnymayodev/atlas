@@ -1,63 +1,61 @@
 # /etc/atlas/cts.conf: the CTs atlas-ctl may touch, and how to update each.
-# Root-owned, mode 644. Atlas can't change this file; only the user can.
+# Root-owned, mode 644. Atlas can't change this file; only you can.
+#
+# Replace the example sections at the end with your own CTs. Leave out the CT
+# Atlas runs in.
 #
 # Format: one [<CT id>] section per CT, then "key = value" lines. "#" starts a
 # comment. A CT that isn't listed here is refused by every verb. An unknown
 # key, a bad value, a duplicate CT or a missing recipe stops atlas-ctl with
 # exit code 3, so a typo can't widen what it does.
 #
-# Keys (default in brackets):
-#   recipe          compose | kuma | cloudflared (required)
-#                     compose:     docker compose pull, then up -d --remove-orphans
-#                                  in <dir>
-#                     kuma:        docker pull <image>, then stop, rm and
-#                                  docker run uptime-kuma like /root/kuma.sh
-#                     cloudflared: docker pull <image>, then rm -f the old
-#                                  container and rerun <dir>/cloudflared.sh
-#   dir             directory in the CT with docker-compose.yml or
-#                   cloudflared.sh [/root]
+# Keys in a section (default in brackets):
+#   recipe          compose | script (required)
+#                     compose: docker compose pull, then up -d --remove-orphans
+#                              in <dir>
+#                     script:  for a container started with docker run. docker
+#                              pull <image>, then stop and rm the old
+#                              container and run <script> with bash
+#   dir             compose only: directory in the CT with the compose file
+#                   [/root]
+#   image           script only: the image the container runs (required)
+#   script          script only: absolute path in the CT of a script that
+#                   starts the container again with docker run -d (required)
+#   container       script only: the container's name. Without it, every
+#                   container that runs <image> is replaced [none]
 #   quiesce         yes | no: docker compose stop before the restore point,
-#                   start after it. compose only [no]
+#                   start after it. compose only. Safer for databases [no]
 #   min_free_gib    free GiB needed on the CT's / before an update [2]
 #   health_timeout  seconds to wait for every container to be running and
 #                   healthy [180]
 #   probe           http(s) URL that must answer 2xx/3xx before the update
 #                   counts as healthy [none]
-#   image           image for kuma / cloudflared
-#                   [louislam/uptime-kuma:2 / cloudflare/cloudflared:latest]
 #
 # CTs with a bind mount (mpN: /host/path) get a vzdump restore point instead
 # of a snapshot. atlas-ctl reads that from `pct config`; there is no key.
+#
+# Keys for the whole host, above the first section. Set both or neither:
+#   dump_storage    Proxmox storage for vzdump restore points [local]
+#   dump_dir        the folder that storage keeps its archives in
+#                   [/var/lib/vz/dump]
+#
+# dump_storage = backups
+# dump_dir = /mnt/backups/dump
 
-[101]
-# cloudflared tunnel. The token stays in /root/cloudflared.sh; logs redact it.
-recipe = cloudflared
-
-[102]
-# bind mount: vzdump restore point
+[201]
+# A compose app with a database
 recipe = compose
+dir = /opt/paperless
 quiesce = yes
 
-[103]
+[202]
+# A compose app in /root, checked over HTTP after an update
 recipe = compose
+probe = http://192.0.2.202
 
-[106]
-recipe = compose
-quiesce = yes
-
-[107]
-# ntfy has its own healthcheck
-recipe = compose
-probe = http://192.168.1.107
-
-[108]
-recipe = kuma
-probe = http://192.168.1.108
-
-[109]
-recipe = compose
-probe = http://192.168.1.109
-
-[110]
-# bind mount (mp0: /mnt/nas/git): vzdump restore point
-recipe = compose
+[203]
+# A single container that a script starts
+recipe = script
+image = grafana/grafana:latest
+container = grafana
+script = /root/grafana.sh

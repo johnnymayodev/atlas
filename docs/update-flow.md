@@ -11,17 +11,17 @@ inside a CT. Atlas reaches it only through the forced-command SSH key (see
 | Verb | What it does | Output |
 |---|---|---|
 | `inventory` | Reads every allowlisted CT | One JSON line per CT, then one per container in it |
-| `update <id>` | Runs preflight, then starts a detached update job | `{"ct":107,"job":"update","unit":"atlas-update-107"}` |
-| `status <id>` | Last job and open restore point | `{"ct":107,"job":{…}\|null,"restore":{…}\|null}` |
+| `update <id>` | Runs preflight, then starts a detached update job | `{"ct":207,"job":"update","unit":"atlas-update-207"}` |
+| `status <id>` | Last job and open restore point | `{"ct":207,"job":{…}\|null,"restore":{…}\|null}` |
 | `log <id>` | The last job's log, secrets redacted | Plain text |
-| `rollback <id>` | Starts a detached job that restores the restore point | `{"ct":107,"job":"rollback","unit":"atlas-rollback-107"}` |
-| `finalize <id>` | Keeps the update: deletes the restore point | `{"ct":107,"finalized":true}` |
+| `rollback <id>` | Starts a detached job that restores the restore point | `{"ct":207,"job":"rollback","unit":"atlas-rollback-207"}` |
+| `finalize <id>` | Keeps the update: deletes the restore point | `{"ct":207,"finalized":true}` |
 
 Inventory lines:
 
 ```json
-{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":5368709120,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":null}
-{"type":"container","ct":107,"name":"/ntfy","image":"binwiederhier/ntfy:v2","image_id":"sha256:…","state":"running","health":"healthy","compose_project":"root","compose_service":"ntfy","repo_digests":["binwiederhier/ntfy@sha256:…"]}
+{"type":"ct","ct":207,"recipe":"compose","state":"running","free_bytes":5368709120,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":null}
+{"type":"container","ct":207,"name":"/gitea","image":"gitea/gitea:1","image_id":"sha256:…","state":"running","health":"healthy","compose_project":"root","compose_service":"gitea","repo_digests":["gitea/gitea@sha256:…"]}
 ```
 
 `min_free_gib`, `restore_method` (`snapshot`, or `vzdump` when the CT has a
@@ -74,9 +74,12 @@ Job statuses:
 2. **Quiesce** (`quiesce = yes`, compose only): `docker compose stop`.
 3. **Restore point**:
    - No bind mount: `pct snapshot <id> atlas_<YYYYmmddHHMMSS>`.
-   - A bind mount in `pct config` (`mpN: /host/path`, e.g. 102 and 110):
-     `vzdump --mode snapshot --storage local --compress zstd`, because
-     `pct snapshot` refuses bind mounts.
+   - A bind mount in `pct config` (`mpN: /host/path`):
+     `vzdump --mode snapshot --storage <dump_storage> --compress zstd`, because
+     `pct snapshot` refuses bind mounts. `dump_storage` (default `local`) and
+     its folder `dump_dir` (default `/var/lib/vz/dump`) are set together at the
+     top of `cts.conf`. atlas-ctl records which storage the CT's root disk is
+     on, for a rollback.
    - If this fails, a quiesced stack is started again and the job ends `error`.
 4. **Quiesce end**: `docker compose start`. If the stack doesn't start, the
    job ends `failed` with the restore point kept.
@@ -87,13 +90,13 @@ Job statuses:
    Nothing new → drop the restore point, `up-to-date`.
 7. **Recreate** by recipe:
    - `compose`: `docker compose up -d --remove-orphans` in `dir`.
-   - `kuma`: `docker stop` and `rm uptime-kuma`, then
-     `docker run -d --restart=unless-stopped -p 80:3001 -v uptime-kuma:/app/data --name uptime-kuma <image>`
-     (what `/root/kuma.sh` does, minus its data copy: the restore point
-     covers that).
-   - `cloudflared`: `docker rm -f` the containers that ran the image before
-     the pull (looked up with `ancestor=<image>` before pulling, since the tag
-     moves), then `bash <dir>/cloudflared.sh`.
+   - `script`, for a container started with `docker run`: `docker stop` and
+     `docker rm -f` the old container, then `bash <script>` in the CT. The old
+     container is looked up before the pull, since the tag moves: by name if
+     `container` is set, otherwise every container that runs `image`. Preflight
+     checks that the script exists. The script should only start the container
+     (`docker run -d …`); the pull, the restore point and the prune are
+     atlas-ctl's job.
 8. **Health**: every 5 s until `health_timeout` (default 180 s), every
    container in scope must be `running` and either have no healthcheck or be
    `healthy`, and the optional `probe` URL must answer 2xx/3xx. Failure ends
@@ -106,7 +109,7 @@ Job statuses:
     - `rollback`, snapshot: `pct rollback <id> <snap> --start 1`, then delete
       the snapshot.
     - `rollback`, vzdump: `pct stop`, `pct restore <id> <archive> --force 1
-      --storage local-lvm`, `pct start`, then delete the archive. A failed
+      --storage <its root disk's storage>`, `pct start`, then delete the archive. A failed
       restore leaves the CT stopped and the archive in place
       (`rollback-failed`).
 
