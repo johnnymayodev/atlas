@@ -1,21 +1,35 @@
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Notice } from "@/components/ui/notice";
 import { api } from "@/lib/api";
+
+const MIN_PASSWORD_LENGTH = 12;
 
 export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSignedIn: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  // The field is read on submit, so whatever a password manager put in it counts.
+  // The fields are read on submit, so whatever a password manager put in them counts.
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const password = String(new FormData(e.currentTarget).get("password") ?? "");
+    const form = new FormData(e.currentTarget);
+    const password = String(form.get("password") ?? "");
+    if (!passwordSet) {
+      const confirm = String(form.get("confirm") ?? "");
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+        return;
+      }
+      if (password !== confirm) {
+        setError("Those passwords don't match.");
+        return;
+      }
+    }
     setPending(true);
     setError(null);
     try {
-      await api.login(password);
+      if (passwordSet) await api.login(password);
+      else await api.setupPassword(password);
       onSignedIn();
     } catch (err) {
       const text = (err as Error).message;
@@ -26,39 +40,56 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-xs flex-col justify-center gap-6 p-4">
-      <h1 className="text-2xl font-semibold">Atlas</h1>
-      {passwordSet ? (
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          {/* Lets password managers save the entry under a name. */}
-          <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
-          <label htmlFor="password" className="text-sm font-medium">
-            Password
-          </label>
-          <Input
-            id="password"
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            required
-            aria-invalid={error !== null}
-            aria-describedby={error ? "login-error" : undefined}
-          />
-          {error && (
-            <p id="login-error" role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <Button type="submit" size="lg" disabled={pending}>
-            {pending ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
-      ) : (
-        <Notice tone="warn">
-          No admin password is set, so sign-in is off. Add <code className="font-mono">ATLAS_PASSWORD_HASH</code> to{" "}
-          <code className="font-mono">atlas.env</code>, then run <code className="font-mono">docker compose up -d</code>.
-        </Notice>
-      )}
+      <div>
+        <h1 className="text-2xl font-semibold">Atlas</h1>
+        {!passwordSet && (
+          <p className="mt-1 text-sm text-muted-foreground">Create an admin password to finish setting up Atlas.</p>
+        )}
+      </div>
+      <form onSubmit={submit} className="flex flex-col gap-3">
+        {/* Lets password managers save the entry under a name. */}
+        <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
+        <label htmlFor="password" className="text-sm font-medium">
+          {passwordSet ? "Password" : "Admin password"}
+        </label>
+        <Input
+          id="password"
+          name="password"
+          type="password"
+          autoComplete={passwordSet ? "current-password" : "new-password"}
+          minLength={passwordSet ? undefined : MIN_PASSWORD_LENGTH}
+          autoFocus
+          required
+          aria-invalid={error !== null}
+          aria-describedby={error ? "login-error" : undefined}
+        />
+        {!passwordSet && (
+          <>
+            <label htmlFor="confirm" className="text-sm font-medium">
+              Confirm password
+            </label>
+            <Input
+              id="confirm"
+              name="confirm"
+              type="password"
+              autoComplete="new-password"
+              minLength={MIN_PASSWORD_LENGTH}
+              required
+              aria-invalid={error !== null}
+              aria-describedby={error ? "login-error" : undefined}
+            />
+            <p className="text-xs text-muted-foreground">At least {MIN_PASSWORD_LENGTH} characters.</p>
+          </>
+        )}
+        {error && (
+          <p id="login-error" role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <Button type="submit" size="lg" disabled={pending}>
+          {passwordSet ? (pending ? "Signing in…" : "Sign in") : pending ? "Saving…" : "Create password"}
+        </Button>
+      </form>
     </main>
   );
 }

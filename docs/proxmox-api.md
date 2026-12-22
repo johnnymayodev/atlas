@@ -9,14 +9,13 @@ go through `atlas-ctl` instead (see `update-flow.md`).
 - Token `atlas@pve!app` (`ATLAS_PVE_TOKEN_ID`), privilege-separated, role
   `AtlasOps` (`VM.Audit, VM.PowerMgmt, Sys.Audit, Datastore.Audit`). Header:
   `Authorization: PVEAPIToken=atlas@pve!app=<secret>`.
-- **TLS is verified against the cluster CA**, `/etc/pve/pve-root-ca.pem` on
-  the host, copied to `/var/lib/atlas/pve-root-ca.pem` during setup. The node
-  cert (`pve-ssl.pem`) is signed by it and lists the node's address in its SAN,
-  so the full chain and the address are checked. Pinning the CA rather than the
-  node cert's fingerprint means a renewed node cert keeps working. A
-  fingerprint pin isn't possible safely anyway: Bun's `fetch` skips
-  `checkServerIdentity` when `rejectUnauthorized` is false, so that pattern
-  accepts any certificate. TLS checks are never turned off.
+- **TLS**: by default on LAN, Atlas accepts Proxmox's self-signed certificate
+  so setup doesn't require copying files off the host. If `/data/pve-root-ca.pem`
+  (or `ATLAS_PVE_CA`) is present, Atlas verifies the full certificate chain and
+  hostname against that cluster CA.
+- **Node auto-detection**: if `ATLAS_PVE_NODE` is unset, Atlas calls
+  `GET /nodes` once and uses the sole node automatically (failing clearly if
+  there are multiple nodes so you can set `ATLAS_PVE_NODE`).
 - Redirects are refused. Requests time out after 15 s.
 
 ## Calls

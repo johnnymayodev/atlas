@@ -35,12 +35,15 @@ export type Config = {
   proxmox: {
     /** e.g. `https://192.0.2.10:8006`. Null: not set up. */
     url: string | null;
-    node: string;
+    /** Proxmox node name. Null: auto-detected from `/api2/json/nodes`. */
+    node: string | null;
     tokenId: string;
     /** Secret. Never log it. Null: not set up. */
     tokenSecret: string | null;
-    /** Cluster CA PEM copied from /etc/pve/pve-root-ca.pem on the host. */
+    /** Optional cluster CA PEM (`/etc/pve/pve-root-ca.pem`). When absent, LAN self-signed certs are accepted. */
     caPath: string;
+    /** True when ATLAS_PVE_CA was explicitly set by the user. */
+    caPathExplicit: boolean;
     /** Storage whose usage the overview shows. */
     storage: string;
   };
@@ -109,10 +112,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     proxmox: {
       url: pveUrl,
-      node: env.ATLAS_PVE_NODE ?? "pve",
+      node: env.ATLAS_PVE_NODE || null,
       tokenId: env.ATLAS_PVE_TOKEN_ID ?? "atlas@pve!app",
       tokenSecret: env.ATLAS_PVE_TOKEN_SECRET || null,
       caPath: env.ATLAS_PVE_CA ?? join(dataDir, "pve-root-ca.pem"),
+      caPathExplicit: Boolean(env.ATLAS_PVE_CA),
       storage: env.ATLAS_PVE_STORAGE || "local-lvm",
     },
     power: { selfCt: selfCts[0] ?? null, criticalCts: ctIdsVar(env, "ATLAS_CRITICAL_CTS") },

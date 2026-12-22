@@ -59,16 +59,17 @@ export type StorageStatus = { storage: string; used: number; total: number; avai
 export type ProxmoxOptions = {
   /** e.g. `https://192.0.2.10:8006`. Must be https. */
   baseUrl: string;
-  node: string;
+  /** Node name. When omitted or null, auto-detected from `GET /nodes`. */
+  node?: string | null;
   /** `user@realm!tokenname` */
   tokenId: string;
   tokenSecret: string;
-  /** PEM of the cluster CA (`/etc/pve/pve-root-ca.pem`). Required: no unverified TLS. */
-  ca: string;
+  /** Optional cluster CA PEM (`/etc/pve/pve-root-ca.pem`). When omitted, LAN self-signed certs are accepted. */
+  ca?: string | null;
   power: PowerPolicy;
   /** Per request. Default 15 s. */
   timeoutMs?: number;
-  fetch?: (input: string, init?: RequestInit & { tls?: { ca?: string } }) => Promise<Response>;
+  fetch?: (input: string, init?: RequestInit & { tls?: { ca?: string; rejectUnauthorized?: boolean } }) => Promise<Response>;
 };
 
 /** The API answered with an error, or couldn't be reached. Never contains the token. */
@@ -148,28 +149,30 @@ function toCt(raw: unknown): CtSummary | null {
 export function createProxmoxClient(options: ProxmoxOptions) {
   const base = new URL(options.baseUrl);
   if (base.protocol !== "https:") throw new Error("Proxmox URL must be https");
-  if (!NODE_RE.test(options.node)) throw new Error("bad Proxmox node name");
+  if (options.node != null && !NODE_RE.test(options.node)) throw new Error("bad Proxmox node name");
   if (!TOKEN_ID_RE.test(options.tokenId)) throw new Error("bad Proxmox token id (want user@realm!name)");
   // The secret is never echoed, not even in this error.
   if (!TOKEN_SECRET_RE.test(options.tokenSecret)) throw new Error("bad Proxmox token secret (want a UUID)");
-  if (!options.ca.includes("-----BEGIN CERTIFICATE-----")) throw new Error("Proxmox CA must be a PEM certificate");
+  if (options.ca != null && !options.ca.includes("-----BEGIN CERTIFICATE-----")) {
+    throw new Error("Proxmox CA must be a PEM certificate");
+  }
 
   const origin = base.origin;
-  const node = options.node;
+  let resolvedNode: string | null = options.node ?? null;
+  let nodePromise: Promise<string> | null = null;
   const auth = `PVEAPIToken=${options.tokenId}=${options.tokenSecret}`;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
 
   async function call(method: "GET" | "POST", path: string, form?: Record<string, string>): Promise<unknown> {
-    const init: RequestInit & { tls: { ca: string } } = {
+    const init: RequestInit & { tls: { ca?: string; rejectUnauthorized?: boolean } } = {
       method,
       headers: { Authorization: auth, Accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
-      // Verify against the cluster CA. Bun ignores checkServerIdentity when
-      // rejectUnauthorized is false, so fingerprint pinning that way would
-      // accept any certificate; the CA keeps full chain and hostname checks.
-      tls: { ca: options.ca },
+      // Verify against the cluster CA when provided; otherwise accept
+      // Proxmox's default self-signed cert on the LAN.
+      tls: options.ca ? { ca: options.ca } : { rejectUnauthorized: false },
     };
     if (form) {
       init.body = new URLSearchParams(form);
@@ -213,8 +216,35 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return (body as { data: unknown }).data;
   }
 
+  /** Resolve the Proxmox node name, auto-detecting when ATLAS_PVE_NODE isn't set. */
+  async function resolveNode(): Promise<string> {
+    if (resolvedNode) return resolvedNode;
+    if (!nodePromise) {
+      nodePromise = (async () => {
+        const data = await call("GET", "/nodes");
+        if (!Array.isArray(data)) throw new ProxmoxError("Proxmox node list is not an array", 200);
+        const names = data
+          .map((item) => (item && typeof item === "object" ? (item as Record<string, unknown>).node : null))
+          .filter((n): n is string => typeof n === "string" && NODE_RE.test(n));
+        if (names.length === 0) {
+          throw new ProxmoxError("Proxmox returned no nodes; check token permissions or set ATLAS_PVE_NODE", 0);
+        }
+        if (names.length > 1) {
+          throw new ProxmoxError(`Proxmox has multiple nodes (${names.join(", ")}); set ATLAS_PVE_NODE`, 0);
+        }
+        resolvedNode = names[0]!;
+        return resolvedNode;
+      })().catch((err) => {
+        nodePromise = null;
+        throw err;
+      });
+    }
+    return nodePromise;
+  }
+
   /** Every LXC on the node, sorted by ID. */
   async function listCts(): Promise<CtSummary[]> {
+    const node = await resolveNode();
     const data = await call("GET", `/nodes/${node}/lxc`);
     if (!Array.isArray(data)) throw new ProxmoxError("Proxmox CT list is not an array", 200);
     return data
@@ -224,7 +254,9 @@ export function createProxmoxClient(options: ProxmoxOptions) {
   }
 
   async function ctStatus(vmid: number): Promise<CtSummary> {
-    const data = await call("GET", `/nodes/${node}/lxc/${checkVmid(vmid)}/status/current`);
+    const id = checkVmid(vmid);
+    const node = await resolveNode();
+    const data = await call("GET", `/nodes/${node}/lxc/${id}/status/current`);
     const ct = toCt(data);
     if (!ct) throw new ProxmoxError(`Proxmox sent no status for CT ${vmid}`, 200);
     return ct;
@@ -239,6 +271,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     if (!POWER_ACTIONS.includes(action)) throw new Error(`bad power action ${String(action)}`);
     const id = checkVmid(vmid);
     checkPowerGuard(options.power, vmid, action, opts.confirmOutage === true);
+    const node = await resolveNode();
     const data = await call("POST", `/nodes/${node}/lxc/${id}/status/${action}`, {});
     if (typeof data !== "string" || !UPID_RE.test(data)) {
       throw new ProxmoxError(`Proxmox sent no task ID for ${action} CT ${vmid}`, 200);
@@ -248,6 +281,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
 
   async function taskStatus(upid: string): Promise<TaskStatus> {
     if (!UPID_RE.test(upid)) throw new Error("bad task ID");
+    const node = await resolveNode();
     const data = await call("GET", `/nodes/${node}/tasks/${encodeURIComponent(upid)}/status`);
     const r = (data ?? {}) as Record<string, unknown>;
     const status = str(r.status) || "unknown";
@@ -279,6 +313,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
 
   /** Host CPU, memory and uptime (Sys.Audit). */
   async function nodeStatus(): Promise<NodeStatus> {
+    const node = await resolveNode();
     const r = ((await call("GET", `/nodes/${node}/status`)) ?? {}) as Record<string, unknown>;
     const cpuinfo = (r.cpuinfo ?? {}) as Record<string, unknown>;
     const memory = (r.memory ?? {}) as Record<string, unknown>;
@@ -296,13 +331,16 @@ export function createProxmoxClient(options: ProxmoxOptions) {
   /** Usage of one storage, e.g. `local-lvm` (Datastore.Audit). */
   async function storageStatus(storage: string): Promise<StorageStatus> {
     if (!STORAGE_RE.test(storage)) throw new Error("bad storage name");
+    const node = await resolveNode();
     const r = ((await call("GET", `/nodes/${node}/storage/${storage}/status`)) ?? {}) as Record<string, unknown>;
     return { storage, used: num(r.used), total: num(r.total), avail: num(r.avail), active: r.active === 1 };
   }
 
   /** The CT's IPv4 address from its `net0` config, or null (DHCP, or none). */
   async function ctIp(vmid: number): Promise<string | null> {
-    const r = ((await call("GET", `/nodes/${node}/lxc/${checkVmid(vmid)}/config`)) ?? {}) as Record<string, unknown>;
+    const id = checkVmid(vmid);
+    const node = await resolveNode();
+    const r = ((await call("GET", `/nodes/${node}/lxc/${id}/config`)) ?? {}) as Record<string, unknown>;
     const m = str(r.net0).match(/(?:^|,)ip=(\d{1,3}(?:\.\d{1,3}){3})(?:\/\d+)?(?:,|$)/);
     return m?.[1] ?? null;
   }

@@ -60,18 +60,18 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 | `ATLAS_DATA_DIR` | `./.data` (image: `/data`) | SQLite DB, later TLS and SSH files |
 | `ATLAS_WEB_DIST` | `web/dist` | Built web assets (production only) |
 | `NODE_ENV` | unset (image: `production`) | `production` serves the web app |
-| `ATLAS_PASSWORD_HASH` | unset | argon2id hash of the admin password (secret; `bun server/src/main.ts hash-password` makes the line). Unset: sign-in disabled |
+| `ATLAS_PASSWORD_HASH` | unset | Optional argon2id hash of the admin password (secret; `bun server/src/main.ts hash-password` makes the line). When unset, the admin password is created on first visit in the web UI and stored in SQLite |
 | `ATLAS_TLS_PORT` | `8443` | HTTPS port inside the container |
-| `ATLAS_PUBLIC_HTTPS_PORT` | `443` | Port HTTP requests are redirected to |
-| `ATLAS_TLS_CERT` / `ATLAS_TLS_KEY` | `<data dir>/tls/cert.pem` / `key.pem` | HTTPS is on only when both exist |
+| `ATLAS_PUBLIC_HTTPS_PORT` | `443` | Port HTTP requests are redirected to when HTTPS is on |
+| `ATLAS_TLS_CERT` / `ATLAS_TLS_KEY` | `<data dir>/tls/cert.pem` / `key.pem` | Optional; HTTPS turns on when both exist, otherwise Atlas serves plain HTTP |
 | `ATLAS_PVE_URL` | unset | Proxmox API, e.g. `https://192.0.2.10:8006`. Required |
-| `ATLAS_PVE_NODE` | `pve` | Proxmox node name |
+| `ATLAS_PVE_NODE` | auto-detected | Proxmox node name. Auto-detected from `/api2/json/nodes` when unset |
 | `ATLAS_PVE_TOKEN_ID` | `atlas@pve!app` | API token ID |
 | `ATLAS_PVE_TOKEN_SECRET` | unset | API token secret (secret). Required |
-| `ATLAS_PVE_CA` | `<data dir>/pve-root-ca.pem` | Proxmox cluster CA used to verify the API's cert |
+| `ATLAS_PVE_CA` | `<data dir>/pve-root-ca.pem` | Optional Proxmox cluster CA. Used when present; otherwise LAN self-signed certs are accepted |
 | `ATLAS_PVE_STORAGE` | `local-lvm` | Storage whose usage the overview shows |
-| `ATLAS_SELF_CT` | unset | The CT Atlas runs in. Atlas refuses to stop or reboot it |
+| `ATLAS_SELF_CT` | unset | The CT Atlas runs in. Atlas refuses to stop or reboot it (also auto-detected during host pairing) |
 | `ATLAS_CRITICAL_CTS` | unset | CT IDs, comma-separated, whose shutdown, stop and reboot need a second confirm |
 | `ATLAS_SSH_HOST` / `ATLAS_SSH_PORT` / `ATLAS_SSH_USER` | host of `ATLAS_PVE_URL` / `22` / `root` | Where atlas-ctl runs |
-| `ATLAS_SSH_KEY` | `<data dir>/ssh/id_ed25519` | Private key forced to atlas-ctl (secret) |
-| `ATLAS_SSH_HOST_KEY` | unset | Pinned ed25519 host key fingerprint, `SHA256:…`. Required |
+| `ATLAS_SSH_KEY` | `<data dir>/ssh/id_ed25519` | Private key forced to atlas-ctl (secret; auto-generated on first pairing) |
+| `ATLAS_SSH_HOST_KEY` | unset | Pinned ed25519 host key fingerprint, `SHA256:…` (saved automatically by host pairing, or set manually) |

@@ -6,6 +6,7 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Db } from "./db/client";
 import { sessions } from "./db/schema";
+import { getSetting, setSettingIfAbsent } from "./settings";
 
 export const SESSION_COOKIE = "atlas_session";
 /** A session ends after this long without a request. */
@@ -14,9 +15,21 @@ export const IDLE_MS = 12 * 60 * 60 * 1000;
 const TOUCH_EVERY_MS = 60 * 1000;
 export const MAX_FAILURES = 5;
 export const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+export const MIN_PASSWORD_LENGTH = 12;
 const MAX_PASSWORD_LENGTH = 1024;
-/** Paths that work without a session. */
-const PUBLIC_PATHS = new Set(["/api/health", "/api/login", "/api/logout", "/api/session"]);
+/** Paths that work without a session cookie. */
+const PUBLIC_PATHS = new Set([
+  "/api/health",
+  "/api/login",
+  "/api/logout",
+  "/api/session",
+  "/api/setup-password",
+  "/api/pair/setup.sh",
+  "/api/pair/atlas-ctl",
+  "/api/pair/complete",
+]);
+/** Non-browser endpoints authenticated with a one-time pairing bearer token. */
+const TOKEN_AUTH_PATHS = new Set(["/api/pair/complete"]);
 
 type Clock = () => number;
 
@@ -124,7 +137,7 @@ function clientIp(c: Context): string {
  */
 export function sameOriginOnly(): MiddlewareHandler {
   return async (c, next) => {
-    if (!/^(GET|HEAD|OPTIONS)$/.test(c.req.method)) {
+    if (!/^(GET|HEAD|OPTIONS)$/.test(c.req.method) && !TOKEN_AUTH_PATHS.has(c.req.path)) {
       const origin = c.req.header("origin");
       const ok =
         origin !== undefined
@@ -136,14 +149,14 @@ export function sameOriginOnly(): MiddlewareHandler {
   };
 }
 
-function cookieOptions(c: Context, production: boolean) {
-  // Secure always in production. In dev over http://localhost, Safari drops
-  // Secure cookies, so leave the flag off there only.
-  const secure = production || new URL(c.req.url).protocol === "https:";
+function cookieOptions(c: Context) {
+  // Set Secure whenever served over HTTPS; omit on plain LAN HTTP so browsers
+  // actually store the session cookie without requiring a TLS certificate.
+  const secure = new URL(c.req.url).protocol === "https:";
   return { httpOnly: true, secure, sameSite: "Strict" as const, path: "/", maxAge: IDLE_MS / 1000 };
 }
 
-/** Adds /api/login, /api/logout, /api/session and the session check for every other /api path. */
+/** Adds /api/login, /api/logout, /api/session, /api/setup-password and the session check for every other /api path. */
 export function installAuth(
   app: Hono,
   db: Db,
@@ -152,6 +165,7 @@ export function installAuth(
   const now = opts.now ?? Date.now;
   const store = createSessionStore(db, now);
   const limiter = createLoginLimiter({ now });
+  const activePasswordHash = () => opts.passwordHash ?? getSetting(db, "password_hash");
 
   app.use("/api/*", sameOriginOnly());
 
@@ -160,18 +174,43 @@ export function installAuth(
     const token = getCookie(c, SESSION_COOKIE);
     if (!token || !store.touch(token)) return c.json({ error: "sign in required" }, 401);
     // Keep the cookie's own expiry in step with the idle timeout.
-    setCookie(c, SESSION_COOKIE, token, cookieOptions(c, opts.production));
+    setCookie(c, SESSION_COOKIE, token, cookieOptions(c));
     await next();
   });
 
   app.get("/api/session", (c) => {
     const token = getCookie(c, SESSION_COOKIE);
-    return c.json({ authenticated: token ? store.touch(token) : false, passwordSet: opts.passwordHash !== null });
+    return c.json({ authenticated: token ? store.touch(token) : false, passwordSet: activePasswordHash() !== null });
+  });
+
+  app.post("/api/setup-password", async (c) => {
+    if (activePasswordHash() !== null) {
+      return c.json({ error: "admin password is already set" }, 409);
+    }
+    let password: unknown;
+    try {
+      password = ((await c.req.json()) as { password?: unknown }).password;
+    } catch {
+      password = undefined;
+    }
+    if (typeof password !== "string" || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
+      return c.json({ error: 'send JSON: {"password": "..."}' }, 400);
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return c.json({ error: `password must be at least ${MIN_PASSWORD_LENGTH} characters` }, 400);
+    }
+    const hash = await hashPassword(password);
+    if (opts.passwordHash !== null || !setSettingIfAbsent(db, "password_hash", hash)) {
+      return c.json({ error: "admin password is already set" }, 409);
+    }
+    setCookie(c, SESSION_COOKIE, store.create(), cookieOptions(c));
+    return c.json({ ok: true });
   });
 
   app.post("/api/login", async (c) => {
-    if (!opts.passwordHash) {
-      return c.json({ error: "no admin password set: add ATLAS_PASSWORD_HASH to atlas.env" }, 503);
+    const hash = activePasswordHash();
+    if (!hash) {
+      return c.json({ error: "no admin password set yet" }, 503);
     }
     let password: unknown;
     try {
@@ -192,18 +231,18 @@ export function installAuth(
       return c.json({ error: `too many failed sign-ins, try again in ${Math.ceil(wait / 60)} min` }, 429);
     }
     limiter.fail(ip);
-    if (!(await Bun.password.verify(password, opts.passwordHash))) {
+    if (!(await Bun.password.verify(password, hash))) {
       return c.json({ error: "wrong password" }, 401);
     }
     limiter.reset(ip);
-    setCookie(c, SESSION_COOKIE, store.create(), cookieOptions(c, opts.production));
+    setCookie(c, SESSION_COOKIE, store.create(), cookieOptions(c));
     return c.json({ ok: true });
   });
 
   app.post("/api/logout", (c) => {
     const token = getCookie(c, SESSION_COOKIE);
     if (token) store.delete(token);
-    deleteCookie(c, SESSION_COOKIE, { path: "/", secure: cookieOptions(c, opts.production).secure });
+    deleteCookie(c, SESSION_COOKIE, { path: "/", secure: cookieOptions(c).secure });
     return c.json({ ok: true });
   });
 }

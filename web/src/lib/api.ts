@@ -3,6 +3,7 @@ import type {
   CtStatus,
   JobStarted,
   Overview,
+  PairingStart,
   PowerAction,
   TaskStatus,
 } from "../../../server/src/api-types";
@@ -52,10 +53,13 @@ const post = async <T>(path: string, body?: unknown) =>
 
 export const api = {
   session: () => get<{ authenticated: boolean; passwordSet: boolean }>("/api/session"),
+  setupPassword: (password: string) => post<{ ok: true }>("/api/setup-password", { password }),
   login: (password: string) => post<{ ok: true }>("/api/login", { password }),
   logout: () => post<{ ok: true }>("/api/logout"),
   overview: () => get<Overview>("/api/overview"),
   check: () => post<Overview>("/api/check"),
+  pairStart: () => post<PairingStart>("/api/pair/start"),
+  pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),
   ct: (id: number) => get<CtDetail>(`/api/cts/${id}`),
   job: (id: number) => get<CtStatus>(`/api/cts/${id}/job`),
   log: async (id: number) => (await request(`/api/cts/${id}/log`)).text(),

@@ -57,9 +57,17 @@ function cookieFrom(res: Response): string {
 }
 
 describe("sign-in", () => {
-  test("the right password starts a session with a locked-down cookie", async () => {
-    const { login, req, db } = setup({ NODE_ENV: "production" });
-    const res = await login();
+  test("the right password starts a session with a locked-down cookie over https", async () => {
+    const { app, db } = setup({ NODE_ENV: "production" });
+    const res = await app.request(
+      "https://localhost/api/login",
+      {
+        method: "POST",
+        headers: { Origin: "https://localhost", "Content-Type": "application/json" },
+        body: JSON.stringify({ password: PASSWORD }),
+      },
+      IP_A,
+    );
     expect(res.status).toBe(200);
     const set = res.headers.get("set-cookie")!;
     expect(set).toContain("HttpOnly");
@@ -73,13 +81,71 @@ describe("sign-in", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.id).not.toBe(token);
     expect(rows[0]!.id).toMatch(/^[0-9a-f]{64}$/);
-    const s = await req("/api/session", { headers: { Cookie: cookieFrom(res) } });
+    const s = await app.request("https://localhost/api/session", { headers: { Cookie: cookieFrom(res) } }, IP_A);
     expect(await s.json()).toEqual({ authenticated: true, passwordSet: true });
   });
 
-  test("dev over plain http leaves Secure off (Safari drops it on localhost)", async () => {
-    const res = await setup().login();
+  test("plain http leaves Secure off so LAN HTTP login works out of the box", async () => {
+    const res = await setup({ NODE_ENV: "production" }).login();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("HttpOnly");
     expect(res.headers.get("set-cookie")).not.toContain("Secure");
+  });
+
+  test("first-run setup creates the admin password in SQLite and signs in", async () => {
+    const db = openDb(":memory:");
+    const app = createApp(loadConfig({}), db);
+    expect(await (await app.request("/api/session")).json()).toEqual({ authenticated: false, passwordSet: false });
+
+    // Too short is refused.
+    const shortRes = await app.request(
+      "/api/setup-password",
+      { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ password: "short" }) },
+      IP_A,
+    );
+    expect(shortRes.status).toBe(400);
+
+    // Cross-origin is refused.
+    const crossOrigin = await app.request(
+      "/api/setup-password",
+      { method: "POST", headers: { Origin: "http://evil.example", "Content-Type": "application/json" }, body: JSON.stringify({ password: PASSWORD }) },
+      IP_A,
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    // Valid password sets it and signs in immediately.
+    const ok = await app.request(
+      "/api/setup-password",
+      { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ password: PASSWORD }) },
+      IP_A,
+    );
+    expect(ok.status).toBe(200);
+    const cookie = cookieFrom(ok);
+    expect(await (await app.request("/api/session", { headers: { Cookie: cookie } })).json()).toEqual({
+      authenticated: true,
+      passwordSet: true,
+    });
+
+    // Can't be overwritten once set.
+    const again = await app.request(
+      "/api/setup-password",
+      { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ password: "another long password" }) },
+      IP_A,
+    );
+    expect(again.status).toBe(409);
+
+    // Login works with the newly saved password.
+    const loginRes = await app.request(
+      "/api/login",
+      { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ password: PASSWORD }) },
+      IP_A,
+    );
+    expect(loginRes.status).toBe(200);
+  });
+
+  test("setup-password is refused when ATLAS_PASSWORD_HASH is already set in env", async () => {
+    const { post } = setup();
+    expect((await post("/api/setup-password", { password: "another long password" })).status).toBe(409);
   });
 
   test("a wrong password is refused", async () => {

@@ -5,13 +5,14 @@ import { installAuth } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
 import { createOps, type Services } from "./ops";
+import { createPairing, installPairingRoutes } from "./pairing";
 import { installRoutes } from "./routes";
 import { buildServices } from "./services";
 
 export function createApp(
   config: Config,
   db: Db,
-  opts: { now?: () => number; services?: Services } = {},
+  opts: { now?: () => number; services?: Services; atlasCtlPath?: string } = {},
 ) {
   const app = new Hono();
 
@@ -23,7 +24,14 @@ export function createApp(
     return c.json({ ok: true });
   });
 
-  installRoutes(app, createOps(db, opts.services ?? buildServices(config), { now: opts.now }));
+  const built = opts.services ? null : buildServices(config, db);
+  const services = opts.services ?? built!;
+
+  installRoutes(app, createOps(db, services, { now: opts.now }));
+  installPairingRoutes(
+    app,
+    createPairing(config, db, () => built?.reload(), { now: opts.now, atlasCtlPath: opts.atlasCtlPath }),
+  );
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

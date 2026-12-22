@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ActionDialog, type ActionRequest } from "@/components/action-dialog";
 import { CtList, RouteLink } from "@/components/ct-list";
 import { CtPane } from "@/components/ct-pane";
+import { DockerUpdatesDialog } from "@/components/docker-updates-dialog";
 import { Login } from "@/components/login";
 import { OverviewPane } from "@/components/overview-pane";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ export function App() {
   }
   if (!session) return null;
   if (!session.authenticated) {
-    return <Login passwordSet={session.passwordSet} onSignedIn={() => setSession({ ...session, authenticated: true })} />;
+    return <Login passwordSet={session.passwordSet} onSignedIn={() => setSession({ passwordSet: true, authenticated: true })} />;
   }
   return <Shell onSignOut={() => setSession({ ...session, authenticated: false })} />;
 }
@@ -49,6 +50,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const selected = useSelectedCt();
   const now = useNow(30_000);
   const [action, setAction] = useState<ActionRequest | null>(null);
+  const [pairOpen, setPairOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const { overview } = atlas;
   const ct = overview?.cts.find((c) => c.id === selected);
@@ -86,9 +88,15 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           <RouteLink to="/" current={selected === null} className="rounded-sm text-lg font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
             Atlas
           </RouteLink>
-          <Button variant="outline" size="sm" className="ml-auto" disabled={atlas.checking} onClick={atlas.check}>
-            {atlas.checking ? "Checking…" : "Check now"}
-          </Button>
+          {overview.dockerUpdatesEnabled ? (
+            <Button variant="outline" size="sm" className="ml-auto" disabled={atlas.checking} onClick={atlas.check}>
+              {atlas.checking ? "Checking…" : "Check now"}
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" className="ml-auto" onClick={() => setPairOpen(true)}>
+              Enable updates
+            </Button>
+          )}
         </div>
         <CtList cts={overview.cts} selected={selected} onUpdate={(id) => setAction({ kind: "update", id })} />
         <div className="mt-auto p-3">
@@ -120,7 +128,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             </Notice>
           )}
           {selected === null ? (
-            <OverviewPane overview={overview} now={now} onAction={setAction} />
+            <OverviewPane overview={overview} now={now} onAction={setAction} onEnableUpdates={() => setPairOpen(true)} />
           ) : ct ? (
             <CtPane key={ct.id} ct={ct} atlas={atlas} now={now} onAction={setAction} />
           ) : (
@@ -130,6 +138,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       </main>
 
       {action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />}
+      {pairOpen && <DockerUpdatesDialog atlas={atlas} onClose={() => setPairOpen(false)} />}
     </div>
   );
 }
