@@ -1,0 +1,10 @@
+#!/bin/bash
+# Test stub for vzdump: writes the archive, log and notes like the real one.
+set -u
+printf 'vzdump %s\n' "$*" >>"$STUB_DIR/calls.log"
+[[ -e $STUB_DIR/fail_vzdump ]] && { echo "stub: vzdump failed" >&2; exit 1; }
+base="$ATLAS_CTL_DUMP_DIR/vzdump-lxc-$1-$(date +%Y_%m_%d-%H_%M_%S)"
+echo "INFO: creating vzdump archive '$base.tar.zst'"
+echo archive >"$base.tar.zst"
+echo log >"$base.log"
+echo "atlas pre-update" >"$base.tar.zst.notes"

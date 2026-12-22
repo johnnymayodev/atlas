@@ -1,0 +1,133 @@
+// All server state for the signed-in app: the overview, running jobs, and
+// power tasks. Components read from here and call these actions.
+import { useCallback, useRef, useState } from "react";
+import { api, type CtStatus, type Overview, type PowerAction } from "@/lib/api";
+import { isActive } from "@/lib/status";
+import { usePoll } from "./use-poll";
+
+const OVERVIEW_MS = 10_000;
+const JOB_MS = 2_500;
+const TASK_MS = 1_500;
+/** The server re-checks a CT's images in the background after a job. */
+const RECHECK_MS = 5_000;
+
+export type PowerState = { action: PowerAction; upid: string | null; error: string | null };
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export function useAtlas() {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [jobErrors, setJobErrors] = useState<Record<number, string>>({});
+  const [power, setPower] = useState<Record<number, PowerState>>({});
+  const requests = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const mine = ++requests.current;
+    try {
+      const next = await api.overview();
+      if (mine !== requests.current) return; // a newer answer is on its way
+      setOverview(next);
+      setLoadError(null);
+    } catch (err) {
+      if (mine === requests.current) setLoadError(message(err));
+    }
+  }, []);
+
+  usePoll("overview", OVERVIEW_MS, refresh);
+
+  const check = async () => {
+    setChecking(true);
+    setCheckError(null);
+    try {
+      const next = await api.check();
+      requests.current++;
+      setOverview(next);
+      setLoadError(null);
+    } catch (err) {
+      setCheckError(message(err));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const applyJob = (status: CtStatus) =>
+    setOverview(
+      (o) =>
+        o && {
+          ...o,
+          cts: o.cts.map((c) =>
+            c.id === status.ct && c.managed
+              ? { ...c, managed: { ...c.managed, job: status.job, restore: status.restore } }
+              : c,
+          ),
+        },
+    );
+
+  const running = (overview?.cts ?? []).filter((c) => isActive(c.managed?.job)).map((c) => c.id);
+  usePoll(running.length ? running.join() : null, JOB_MS, async () => {
+    const done = await Promise.all(
+      running.map(async (id) => {
+        try {
+          const status = await api.job(id);
+          applyJob(status);
+          setJobErrors(({ [id]: _, ...rest }) => rest);
+          return !isActive(status.job);
+        } catch (err) {
+          setJobErrors((e) => ({ ...e, [id]: message(err) }));
+          return false;
+        }
+      }),
+    );
+    if (done.some(Boolean)) {
+      void refresh();
+      setTimeout(refresh, RECHECK_MS);
+    }
+  });
+
+  const tasks = Object.entries(power).filter(([, p]) => p.upid && !p.error);
+  usePoll(tasks.length ? tasks.map(([, p]) => p.upid).join() : null, TASK_MS, async () => {
+    for (const [key, p] of tasks) {
+      const id = Number(key);
+      const task = await api.task(p.upid ?? "");
+      if (task.status !== "stopped") continue;
+      if (task.ok) setPower(({ [id]: _, ...rest }) => rest);
+      else setPower((s) => ({ ...s, [id]: { ...p, error: task.exitstatus ?? "the task failed" } }));
+      await refresh();
+    }
+  });
+
+  return {
+    overview,
+    loadError,
+    checking,
+    checkError,
+    jobErrors,
+    power,
+    check,
+    dismissCheckError: () => setCheckError(null),
+    dismissPowerError: (id: number) => setPower(({ [id]: _, ...rest }) => rest),
+    // These throw, so the confirm dialog can show why it didn't work.
+    update: async (id: number) => {
+      await api.update(id);
+      await refresh();
+    },
+    rollback: async (id: number) => {
+      await api.rollback(id);
+      await refresh();
+    },
+    keep: async (id: number) => {
+      await api.finalize(id);
+      await refresh();
+    },
+    setPowerState: async (id: number, action: PowerAction, confirmOutage: boolean) => {
+      const { upid } = await api.power(id, action, confirmOutage);
+      setPower((s) => ({ ...s, [id]: { action, upid, error: null } }));
+      await refresh();
+    },
+  };
+}
+
+export type Atlas = ReturnType<typeof useAtlas>;

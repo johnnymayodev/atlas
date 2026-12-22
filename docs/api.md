@@ -1,0 +1,66 @@
+# API
+
+Every route here needs a session cookie (401 without one). Every POST also
+has to pass the same-origin check (403). See `security.md`. Code:
+`server/src/routes.ts` (routes) and `server/src/ops.ts` (what they do). The
+answers' types are in `server/src/api-types.ts`, which the web app uses too.
+
+No route runs a command of the caller's choosing. atlas-ctl gets a fixed verb
+and a CT ID that matches `^[1-9][0-9]{2,8}$`. Proxmox gets one of four power
+actions.
+
+## Routes
+
+| Route | Answer |
+|---|---|
+| `GET /api/overview` | Host, CTs, last check time, the 20 latest events |
+| `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
+| `GET /api/events?limit=50&ct=107` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
+| `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |
+| `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point |
+| `GET /api/cts/:id/log` | The last job's log, as plain text |
+| `POST /api/cts/:id/update` | Start an update. 202 with `{ct, job, unit}` |
+| `POST /api/cts/:id/rollback` | Start a rollback to the restore point. 202 |
+| `POST /api/cts/:id/finalize` | Keep the update and delete the restore point |
+| `POST /api/cts/:id/power` | Body `{"action": "start\|shutdown\|stop\|reboot", "confirmOutage": true?}`. 202 with `{upid}` |
+| `GET /api/tasks/:upid` | Proxmox task status for that UPID |
+
+`job`, `log`, `update`, `rollback` and `finalize` only work on managed CTs:
+CTs in `/etc/atlas/cts.conf` that a Check now has seen. Others get 404.
+
+## Overview
+
+- **Host**: CPU, memory, uptime and PVE version from `/nodes/pve/status`, plus
+  `local-lvm` usage.
+- **CTs**: every CT Proxmox lists, plus managed CTs Proxmox didn't return.
+  Each has its IP (from `net0` in the CT config, cached 10 min), `self`
+  (CT 111: no shutdown, stop or reboot) and `outageWarning` (CT 101).
+- **managed**: what atlas-ctl and the registry said at the last check: recipe,
+  free disk, restore point, job, and each container's image with its status
+  (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also
+  what an update would do, for the confirm dialog: `minFreeGib` (free disk it
+  needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
+  stops while the restore point is taken).
+- **proxmoxError**: why host and CT numbers are missing, if they are. Managed
+  CTs still show from the stored check.
+
+## Errors
+
+Errors are JSON `{"error": "…"}`.
+
+| Status | When |
+|---|---|
+| 400 | Bad CT ID, bad body, bad task ID, or atlas-ctl usage error (`kind: "usage"`) |
+| 404 | CT not found, or not managed |
+| 409 | atlas-ctl refused (`kind: "refused"`: preflight failed, a job is running, no restore point), or a power guard (`code: "self"` or `"confirm-required"`) |
+| 502 | atlas-ctl config error or SSH failure (`kind: "config"` or `"transport"`), or the Proxmox API failed |
+| 503 | A service isn't set up: no token secret, CA file or SSH key. The message names what's missing |
+| 500 | Anything else. Details go to the server log, not the response |
+
+## Events
+
+Each action writes an event: `check` (CT 0, the whole host), `update`,
+`rollback`, `finalize` and `power`. A job's result (healthy, failed, rolled
+back…) is logged the first time Atlas reads the finished job's status, and
+only once. After an update or rollback finishes with changes, Atlas re-checks
+that CT's images in the background.

@@ -1,0 +1,33 @@
+#!/bin/bash
+# Test stub for pct. Scenario files live in $STUB_DIR/ct<id>/.
+set -u
+printf 'pct %s\n' "$*" >>"$STUB_DIR/calls.log"
+sub=$1
+id=${2:-}
+d="$STUB_DIR/ct$id"
+case $sub in
+  status)
+    printf 'status: %s\n' "$(cat "$d/status" 2>/dev/null || echo running)"
+    ;;
+  config)
+    if [[ -f $d/config ]]; then cat "$d/config"; else
+      printf 'arch: amd64\nrootfs: local-lvm:vm-%s-disk-0,size=8G\n' "$id"
+    fi
+    ;;
+  exec)
+    shift 2
+    [[ ${1:-} == -- ]] && shift
+    export STUB_CT=$id
+    exec "$@"
+    ;;
+  snapshot | delsnapshot | rollback | stop | start | restore)
+    [[ -e $STUB_DIR/fail_$sub ]] && { echo "stub: pct $sub failed" >&2; exit 1; }
+    if [[ $sub == stop ]]; then echo stopped >"$d/status"; fi
+    if [[ $sub == start ]]; then echo running >"$d/status"; fi
+    exit 0
+    ;;
+  *)
+    echo "stub pct: unexpected $sub" >&2
+    exit 99
+    ;;
+esac

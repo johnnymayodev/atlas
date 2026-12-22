@@ -1,0 +1,5 @@
+#!/bin/bash
+# Test stub for df inside a CT: available KiB from ct<id>/df_avail_kb.
+avail=$(cat "$STUB_DIR/ct${STUB_CT:?}/df_avail_kb" 2>/dev/null || echo 10485760)
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/mapper/vm 8000000 1000 $avail 10% /"

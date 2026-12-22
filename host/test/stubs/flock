@@ -1,0 +1,4 @@
+#!/bin/bash
+# Test stub for flock: "held" when $STUB_DIR/lock_held exists.
+[[ -e $STUB_DIR/lock_held ]] && exit 1
+exit 0

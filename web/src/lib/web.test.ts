@@ -1,0 +1,188 @@
+import { describe, expect, test } from "bun:test";
+import type { CtView, Job } from "../../../server/src/api-types";
+import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
+import { blockedReason, canOfferUpdate, ctStatus, decision } from "./status";
+import { jobSteps } from "./steps";
+
+const GiB = 1024 ** 3;
+const job = (status: string, kind: Job["kind"] = "update"): Job => ({
+  kind,
+  status,
+  started: 1,
+  finished: null,
+  message: "",
+  resolution: null,
+});
+const restore = { kind: "snapshot" as const, name: "atlas_1", created: 1 };
+
+function ct(managed: Partial<NonNullable<CtView["managed"]>> | null, over: Partial<CtView> = {}): CtView {
+  return {
+    id: 107,
+    name: "ntfy",
+    ip: null,
+    status: "running",
+    cpu: 0,
+    cpus: 1,
+    mem: 1,
+    maxmem: 2,
+    disk: 1,
+    maxdisk: 2,
+    uptime: 1,
+    self: false,
+    outageWarning: null,
+    managed: managed && {
+      recipe: "compose",
+      freeBytes: 5 * GiB,
+      minFreeGib: 2,
+      restoreMethod: "snapshot",
+      quiesce: false,
+      restore: null,
+      job: null,
+      updates: 0,
+      images: [
+        {
+          container: "ntfy",
+          image: "ntfy:v2",
+          imageId: "sha256:a",
+          state: "running",
+          health: null,
+          status: "up-to-date",
+          remoteDigest: null,
+          reason: null,
+        },
+      ],
+      ...managed,
+    },
+    ...over,
+  };
+}
+
+describe("format", () => {
+  test("sizes, percentages and digests", () => {
+    expect([bytes(0), bytes(48 * 1024 ** 2), bytes(1.42 * GiB), bytes(62 * GiB)]).toEqual([
+      "0 B",
+      "48 MiB",
+      "1.4 GiB",
+      "62 GiB",
+    ]);
+    expect(percent(1, 4)).toBe(25);
+    expect(percent(1, 0)).toBeNull();
+    expect(percent(null, 4)).toBeNull();
+    expect(shortDigest(`sha256:${"ab".repeat(32)}`)).toBe("abababababab");
+    expect(shortImage("valkey/valkey:9@sha256:4186")).toBe("valkey/valkey:9");
+  });
+
+  test("times", () => {
+    const now = 1e12;
+    expect(ago(now + 5000, now)).toBe("just now"); // server clock slightly ahead
+    expect(ago(now - 59 * 60_000, now)).toBe("59 min ago");
+    expect(ago(now - 47 * 3_600_000, now)).toBe("47 h ago");
+    expect(ago(now - 72 * 3_600_000, now)).toBe("3 d ago");
+    expect([duration(7), duration(65), duration(3 * 3600), duration(530_000)]).toEqual(["7s", "1m 5s", "3h 0m", "6d 3h"]);
+  });
+});
+
+describe("CT status", () => {
+  test.each([
+    ["This app", ct(null, { self: true })],
+    ["Not managed", ct(null)],
+    ["Up to date", ct({})],
+    ["No containers seen", ct({ images: [] })],
+    ["Update available", ct({ updates: 1 })],
+    ["2 updates", ct({ updates: 2 })],
+    ["Update blocked", ct({ updates: 1, freeBytes: GiB })],
+    ["Updating", ct({ updates: 1, job: job("queued") })],
+    ["Rolling back", ct({ restore, job: job("running", "rollback") })],
+    ["Keep or roll back", ct({ restore, job: job("healthy") })],
+    ["Update failed", ct({ restore, job: job("failed") })],
+    ["Rollback failed", ct({ restore, job: job("rollback-failed", "rollback") })],
+    ["Restore point open", ct({ restore })],
+  ])("%s", (text, view) => {
+    expect(ctStatus(view).text).toBe(text);
+  });
+
+  test("an update is blocked by low disk or a stopped CT, not by missing numbers", () => {
+    expect(blockedReason(ct({ freeBytes: 1.4 * GiB }))).toBe(
+      "Only 1.4 GiB free inside the container; an update needs 2 GiB.",
+    );
+    expect(blockedReason(ct({}, { status: "stopped" }))).toContain("Start it first");
+    expect(blockedReason(ct({ freeBytes: null }, { status: null }))).toBeNull();
+  });
+
+  test("no Update button while a job runs or a restore point is open", () => {
+    expect(canOfferUpdate(ct({ updates: 1 }))).toBe(true);
+    expect(canOfferUpdate(ct({ updates: 1, job: job("running") }))).toBe(false);
+    expect(canOfferUpdate(ct({ updates: 1, restore }))).toBe(false);
+    expect(canOfferUpdate(ct({ updates: 0 }))).toBe(false);
+  });
+
+  test("a leftover restore point after a rollback can only be deleted", () => {
+    expect(decision(ct({ restore, job: job("rolled-back", "rollback") }))).toMatchObject({
+      rollback: false,
+      keepLabel: "Delete restore point",
+    });
+    expect(decision(ct({ restore, job: job("running") }))).toBeNull();
+    expect(decision(ct({}))).toBeNull();
+  });
+});
+
+describe("job steps", () => {
+  const states = (kind: Job["kind"], status: string, ...lines: string[]) =>
+    jobSteps({ kind, status }, lines.map((l) => (l.startsWith(">") ? l.slice(1) : `[2026-12-21 10:00:00] ${l}`)).join("\n")).map(
+      (s) => s.state,
+    );
+
+  test("follows a running update", () => {
+    expect(states("update", "running", "update CT 107 (recipe compose)", "taking snapshot atlas_1", "pulling images for the tags in use")).toEqual(
+      ["done", "done", "running", "waiting", "waiting", "waiting"],
+    );
+  });
+
+  test("docker output can't fake a step", () => {
+    expect(states("update", "running", "update CT 107 (recipe compose)", ">removing dangling images")[0]).toBe("running");
+  });
+
+  test("marks the step that failed", () => {
+    expect(states("update", "failed", "taking snapshot a", "pulling images", "recreating containers", "waiting up to 180s")).toEqual([
+      "done",
+      "done",
+      "done",
+      "done",
+      "failed",
+      "skipped",
+    ]);
+  });
+
+  test("nothing new, healthy, and rollback", () => {
+    expect(states("update", "up-to-date", "CT 110 has bind mounts, so …", "pulling images")).toEqual([
+      "done",
+      "done",
+      "done",
+      "skipped",
+      "skipped",
+      "skipped",
+    ]);
+    expect(new Set(states("update", "healthy"))).toEqual(new Set(["done"]));
+    expect(states("rollback", "running", "rolling CT 107 back to snapshot atlas_1")).toEqual(["running", "waiting"]);
+    expect(states("rollback", "rollback-failed", "restoring CT 110 from x")).toEqual(["failed", "skipped"]);
+  });
+
+  test("the markers still match what host/atlas-ctl writes", async () => {
+    const script = await Bun.file(new URL("../../../host/atlas-ctl", import.meta.url)).text();
+    for (const text of [
+      "update CT $id",
+      "stopping the stack",
+      "taking snapshot",
+      "has bind mounts",
+      "pulling images",
+      "recreating containers",
+      "waiting up to",
+      "removing dangling images",
+      "rolling CT",
+      "restoring CT",
+      "removed restore point",
+    ]) {
+      expect(script).toMatch(new RegExp(`say "[^"]*${text.replace("$", "\\$")}`));
+    }
+  });
+});

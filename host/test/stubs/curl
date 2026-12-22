@@ -1,0 +1,4 @@
+#!/bin/bash
+# Test stub for curl (health probe).
+printf 'curl %s\n' "$*" >>"$STUB_DIR/calls.log"
+exit "$(cat "$STUB_DIR/curl_exit" 2>/dev/null || echo 0)"

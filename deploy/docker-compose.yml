@@ -1,0 +1,16 @@
+# Copy to /root/docker-compose.yml in CT 111, then: docker compose up -d
+# Data lives in /var/lib/atlas on the CT (chown 1000:1000 before first start).
+services:
+  atlas:
+    image: ghcr.io/johnnymayodev/atlas:v0
+    container_name: atlas
+    restart: unless-stopped
+    ports:
+      - "80:8080"   # redirects to https (and answers the healthcheck)
+      - "443:8443"  # HTTPS, once /var/lib/atlas/tls/{cert,key}.pem exist
+    env_file: /root/atlas.env  # mode 600: ATLAS_PASSWORD_HASH, ATLAS_PVE_TOKEN_SECRET
+    environment:
+      - TZ=America/New_York
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /var/lib/atlas:/data
