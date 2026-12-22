@@ -10,11 +10,11 @@ import {
   type ProxmoxOptions,
 } from "./proxmox";
 import {
-  CONFIG_107,
-  LOCAL_LVM_STATUS,
+  CONFIG_207,
+  STORAGE_STATUS,
   LXC_LIST,
   NODE_STATUS,
-  STATUS_107,
+  STATUS_207,
   STOPPED_CT,
   TASK_DONE,
   TASK_FAILED,
@@ -22,8 +22,9 @@ import {
 } from "./proxmox.fixtures";
 
 const SECRET = "0b5f4a3e-9c2d-4e1f-8a7b-6c5d4e3f2a1b";
+const POWER = { selfCt: 211, criticalCts: [201] };
 const CA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
-const UPID_STOP = "UPID:pve:0029A1B2:0B1C2D3E:6B290000:vzstop:107:atlas@pve!app:";
+const UPID_STOP = "UPID:pve:0029A1B2:0B1C2D3E:6B290000:vzstop:207:atlas@pve!app:";
 
 type Call = {
   url: string;
@@ -45,7 +46,7 @@ function fake(routes: Record<string, Handler>) {
       init,
     };
     calls.push(call);
-    const path = url.replace("https://192.168.1.99:8006/api2/json", "");
+    const path = url.replace("https://192.0.2.10:8006/api2/json", "");
     const handler = routes[`${call.method} ${path}`];
     if (!handler) throw new Error(`unexpected request ${call.method} ${path}`);
     return handler(call);
@@ -60,11 +61,12 @@ const pveError = (status: number, statusText: string, body: unknown = { data: nu
 function client(routes: Record<string, Handler>, extra: Partial<ProxmoxOptions> = {}) {
   const f = fake(routes);
   const c = createProxmoxClient({
-    baseUrl: "https://192.168.1.99:8006",
+    baseUrl: "https://192.0.2.10:8006",
     node: "pve",
     tokenId: "atlas@pve!app",
     tokenSecret: SECRET,
     ca: CA,
+    power: POWER,
     fetch: f.fetch,
     ...extra,
   });
@@ -84,15 +86,16 @@ async function rejects(fn: () => Promise<unknown>) {
 
 describe("setup", () => {
   const base: ProxmoxOptions = {
-    baseUrl: "https://192.168.1.99:8006",
+    baseUrl: "https://192.0.2.10:8006",
     node: "pve",
     tokenId: "atlas@pve!app",
     tokenSecret: SECRET,
     ca: CA,
+    power: POWER,
   };
 
   test.each([
-    ["plain http", { baseUrl: "http://192.168.1.99:8006" }, "must be https"],
+    ["plain http", { baseUrl: "http://192.0.2.10:8006" }, "must be https"],
     ["bad node", { node: "pve/../x" }, "bad Proxmox node name"],
     ["bad token id", { tokenId: "atlas" }, "bad Proxmox token id"],
     ["bad secret", { tokenSecret: `${SECRET}x` }, "bad Proxmox token secret"],
@@ -110,26 +113,26 @@ describe("setup", () => {
 });
 
 describe("reading CTs", () => {
-  test("lists every CT from the recorded response, sorted by ID", async () => {
+  test("lists every CT sorted by ID", async () => {
     const { c, calls } = client({ "GET /nodes/pve/lxc": data(LXC_LIST) });
     const cts = await c.listCts();
-    expect(cts.map((ct) => ct.vmid)).toEqual([101, 102, 103, 104, 105, 106, 107, 108, 109, 110]);
-    expect(cts.find((ct) => ct.vmid === 107)).toEqual({
-      vmid: 107,
-      name: "ntfy",
+    expect(cts.map((ct) => ct.vmid)).toEqual([201, 202, 207, 210]);
+    expect(cts.find((ct) => ct.vmid === 207)).toEqual({
+      vmid: 207,
+      name: "gitea",
       status: "running",
       cpus: 1,
       cpu: 0,
-      mem: LXC_LIST.find((r) => r.vmid === 107)!.mem as number,
+      mem: LXC_LIST.find((r) => r.vmid === 207)!.mem as number,
       maxmem: 536870912,
       swap: 0,
       maxswap: 536870912,
-      disk: 1578717184,
-      maxdisk: 8350298112,
-      uptime: LXC_LIST.find((r) => r.vmid === 107)!.uptime as number,
+      disk: 1610612736,
+      maxdisk: 8589934592,
+      uptime: LXC_LIST.find((r) => r.vmid === 207)!.uptime as number,
     });
     const call = calls[0]!;
-    expect(call.url).toBe("https://192.168.1.99:8006/api2/json/nodes/pve/lxc");
+    expect(call.url).toBe("https://192.0.2.10:8006/api2/json/nodes/pve/lxc");
     expect(call.headers.get("authorization")).toBe(`PVEAPIToken=atlas@pve!app=${SECRET}`);
     expect(call.init.tls).toEqual({ ca: CA });
     expect(call.init.redirect).toBe("error");
@@ -137,23 +140,23 @@ describe("reading CTs", () => {
 
   test("a stopped CT reads as stopped with zero uptime", async () => {
     const { c } = client({ "GET /nodes/pve/lxc": data([STOPPED_CT]) });
-    expect(await c.listCts()).toEqual([expect.objectContaining({ vmid: 111, status: "stopped", uptime: 0, mem: 0 })]);
+    expect(await c.listCts()).toEqual([expect.objectContaining({ vmid: 211, status: "stopped", uptime: 0, mem: 0 })]);
   });
 
   test("skips entries without a numeric vmid", async () => {
     const { c } = client({ "GET /nodes/pve/lxc": data([{ name: "?" }, STOPPED_CT, null]) });
-    expect((await c.listCts()).map((ct) => ct.vmid)).toEqual([111]);
+    expect((await c.listCts()).map((ct) => ct.vmid)).toEqual([211]);
   });
 
   test("status of one CT", async () => {
-    const { c, calls } = client({ "GET /nodes/pve/lxc/107/status/current": data(STATUS_107) });
-    expect(await c.ctStatus(107)).toEqual(expect.objectContaining({ vmid: 107, name: "ntfy", status: "running" }));
+    const { c, calls } = client({ "GET /nodes/pve/lxc/207/status/current": data(STATUS_207) });
+    expect(await c.ctStatus(207)).toEqual(expect.objectContaining({ vmid: 207, name: "gitea", status: "running" }));
     expect(calls[0]!.method).toBe("GET");
   });
 
   test("rejects a bad CT id before any request", async () => {
     const { c, calls } = client({});
-    for (const id of [0, 99, 1.5, -107, Number.NaN]) {
+    for (const id of [0, 99, 1.5, -207, Number.NaN]) {
       await rejects(() => c.ctStatus(id));
     }
     expect(calls).toEqual([]);
@@ -161,93 +164,95 @@ describe("reading CTs", () => {
 });
 
 describe("host and CT details for the overview", () => {
-  test("node status (recorded)", async () => {
+  test("node status", async () => {
     const { c } = client({ "GET /nodes/pve/status": data(NODE_STATUS) });
     expect(await c.nodeStatus()).toEqual({
       cpu: 0,
-      cpus: 32,
-      cpuModel: "Intel(R) Xeon(R) CPU E5-2683 v4 @ 2.10GHz",
-      memUsed: 13438316544,
-      memTotal: 67329495040,
-      uptime: 1915337,
-      pveVersion: "pve-manager/9.2.32/60a22e26e411402f",
+      cpus: 8,
+      cpuModel: "Example CPU @ 3.00GHz",
+      memUsed: 8589934592,
+      memTotal: 34359738368,
+      uptime: 864000,
+      pveVersion: "pve-manager/9.2.0/0123456789abcdef",
     });
   });
 
-  test("local-lvm usage (recorded)", async () => {
-    const { c } = client({ "GET /nodes/pve/storage/local-lvm/status": data(LOCAL_LVM_STATUS) });
+  test("local-lvm usage", async () => {
+    const { c } = client({ "GET /nodes/pve/storage/local-lvm/status": data(STORAGE_STATUS) });
     expect(await c.storageStatus("local-lvm")).toEqual({
       storage: "local-lvm",
-      used: 61566124818,
-      total: 343177953280,
-      avail: 281611828462,
+      used: 107374182400,
+      total: 429496729600,
+      avail: 322122547200,
       active: true,
     });
     await rejects(() => c.storageStatus("../x"));
   });
 
-  test("CT IP from net0 (recorded)", async () => {
-    const { c } = client({ "GET /nodes/pve/lxc/107/config": data(CONFIG_107) });
-    expect(await c.ctIp(107)).toBe("192.168.1.107");
+  test("CT IP from net0", async () => {
+    const { c } = client({ "GET /nodes/pve/lxc/207/config": data(CONFIG_207) });
+    expect(await c.ctIp(207)).toBe("192.0.2.207");
   });
 
   test("a DHCP CT has no fixed IP", async () => {
     const { c } = client({
-      "GET /nodes/pve/lxc/107/config": data({ ...CONFIG_107, net0: "name=eth0,bridge=vmbr0,ip=dhcp,type=veth" }),
+      "GET /nodes/pve/lxc/207/config": data({ ...CONFIG_207, net0: "name=eth0,bridge=vmbr0,ip=dhcp,type=veth" }),
     });
-    expect(await c.ctIp(107)).toBeNull();
+    expect(await c.ctIp(207)).toBeNull();
   });
 });
 
 describe("power", () => {
   test.each(["start", "shutdown", "stop", "reboot"] as const)("%s POSTs and returns the task ID", async (action) => {
-    const { c, calls } = client({ [`POST /nodes/pve/lxc/107/status/${action}`]: data(UPID_STOP) });
-    expect(await c.power(107, action)).toBe(UPID_STOP);
+    const { c, calls } = client({ [`POST /nodes/pve/lxc/207/status/${action}`]: data(UPID_STOP) });
+    expect(await c.power(207, action)).toBe(UPID_STOP);
     expect(calls[0]!.method).toBe("POST");
     expect(calls[0]!.init.body).toBeInstanceOf(URLSearchParams);
   });
 
-  test.each(["shutdown", "stop", "reboot"] as const)("refuses to %s Atlas's own CT 111", async (action) => {
+  test.each(["shutdown", "stop", "reboot"] as const)("refuses to %s Atlas's own CT", async (action) => {
     const { c, calls } = client({});
-    const err = await rejects(() => c.power(111, action));
+    const err = await rejects(() => c.power(211, action));
     expect(err).toBeInstanceOf(PowerGuardError);
     expect((err as PowerGuardError).code).toBe("self");
     expect(calls).toEqual([]);
   });
 
-  test("starting CT 111 is allowed", async () => {
-    const { c } = client({ "POST /nodes/pve/lxc/111/status/start": data(UPID_STOP) });
-    expect(await c.power(111, "start")).toBe(UPID_STOP);
+  test("starting Atlas's own CT is allowed", async () => {
+    const { c } = client({ "POST /nodes/pve/lxc/211/status/start": data(UPID_STOP) });
+    expect(await c.power(211, "start")).toBe(UPID_STOP);
   });
 
-  test.each(["shutdown", "stop", "reboot"] as const)("%s on CT 101 needs a second confirm", async (action) => {
-    const { c, calls } = client({ [`POST /nodes/pve/lxc/101/status/${action}`]: data(UPID_STOP) });
-    const err = await rejects(() => c.power(101, action));
+  test.each(["shutdown", "stop", "reboot"] as const)("%s on a critical CT needs a second confirm", async (action) => {
+    const { c, calls } = client({ [`POST /nodes/pve/lxc/201/status/${action}`]: data(UPID_STOP) });
+    const err = await rejects(() => c.power(201, action));
     expect(err).toBeInstanceOf(PowerGuardError);
     expect((err as PowerGuardError).code).toBe("confirm-required");
-    expect(err.message).toBe("This cuts all public hostnames (Cloudflare tunnel).");
+    expect(err.message).toBe("CT 201 is marked as critical. Other services may stop working while it's down.");
     expect(calls).toEqual([]);
-    expect(await c.power(101, action, { confirmOutage: true })).toBe(UPID_STOP);
+    expect(await c.power(201, action, { confirmOutage: true })).toBe(UPID_STOP);
     expect(calls).toHaveLength(1);
   });
 
   test("checkPowerGuard can be asked up front (for the UI)", () => {
-    expect(() => checkPowerGuard(101, "start")).not.toThrow();
-    expect(() => checkPowerGuard(107, "stop")).not.toThrow();
-    expect(() => checkPowerGuard(101, "reboot")).toThrow(PowerGuardError);
-    expect(() => checkPowerGuard(111, "reboot", true)).toThrow(PowerGuardError);
+    expect(() => checkPowerGuard(POWER, 201, "start")).not.toThrow();
+    expect(() => checkPowerGuard(POWER, 207, "stop")).not.toThrow();
+    expect(() => checkPowerGuard(POWER, 201, "reboot")).toThrow(PowerGuardError);
+    expect(() => checkPowerGuard(POWER, 211, "reboot", true)).toThrow(PowerGuardError);
+    const none = { selfCt: null, criticalCts: [] };
+    for (const id of [201, 211]) expect(() => checkPowerGuard(none, id, "stop")).not.toThrow();
   });
 
   test("an unknown action is refused", async () => {
     const { c, calls } = client({});
-    await rejects(() => c.power(107, "destroy" as "stop"));
+    await rejects(() => c.power(207, "destroy" as "stop"));
     expect(calls).toEqual([]);
   });
 
   test("a response that isn't a task ID is an error", async () => {
-    const { c } = client({ "POST /nodes/pve/lxc/107/status/stop": data(null) });
-    const err = await rejects(() => c.power(107, "stop"));
-    expect(err.message).toBe("Proxmox sent no task ID for stop CT 107");
+    const { c } = client({ "POST /nodes/pve/lxc/207/status/stop": data(null) });
+    const err = await rejects(() => c.power(207, "stop"));
+    expect(err.message).toBe("Proxmox sent no task ID for stop CT 207");
   });
 });
 
@@ -255,17 +260,17 @@ describe("tasks", () => {
   const upid = TASK_DONE.upid as string;
   const path = `GET /nodes/pve/tasks/${encodeURIComponent(upid)}/status`;
 
-  test("reads a finished task (recorded)", async () => {
+  test("reads a finished task", async () => {
     const { c, calls } = client({ [path]: data(TASK_DONE) });
     expect(await c.taskStatus(upid)).toEqual({ upid, type: "vzstart", status: "stopped", exitstatus: "OK", ok: true });
-    expect(calls[0]!.url).toContain("UPID%3Apve%3A000452FB");
+    expect(calls[0]!.url).toContain("UPID%3Apve%3A00001234");
   });
 
   test("a failed task is not ok and keeps Proxmox's reason", async () => {
     const { c } = client({ [path]: data(TASK_FAILED) });
     const t = await c.taskStatus(upid);
     expect(t.ok).toBe(false);
-    expect(t.exitstatus).toBe("startup for container '110' failed");
+    expect(t.exitstatus).toBe("startup for container '210' failed");
   });
 
   test("waitForTask polls until the task stops", async () => {
@@ -306,9 +311,9 @@ describe("errors never leak the token", () => {
     ],
     [
       "missing privilege",
-      pveError(403, "Permission check failed (/vms/107, VM.PowerMgmt)"),
+      pveError(403, "Permission check failed (/vms/207, VM.PowerMgmt)"),
       403,
-      "Proxmox HTTP 403: Permission check failed (/vms/107, VM.PowerMgmt)",
+      "Proxmox HTTP 403: Permission check failed (/vms/207, VM.PowerMgmt)",
     ],
     [
       "parameter errors in the body",
@@ -330,7 +335,7 @@ describe("errors never leak the token", () => {
         throw new TypeError("fetch failed");
       },
       0,
-      "cannot reach Proxmox at 192.168.1.99:8006",
+      "cannot reach Proxmox at 192.0.2.10:8006",
     ],
     [
       "certificate error",
@@ -338,7 +343,7 @@ describe("errors never leak the token", () => {
         throw new TypeError("self signed certificate");
       },
       0,
-      "cannot reach Proxmox at 192.168.1.99:8006 (self signed certificate)",
+      "cannot reach Proxmox at 192.0.2.10:8006 (self signed certificate)",
     ],
   ])("%s", async (_name, handler, status, message) => {
     const { c } = client({ [route]: handler as Handler });
@@ -412,10 +417,11 @@ describe("TLS verification against the cluster CA", () => {
       tokenId: "atlas@pve!app",
       tokenSecret: SECRET,
       ca,
+      power: POWER,
     });
 
   test("the node cert signed by the CA is accepted", async () => {
-    expect((await real(good.port!).listCts()).map((c) => c.vmid)).toEqual([111]);
+    expect((await real(good.port!).listCts()).map((c) => c.vmid)).toEqual([211]);
   });
 
   test("a different cert for the same address is refused", async () => {

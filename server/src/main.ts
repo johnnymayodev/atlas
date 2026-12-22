@@ -22,6 +22,10 @@ if (https) {
 }
 if (!config.passwordHash) console.log("ATLAS_PASSWORD_HASH is not set: sign-in is disabled");
 
+if (config.proxmox.url && config.power.selfCt === null) {
+  console.log("ATLAS_SELF_CT is not set: if Atlas runs in a CT on this host, set it so Atlas can't stop itself");
+}
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     https?.stop();

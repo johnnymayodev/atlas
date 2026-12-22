@@ -27,7 +27,7 @@ long log lines inside the log box.
 
 | Pill | When |
 |---|---|
-| This app | CT 111. No power or update buttons |
+| This app | The CT in `ATLAS_SELF_CT`. No power or update buttons |
 | Not managed | Not in `/etc/atlas/cts.conf`, or not checked yet. Power still works |
 | Updating / Rolling back | A job runs. Power buttons are off |
 | Keep or roll back | The update is healthy and its restore point is still on disk |
@@ -45,7 +45,7 @@ decides, and the dialog shows its reason if it refuses.
 Update, Keep, Roll back and all power actions ask first. The dialog names the
 restore point type and the downtime, and stays open with the server's message
 if the action is refused. Focus starts on Cancel. Reboot, shutdown and force
-stop of CT 101 need a ticked box, because they cut all public hostnames.
+stop of a CT in `ATLAS_CRITICAL_CTS` need a ticked box.
 
 ## Polling
 
@@ -73,11 +73,12 @@ looping animations: a running job shows a static marker and the elapsed time.
 
 ## Working on it without the server
 
-`bun run dev:stub` runs the real API with a made-up homelab in memory
+`bun run dev:stub` runs the real API with a made-up server in memory
 (`scripts/dev-stub.ts`). Password: `atlas-dev-stub`.
 
-- CT 110's update fails its health check, CT 106 is low on disk, CT 105 is
-  stopped, CT 109 has an open restore point, and force stop fails on CT 104.
+- CT 210's update fails its health check, CT 206 is low on disk, CT 205 is
+  stopped, CT 209 has an open restore point, force stop fails on CT 204, and
+  CT 201 is marked as critical.
 - `ATLAS_STUB=pve-down` makes Proxmox unreachable.
 - `ATLAS_STUB_STEP_MS=500` makes jobs run faster.
 

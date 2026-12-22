@@ -32,7 +32,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   try {
     res = await fetch(path, init);
   } catch {
-    throw new ApiError("Atlas isn't answering. Check that CT 111 is running.", 0);
+    throw new ApiError("Atlas isn't answering. Check that its container is running.", 0);
   }
   if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as { error?: string } | null;

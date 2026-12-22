@@ -14,7 +14,7 @@
 # <id> must be a [section] in /etc/atlas/cts.conf. Nothing else is accepted.
 # See docs/update-flow.md and docs/security.md in the Atlas repo.
 #
-# Written for bash 3.2+ (the host has 5.2; the test suite also runs on macOS).
+# Written for bash 3.2+, so the test suite also runs on macOS.
 # Does not use jq.
 
 set -euo pipefail
@@ -25,11 +25,8 @@ umask 077
 readonly PUBLIC_VERBS='inventory|update|status|log|rollback|finalize'
 readonly SSH_CMD_RE="^(${PUBLIC_VERBS})( [1-9][0-9]{0,8})?$"
 readonly SNAP_PREFIX=atlas_
-readonly DUMP_STORAGE=local
-readonly RESTORE_STORAGE=local-lvm
 readonly LOG_KEEP_DAYS=30
 readonly QUEUED_GRACE_SECS=60
-readonly KUMA_CONTAINER=uptime-kuma
 
 # Path overrides exist for the test suite. They are ignored over SSH (sshd only
 # passes LANG/LC_* through anyway) and systemd-run jobs never inherit them.
@@ -41,6 +38,8 @@ CONF=${ATLAS_CTL_CONF:-/etc/atlas/cts.conf}
 STATE_DIR=${ATLAS_CTL_STATE_DIR:-/var/lib/atlas-ctl}
 LOG_DIR=${ATLAS_CTL_LOG_DIR:-/var/log/atlas}
 LOCK_DIR=${ATLAS_CTL_LOCK_DIR:-/run/lock}
+# dump_storage and dump_dir in cts.conf change these two.
+DUMP_STORAGE=local
 DUMP_DIR=${ATLAS_CTL_DUMP_DIR:-/var/lib/vz/dump}
 HEALTH_INTERVAL=${ATLAS_CTL_HEALTH_INTERVAL:-5}
 
@@ -150,6 +149,8 @@ kv_write() {
 RE_DIR='^/[A-Za-z0-9._/-]*$'
 RE_PROBE='^https?://[A-Za-z0-9._~:/?&=%+-]+$'
 RE_IMAGE='^[a-z0-9][a-z0-9._/:@-]*$'
+RE_CONTAINER='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+RE_STORAGE='^[A-Za-z][A-Za-z0-9._-]*$'
 CT_IDS=()
 
 conf_err() { die 3 "$CONF line $1: $2"; }
@@ -157,20 +158,37 @@ conf_err() { die 3 "$CONF line $1: $2"; }
 check_value() {
   local key=$1 val=$2
   case $key in
-    recipe) [[ $val == compose || $val == kuma || $val == cloudflared ]] ;;
-    dir) [[ $val =~ $RE_DIR && $val != *..* ]] ;;
+    recipe) [[ $val == compose || $val == script ]] ;;
+    dir | script) [[ $val =~ $RE_DIR && $val != *..* ]] ;;
     quiesce) [[ $val == yes || $val == no ]] ;;
     min_free_gib) [[ $val =~ ^[0-9]{1,4}$ ]] ;;
     health_timeout) [[ $val =~ ^[1-9][0-9]{0,4}$ ]] ;;
     probe) [[ $val =~ $RE_PROBE ]] ;;
     image) [[ $val =~ $RE_IMAGE ]] ;;
+    container) [[ $val =~ $RE_CONTAINER ]] ;;
+    *) return 2 ;;
+  esac
+}
+
+# Settings for the whole host, above the first [<id>] section.
+set_global() {
+  local key=$1 val=$2
+  case $key in
+    dump_storage)
+      [[ $val =~ $RE_STORAGE ]] || return 1
+      DUMP_STORAGE=$val
+      ;;
+    dump_dir)
+      [[ $val =~ $RE_DIR && $val != *..* ]] || return 1
+      DUMP_DIR=${val%/}
+      ;;
     *) return 2 ;;
   esac
 }
 
 load_conf() {
   [[ -r $CONF ]] || die 3 "cannot read $CONF"
-  local raw line section="" key val n=0 rc id recipe
+  local raw line section="" key val n=0 rc id recipe globals=" "
   while IFS= read -r raw || [[ -n $raw ]]; do
     n=$((n + 1))
     line=$(trim "${raw%%#*}")
@@ -187,13 +205,25 @@ load_conf() {
       conf_err "$n" "expected [<id>] or key = value"
     key=${BASH_REMATCH[1]}
     val=${BASH_REMATCH[2]}
-    [[ -n $section ]] || conf_err "$n" "$key is outside a [<id>] section"
     rc=0
+    if [[ -z $section ]]; then
+      set_global "$key" "$val" || rc=$?
+      if ((rc == 2)); then conf_err "$n" "$key is outside a [<id>] section"; fi
+      if ((rc != 0)); then conf_err "$n" "bad value for $key"; fi
+      globals="$globals$key "
+      continue
+    fi
     check_value "$key" "$val" || rc=$?
     if ((rc == 2)); then conf_err "$n" "unknown key $key"; fi
     if ((rc != 0)); then conf_err "$n" "bad value for $key"; fi
     printf -v "CFG_${section}_${key}" '%s' "$val"
   done <"$CONF"
+
+  # One without the other would look for archives in the wrong place.
+  if [[ $globals == *" dump_storage "* && $globals != *" dump_dir "* ]] ||
+    [[ $globals == *" dump_dir "* && $globals != *" dump_storage "* ]]; then
+    die 3 "$CONF: dump_storage and dump_dir must be set together"
+  fi
 
   for id in ${CT_IDS[@]+"${CT_IDS[@]}"}; do
     recipe=$(cfg "$id" recipe)
@@ -201,19 +231,16 @@ load_conf() {
     if [[ $(cfg "$id" quiesce no) == yes && $recipe != compose ]]; then
       die 3 "$CONF: [$id] quiesce = yes needs recipe = compose"
     fi
+    if [[ $recipe == script ]]; then
+      [[ -n $(cfg "$id" image) ]] || die 3 "$CONF: [$id] recipe = script needs image"
+      [[ -n $(cfg "$id" script) ]] || die 3 "$CONF: [$id] recipe = script needs script"
+    fi
   done
 }
 
 cfg() {
   local name="CFG_${1}_${2}"
   printf '%s' "${!name:-${3:-}}"
-}
-
-recipe_image() {
-  case $(cfg "$1" recipe) in
-    kuma) cfg "$1" image louislam/uptime-kuma:2 ;;
-    cloudflared) cfg "$1" image cloudflare/cloudflared:latest ;;
-  esac
 }
 
 check_id() {
@@ -264,7 +291,7 @@ finish() {
   say "result: $1${2:+ ($2)}"
 }
 
-RP_KIND="" RP_REF="" RP_CREATED=""
+RP_KIND="" RP_REF="" RP_CREATED="" RP_STORAGE=""
 
 archive_ok() {
   [[ $2 == "$DUMP_DIR/vzdump-lxc-$1-"*.tar.zst && $2 != *..* && $2 != *[[:space:]]* ]]
@@ -277,16 +304,20 @@ load_rp() {
   RP_KIND=$(kvg "$f" kind)
   RP_REF=$(kvg "$f" ref)
   RP_CREATED=$(kvg "$f" created)
+  RP_STORAGE=$(kvg "$f" storage)
   case $RP_KIND in
     snapshot) [[ $RP_REF =~ ^${SNAP_PREFIX}[0-9]+$ ]] || die 3 "bad restore record $f" ;;
-    vzdump) archive_ok "$1" "$RP_REF" || die 3 "bad restore record $f" ;;
+    vzdump)
+      archive_ok "$1" "$RP_REF" && [[ $RP_STORAGE =~ $RE_STORAGE ]] || die 3 "bad restore record $f"
+      ;;
     *) die 3 "bad restore record $f" ;;
   esac
 }
 
 save_rp() {
   mkdir -p -- "$STATE_DIR"
-  kv_write "$(restore_file "$1")" kind "$RP_KIND" ref "$RP_REF" created "$RP_CREATED"
+  kv_write "$(restore_file "$1")" kind "$RP_KIND" ref "$RP_REF" created "$RP_CREATED" \
+    storage "$RP_STORAGE"
 }
 
 prune_logs() {
@@ -322,6 +353,14 @@ has_bind_mount() {
   pct config "$1" </dev/null | awk '/^\[/ { exit } /^(rootfs|mp[0-9]+): \// { found = 1 } END { exit !found }'
 }
 
+# The storage a CT's root disk is on. A rollback restores onto the same one.
+rootfs_storage() {
+  local s
+  s=$(pct config "$1" </dev/null | awk '/^\[/ { exit } /^rootfs: / { sub(/:.*/, "", $2); print $2; exit }')
+  [[ $s =~ $RE_STORAGE ]] || return 1
+  printf '%s' "$s"
+}
+
 compose() {
   local id=$1
   shift
@@ -331,11 +370,15 @@ compose() {
 
 # Container IDs the recipe manages, one per line.
 scope_ids() {
-  local id=$1 out
+  local id=$1 out name filter
   case $(cfg "$id" recipe) in
     compose) out=$(compose "$id" ps -a -q) || return 1 ;;
-    kuma) out=$(ct "$id" docker ps -aq --filter "name=^${KUMA_CONTAINER}\$") || return 1 ;;
-    cloudflared) out=$(ct "$id" docker ps -aq --filter "ancestor=$(recipe_image "$id")") || return 1 ;;
+    script)
+      name=$(cfg "$id" container)
+      filter="ancestor=$(cfg "$id" image)"
+      if [[ -n $name ]]; then filter="name=^${name}\$"; fi
+      out=$(ct "$id" docker ps -aq --filter "$filter") || return 1
+      ;;
   esac
   printf '%s\n' "$out" | grep -E '^[A-Za-z0-9]+$' || true
 }
@@ -370,34 +413,26 @@ pull_images() {
   local id=$1
   case $(cfg "$id" recipe) in
     compose) compose "$id" pull ;;
-    *) ct "$id" docker pull "$(recipe_image "$id")" ;;
+    script) ct "$id" docker pull "$(cfg "$id" image)" ;;
   esac
 }
 
 # recreate <id> <container ids captured before the pull>
 recreate() {
-  local id=$1 image dir
+  local id=$1
   shift
   case $(cfg "$id" recipe) in
     compose)
       compose "$id" up -d --remove-orphans
       ;;
-    kuma)
-      # Same steps as /root/kuma.sh, minus its data copy and prune: the
-      # restore point replaces the copy, and the prune waits for health.
-      image=$(recipe_image "$id")
-      ct "$id" docker stop "$KUMA_CONTAINER" || true
-      ct "$id" docker rm "$KUMA_CONTAINER" || true
-      ct "$id" docker run -d --restart=unless-stopped -p 80:3001 \
-        -v uptime-kuma:/app/data --name "$KUMA_CONTAINER" "$image"
-      ;;
-    cloudflared)
-      # The container has no name, so it is found by ancestor= before the
-      # pull (afterwards the tag points at the new image). The script holds
-      # the tunnel token: run it, never read or print it.
-      dir=$(cfg "$id" dir /root)
-      if (($#)); then ct "$id" docker rm -f "$@"; fi
-      ct "$id" bash "$dir/cloudflared.sh"
+    script)
+      # The IDs were read before the pull: afterwards ancestor= matches the new
+      # image. The script may hold secrets: run it, never read or print it.
+      if (($#)); then
+        ct "$id" docker stop "$@" || true
+        ct "$id" docker rm -f "$@"
+      fi
+      ct "$id" bash "$(cfg "$id" script)"
       ;;
   esac
 }
@@ -481,6 +516,10 @@ preflight() {
     PREFLIGHT_NOTE="CT $id has $((free / 1024)) MiB free, needs $min GiB"
     return 1
   fi
+  if [[ $(cfg "$id" recipe) == script ]] && ! ct "$id" test -f "$(cfg "$id" script)"; then
+    PREFLIGHT_NOTE="no script at $(cfg "$id" script) in CT $id"
+    return 1
+  fi
   ids=$(scope_ids "$id") || {
     PREFLIGHT_NOTE="cannot list containers in CT $id"
     return 1
@@ -506,6 +545,10 @@ list_dumps() {
 take_restore_point() {
   local id=$1 ts=$2 before after f new=""
   if has_bind_mount "$id"; then
+    RP_STORAGE=$(rootfs_storage "$id") || {
+      say "cannot tell which storage CT $id is on"
+      return 1
+    }
     say "CT $id has bind mounts, so the restore point is a vzdump to $DUMP_STORAGE"
     before=$(list_dumps "$id")
     vzdump "$id" --mode snapshot --storage "$DUMP_STORAGE" --compress zstd \
@@ -529,6 +572,7 @@ take_restore_point() {
     RP_REF=$new
   else
     RP_REF="${SNAP_PREFIX}${ts}"
+    RP_STORAGE=""
     say "taking snapshot $RP_REF"
     pct snapshot "$id" "$RP_REF" --description "atlas pre-update" </dev/null || return 1
     RP_KIND=snapshot
@@ -665,7 +709,7 @@ job_rollback() {
           return 0
         fi
       fi
-      if ! pct restore "$id" "$RP_REF" --force 1 --storage "$RESTORE_STORAGE" </dev/null; then
+      if ! pct restore "$id" "$RP_REF" --force 1 --storage "$RP_STORAGE" </dev/null; then
         finish rollback-failed "pct restore failed; CT left stopped, archive kept"
         return 0
       fi

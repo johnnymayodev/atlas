@@ -6,7 +6,7 @@ import type { CtDetail, CtStatus, CtView, EventView, Job, Overview } from "./api
 import type { AtlasCtl, ContainerLine, CtLine } from "./atlas-ctl";
 import type { Db } from "./db/client";
 import { events, imageChecks, managedCts } from "./db/schema";
-import { OUTAGE_WARNINGS, type PowerAction, type ProxmoxClient, SELF_CT, type TaskStatus } from "./proxmox";
+import { outageWarning, type PowerAction, type PowerPolicy, type ProxmoxClient, type TaskStatus } from "./proxmox";
 import type { CheckStatus, RegistryClient } from "./registry";
 
 /** A service isn't set up yet (missing secret or file). Routes answer 503. */
@@ -15,6 +15,9 @@ export class NotConfiguredError extends Error {
 }
 
 export type Services = {
+  power: PowerPolicy;
+  /** Storage whose usage the overview shows. */
+  storage: string;
   proxmox: ProxmoxClient | NotConfiguredError;
   atlasCtl: AtlasCtl | NotConfiguredError;
   /** A fresh registry client per check run (it caches per run). */
@@ -280,7 +283,7 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
         const [cts, node, storage] = await Promise.all([
           px.listCts(),
           px.nodeStatus(),
-          px.storageStatus("local-lvm").catch(() => null),
+          px.storageStatus(services.storage).catch(() => null),
         ]);
         list = cts;
         host = {
@@ -308,8 +311,8 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
         disk: p?.disk ?? null,
         maxdisk: p?.maxdisk ?? null,
         uptime: p?.uptime ?? null,
-        self: id === SELF_CT,
-        outageWarning: OUTAGE_WARNINGS[id] ?? null,
+        self: id === services.power.selfCt,
+        outageWarning: outageWarning(services.power, id),
         managed: managed.get(id) ?? null,
       };
     });

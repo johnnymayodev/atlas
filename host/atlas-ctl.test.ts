@@ -26,27 +26,31 @@ let dirs: { state: string; log: string; lock: string; dump: string; work: string
 
 const CONF = `
 # test allowlist
-[107]
+[207]
 recipe = compose
 dir = WORK
 health_timeout = 1
 
-[110]
+[210]
 recipe = compose
 dir = WORK
 
-[106]
+[206]
 recipe = compose
 dir = WORK
 quiesce = yes
 
-[108]
-recipe = kuma
-probe = http://192.168.1.108
+[208]
+recipe = script
+image = grafana/grafana:latest
+container = grafana
+script = WORK/run.sh
+probe = http://192.0.2.208
 
-[101]
-recipe = cloudflared
-dir = WORK
+[201]
+recipe = script
+image = nginx:stable
+script = WORK/run.sh
 `;
 
 beforeEach(() => {
@@ -157,14 +161,14 @@ async function jobLog(id: number) {
   return ssh(`log ${id}`).stdout;
 }
 
-const ntfyOld = { id: "aa01", name: "ntfy", ref: "binwiederhier/ntfy:v2", image: "sha256:old" };
-const gickupOld = { id: "bb01", name: "gickup", ref: "ghcr.io/cooperspencer/gickup:latest", image: "sha256:g1" };
-const BIND_CONFIG = "arch: amd64\nmp0: /mnt/nas/git,mp=/mnt/git\nrootfs: local-lvm:vm-110-disk-0,size=8G\n";
+const giteaOld = { id: "aa01", name: "gitea", ref: "gitea/gitea:1", image: "sha256:old" };
+const backupOld = { id: "bb01", name: "backup", ref: "ghcr.io/example/backup:latest", image: "sha256:g1" };
+const BIND_CONFIG = "arch: amd64\nmp0: /mnt/data/files,mp=/mnt/files\nrootfs: local-lvm:vm-210-disk-0,size=8G\n";
 
 describe("command validation", () => {
   beforeEach(async () => {
     await writeConf();
-    await ct(107, { containers: [ntfyOld] });
+    await ct(207, { containers: [giteaOld] });
   });
 
   test.each([
@@ -173,19 +177,19 @@ describe("command validation", () => {
     "id",
     "rm -rf /",
     "update",
-    "update 107; id",
-    "update 107 && id",
+    "update 207; id",
+    "update 207 && id",
     "update $(id)",
-    "update 107 108",
+    "update 207 208",
     "update 0107",
     "update -1",
-    "UPDATE 107",
-    "inventory 107",
+    "UPDATE 207",
+    "inventory 207",
     "status",
-    "job update 107",
-    "update\n107",
-    "update  107",
-    " update 107",
+    "job update 207",
+    "update\n207",
+    "update  207",
+    " update 207",
   ])("rejects SSH command %p without touching the host", async (cmd) => {
     const r = ssh(cmd);
     expect(r.code).toBe(2);
@@ -201,7 +205,7 @@ describe("command validation", () => {
   });
 
   test("an interactive SSH login (no command) gets usage, not a shell", async () => {
-    const r = run([], { SSH_CONNECTION: "192.168.1.111 5000 192.168.1.99 22" });
+    const r = run([], { SSH_CONNECTION: "192.0.2.211 5000 192.0.2.10 22" });
     expect(r.code).toBe(2);
     expect(await calls()).toEqual([]);
   });
@@ -209,27 +213,35 @@ describe("command validation", () => {
   test("over SSH, argv is ignored and test path overrides are dropped", async () => {
     // With SSH_CONNECTION set the script must use /etc/atlas/cts.conf, which
     // does not exist here, even though ATLAS_CTL_CONF points at a valid file.
-    const r = run(["job", "update", "107"], {
-      SSH_ORIGINAL_COMMAND: "status 107",
-      SSH_CONNECTION: "192.168.1.111 5000 192.168.1.99 22",
+    const r = run(["job", "update", "207"], {
+      SSH_ORIGINAL_COMMAND: "status 207",
+      SSH_CONNECTION: "192.0.2.211 5000 192.0.2.10 22",
     });
     expect(r.code).toBe(3);
     expect(r.stderr).toContain("/etc/atlas/cts.conf");
   });
 
   test.each([
-    ["unknown recipe", "[107]\nrecipe = shell\n", "bad value for recipe"],
-    ["unknown key", "[107]\nrecipe = compose\ncommand = id\n", "unknown key command"],
-    ["dir with ..", "[107]\nrecipe = compose\ndir = /root/../etc\n", "bad value for dir"],
-    ["dir with spaces", "[107]\nrecipe = compose\ndir = /root/my app\n", "bad value for dir"],
-    ["probe with a quote", "[107]\nrecipe = compose\nprobe = http://x/'a\n", "bad value for probe"],
+    ["unknown recipe", "[207]\nrecipe = shell\n", "bad value for recipe"],
+    ["unknown key", "[207]\nrecipe = compose\ncommand = id\n", "unknown key command"],
+    ["dir with ..", "[207]\nrecipe = compose\ndir = /root/../etc\n", "bad value for dir"],
+    ["dir with spaces", "[207]\nrecipe = compose\ndir = /root/my app\n", "bad value for dir"],
+    ["probe with a quote", "[207]\nrecipe = compose\nprobe = http://x/'a\n", "bad value for probe"],
     ["key outside a section", "recipe = compose\n", "outside a [<id>] section"],
-    ["duplicate CT", "[107]\nrecipe = compose\n[107]\nrecipe = compose\n", "listed twice"],
-    ["missing recipe", "[107]\ndir = /root\n", "has no recipe"],
-    ["quiesce on kuma", "[108]\nrecipe = kuma\nquiesce = yes\n", "needs recipe = compose"],
+    ["duplicate CT", "[207]\nrecipe = compose\n[207]\nrecipe = compose\n", "listed twice"],
+    ["missing recipe", "[207]\ndir = /root\n", "has no recipe"],
+    ["quiesce on script", "[208]\nrecipe = script\nimage = x\nscript = /x.sh\nquiesce = yes\n", "needs recipe = compose"],
+    ["script without an image", "[208]\nrecipe = script\nscript = /x.sh\n", "needs image"],
+    ["script without a script", "[208]\nrecipe = script\nimage = x\n", "needs script"],
+    ["script path with a space", "[208]\nrecipe = script\nimage = x\nscript = /x.sh; id\n", "bad value for script"],
+    ["container with a space", "[208]\nrecipe = script\nimage = x\ncontainer = a b\n", "bad value for container"],
+    ["dump_storage alone", "dump_storage = backups\n[207]\nrecipe = compose\n", "must be set together"],
+    ["dump_storage with a space", "dump_storage = a b\n[207]\nrecipe = compose\n", "bad value for dump_storage"],
+    ["dump_dir with ..", "dump_dir = /mnt/../etc\n[207]\nrecipe = compose\n", "bad value for dump_dir"],
+    ["dump_storage inside a section", "[207]\nrecipe = compose\ndump_storage = backups\n", "unknown key dump_storage"],
   ])("refuses a config with %s", async (_name, text, message) => {
     await writeConf(text);
-    const r = ssh("status 107");
+    const r = ssh("status 207");
     expect(r.code).toBe(3);
     expect(r.stderr).toContain(message);
   });
@@ -241,85 +253,85 @@ describe("update: compose with a snapshot", () => {
   });
 
   test("healthy update takes a snapshot, recreates, prunes and keeps the restore point", async () => {
-    await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], pull: { [ntfyOld.ref]: "sha256:new" } });
-    const r = ssh("update 107");
+    await ct(207, { containers: [{ ...giteaOld, health: "healthy" }], pull: { [giteaOld.ref]: "sha256:new" } });
+    const r = ssh("update 207");
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.stdout)).toEqual({ ct: 107, job: "update", unit: "atlas-update-107" });
+    expect(JSON.parse(r.stdout)).toEqual({ ct: 207, job: "update", unit: "atlas-update-207" });
 
     const c = await calls();
-    const snap = c.find((l) => l.startsWith("pct snapshot 107 atlas_"));
+    const snap = c.find((l) => l.startsWith("pct snapshot 207 atlas_"));
     expect(snap).toBeDefined();
     expect(c.some((l) => l.startsWith("vzdump"))).toBe(false);
     const order = ["pct snapshot", "docker compose pull", "docker compose up -d --remove-orphans", "docker image prune -f"];
     const idx = order.map((s) => c.findIndex((l) => l.includes(s)));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
-    expect(c.some((l) => l.includes("systemd-run --unit=atlas-update-107 --collect"))).toBe(true);
+    expect(c.some((l) => l.includes("systemd-run --unit=atlas-update-207 --collect"))).toBe(true);
 
-    const s = await status(107);
+    const s = await status(207);
     expect(s.job?.status).toBe("healthy");
     expect(s.restore?.kind).toBe("snapshot");
     expect(s.restore?.name).toMatch(/^atlas_\d{14}$/);
-    expect(await jobLog(107)).toContain("result: healthy");
+    expect(await jobLog(207)).toContain("result: healthy");
   });
 
   test("no new image drops the snapshot and reports up-to-date", async () => {
-    await ct(107, { containers: [ntfyOld] });
-    expect(ssh("update 107").code).toBe(0);
+    await ct(207, { containers: [giteaOld] });
+    expect(ssh("update 207").code).toBe(0);
     const c = await calls();
-    const snap = c.find((l) => l.startsWith("pct snapshot 107 "))!.split(" ")[3];
-    expect(c).toContain(`pct delsnapshot 107 ${snap}`);
+    const snap = c.find((l) => l.startsWith("pct snapshot 207 "))!.split(" ")[3];
+    expect(c).toContain(`pct delsnapshot 207 ${snap}`);
     expect(c.some((l) => l.includes("compose up"))).toBe(false);
     expect(c.some((l) => l.includes("image prune"))).toBe(false);
-    const s = await status(107);
+    const s = await status(207);
     expect(s.job?.status).toBe("up-to-date");
     expect(s.restore).toBeNull();
   });
 
   test("digest-pinned images never count as new", async () => {
     const pinned = { id: "aa02", name: "db", ref: "postgres@sha256:abc", image: "sha256:abc" };
-    await ct(107, {
-      containers: [ntfyOld, pinned],
-      tags: { [ntfyOld.ref]: ntfyOld.image, [pinned.ref]: "sha256:other" },
+    await ct(207, {
+      containers: [giteaOld, pinned],
+      tags: { [giteaOld.ref]: giteaOld.image, [pinned.ref]: "sha256:other" },
     });
-    expect(ssh("update 107").code).toBe(0);
-    expect((await status(107)).job?.status).toBe("up-to-date");
+    expect(ssh("update 207").code).toBe(0);
+    expect((await status(207)).job?.status).toBe("up-to-date");
   });
 
   test("pull failure drops the restore point and changes nothing", async () => {
-    await ct(107, { containers: [ntfyOld], pull: { [ntfyOld.ref]: "sha256:new" } });
-    await ctFlag(107, "pull_fail");
-    expect(ssh("update 107").code).toBe(0);
+    await ct(207, { containers: [giteaOld], pull: { [giteaOld.ref]: "sha256:new" } });
+    await ctFlag(207, "pull_fail");
+    expect(ssh("update 207").code).toBe(0);
     const c = await calls();
-    expect(c.some((l) => l.startsWith("pct delsnapshot 107 atlas_"))).toBe(true);
+    expect(c.some((l) => l.startsWith("pct delsnapshot 207 atlas_"))).toBe(true);
     expect(c.some((l) => l.includes("compose up"))).toBe(false);
-    const s = await status(107);
+    const s = await status(207);
     expect(s.job?.status).toBe("error");
     expect(s.job?.message).toContain("pull failed");
     expect(s.restore).toBeNull();
-    expect(existsSync(join(dirs.state, "107.restore"))).toBe(false);
+    expect(existsSync(join(dirs.state, "207.restore"))).toBe(false);
   });
 
   test("unhealthy result keeps the restore point and skips the prune", async () => {
-    await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], pull: { [ntfyOld.ref]: "sha256:new" } });
-    await ctFlag(107, "after_health", "unhealthy\n");
-    expect(ssh("update 107").code).toBe(0);
+    await ct(207, { containers: [{ ...giteaOld, health: "healthy" }], pull: { [giteaOld.ref]: "sha256:new" } });
+    await ctFlag(207, "after_health", "unhealthy\n");
+    expect(ssh("update 207").code).toBe(0);
     const c = await calls();
     expect(c.some((l) => l.includes("compose up"))).toBe(true);
     expect(c.some((l) => l.includes("image prune"))).toBe(false);
     expect(c.some((l) => l.startsWith("pct delsnapshot"))).toBe(false);
-    const s = await status(107);
+    const s = await status(207);
     expect(s.job?.status).toBe("failed");
     expect(s.job?.message).toContain("restore point kept, prune skipped");
     expect(s.restore?.kind).toBe("snapshot");
-    expect(await jobLog(107)).toContain("is unhealthy");
+    expect(await jobLog(207)).toContain("is unhealthy");
   });
 
   test("a stopped container after recreate is a failure", async () => {
-    await ct(107, { containers: [ntfyOld], pull: { [ntfyOld.ref]: "sha256:new" } });
-    await ctFlag(107, "after_state", "exited\n");
-    expect(ssh("update 107").code).toBe(0);
-    expect((await status(107)).job?.status).toBe("failed");
+    await ct(207, { containers: [giteaOld], pull: { [giteaOld.ref]: "sha256:new" } });
+    await ctFlag(207, "after_state", "exited\n");
+    expect(ssh("update 207").code).toBe(0);
+    expect((await status(207)).job?.status).toBe("failed");
   });
 });
 
@@ -329,16 +341,16 @@ describe("update: preflight", () => {
   });
 
   test("refuses while a restore point is open", async () => {
-    await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], pull: { [ntfyOld.ref]: "sha256:new" } });
-    expect(ssh("update 107").code).toBe(0);
-    const r = ssh("update 107");
+    await ct(207, { containers: [{ ...giteaOld, health: "healthy" }], pull: { [giteaOld.ref]: "sha256:new" } });
+    expect(ssh("update 207").code).toBe(0);
+    const r = ssh("update 207");
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("open restore point");
   });
 
   test("refuses when the CT is low on disk, before any restore point", async () => {
-    await ct(107, { containers: [ntfyOld], dfAvailKb: 1024 * 1024 });
-    const r = ssh("update 107");
+    await ct(207, { containers: [giteaOld], dfAvailKb: 1024 * 1024 });
+    const r = ssh("update 207");
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("1024 MiB free, needs 2 GiB");
     const c = await calls();
@@ -347,28 +359,28 @@ describe("update: preflight", () => {
   });
 
   test("refuses a stopped CT", async () => {
-    await ct(107, { containers: [ntfyOld], status: "stopped" });
-    const r = ssh("update 107");
+    await ct(207, { containers: [giteaOld], status: "stopped" });
+    const r = ssh("update 207");
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("is stopped");
   });
 
   test("refuses while another job holds the lock", async () => {
-    await ct(107, { containers: [ntfyOld] });
+    await ct(207, { containers: [giteaOld] });
     await flag("lock_held");
-    const r = ssh("update 107");
+    const r = ssh("update 207");
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("already running");
   });
 
   test("a job record left running without its lock reads as interrupted", async () => {
-    await ct(107, { containers: [ntfyOld] });
+    await ct(207, { containers: [giteaOld] });
     mkdirSync(dirs.state, { recursive: true });
     await Bun.write(
-      join(dirs.state, "107.job"),
-      `kind=update\nstatus=running\nstarted=1\nfinished=\nlog=${dirs.log}/107-x-update.log\nmessage=\nresolution=\n`,
+      join(dirs.state, "207.job"),
+      `kind=update\nstatus=running\nstarted=1\nfinished=\nlog=${dirs.log}/207-x-update.log\nmessage=\nresolution=\n`,
     );
-    expect((await status(107)).job?.status).toBe("interrupted");
+    expect((await status(207)).job?.status).toBe("interrupted");
   });
 });
 
@@ -378,23 +390,23 @@ describe("update: vzdump for bind-mount CTs", () => {
   });
 
   test("a CT with a bind mount gets a vzdump, not a snapshot", async () => {
-    await ct(110, { containers: [gickupOld], config: BIND_CONFIG, pull: { [gickupOld.ref]: "sha256:g2" } });
-    expect(ssh("update 110").code).toBe(0);
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG, pull: { [backupOld.ref]: "sha256:g2" } });
+    expect(ssh("update 210").code).toBe(0);
     const c = await calls();
     expect(c.some((l) => l.startsWith("pct snapshot"))).toBe(false);
     expect(c).toContain(
-      'vzdump 110 --mode snapshot --storage local --compress zstd --notes-template atlas pre-update',
+      'vzdump 210 --mode snapshot --storage local --compress zstd --notes-template atlas pre-update',
     );
-    const s = await status(110);
+    const s = await status(210);
     expect(s.job?.status).toBe("healthy");
     expect(s.restore?.kind).toBe("vzdump");
-    expect(s.restore?.name).toMatch(/^vzdump-lxc-110-.*\.tar\.zst$/);
+    expect(s.restore?.name).toMatch(/^vzdump-lxc-210-.*\.tar\.zst$/);
   });
 
   test("no new image removes the archive, its log and its notes", async () => {
-    await ct(110, { containers: [gickupOld], config: BIND_CONFIG });
-    expect(ssh("update 110").code).toBe(0);
-    expect((await status(110)).job?.status).toBe("up-to-date");
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG });
+    expect(ssh("update 210").code).toBe(0);
+    expect((await status(210)).job?.status).toBe("up-to-date");
     expect(readdirSync(dirs.dump)).toEqual([]);
   });
 });
@@ -402,31 +414,31 @@ describe("update: vzdump for bind-mount CTs", () => {
 describe("quiesce", () => {
   test("stops the stack before the restore point and starts it after", async () => {
     await writeConf();
-    const app = { id: "dd01", name: "dawarich_app", ref: "freikin/dawarich:latest", image: "sha256:d1" };
-    await ct(106, { containers: [app], pull: { [app.ref]: "sha256:d2" } });
-    expect(ssh("update 106").code).toBe(0);
+    const app = { id: "dd01", name: "photos_app", ref: "example/photos:latest", image: "sha256:d1" };
+    await ct(206, { containers: [app], pull: { [app.ref]: "sha256:d2" } });
+    expect(ssh("update 206").code).toBe(0);
     const c = await calls();
-    const stop = c.findIndex((l) => l === "ct106 docker compose stop");
-    const snap = c.findIndex((l) => l.startsWith("pct snapshot 106"));
-    const start = c.findIndex((l) => l === "ct106 docker compose start");
-    const pull = c.findIndex((l) => l === "ct106 docker compose pull");
+    const stop = c.findIndex((l) => l === "ct206 docker compose stop");
+    const snap = c.findIndex((l) => l.startsWith("pct snapshot 206"));
+    const start = c.findIndex((l) => l === "ct206 docker compose start");
+    const pull = c.findIndex((l) => l === "ct206 docker compose pull");
     expect(stop).toBeGreaterThanOrEqual(0);
     expect(stop).toBeLessThan(snap);
     expect(snap).toBeLessThan(start);
     expect(start).toBeLessThan(pull);
-    expect((await status(106)).job?.status).toBe("healthy");
+    expect((await status(206)).job?.status).toBe("healthy");
   });
 
   test("starts the stack again when the restore point fails", async () => {
     await writeConf();
-    const app = { id: "dd01", name: "dawarich_app", ref: "freikin/dawarich:latest", image: "sha256:d1" };
-    await ct(106, { containers: [app] });
+    const app = { id: "dd01", name: "photos_app", ref: "example/photos:latest", image: "sha256:d1" };
+    await ct(206, { containers: [app] });
     await flag("fail_snapshot");
-    expect(ssh("update 106").code).toBe(0);
+    expect(ssh("update 206").code).toBe(0);
     const c = await calls();
-    expect(c).toContain("ct106 docker compose start");
+    expect(c).toContain("ct206 docker compose start");
     expect(c.some((l) => l.includes("compose pull"))).toBe(false);
-    const s = await status(106);
+    const s = await status(206);
     expect(s.job?.status).toBe("error");
     expect(s.restore).toBeNull();
   });
@@ -438,33 +450,33 @@ describe("finalize", () => {
   });
 
   test("deletes the snapshot and closes the restore point", async () => {
-    await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], pull: { [ntfyOld.ref]: "sha256:new" } });
-    ssh("update 107");
-    const name = (await status(107)).restore!.name;
-    const r = ssh("finalize 107");
+    await ct(207, { containers: [{ ...giteaOld, health: "healthy" }], pull: { [giteaOld.ref]: "sha256:new" } });
+    ssh("update 207");
+    const name = (await status(207)).restore!.name;
+    const r = ssh("finalize 207");
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.stdout)).toEqual({ ct: 107, finalized: true });
-    expect(await calls()).toContain(`pct delsnapshot 107 ${name}`);
-    const s = await status(107);
+    expect(JSON.parse(r.stdout)).toEqual({ ct: 207, finalized: true });
+    expect(await calls()).toContain(`pct delsnapshot 207 ${name}`);
+    const s = await status(207);
     expect(s.restore).toBeNull();
     expect(s.job?.resolution).toBe("kept");
-    expect(readdirSync(dirs.state).sort()).toEqual(["107.job"]);
+    expect(readdirSync(dirs.state).sort()).toEqual(["207.job"]);
   });
 
   test("deletes the vzdump archive, log and notes, and nothing else", async () => {
-    await ct(110, { containers: [gickupOld], config: BIND_CONFIG, pull: { [gickupOld.ref]: "sha256:g2" } });
-    const other = join(dirs.dump, "vzdump-lxc-102-2026_01_01-00_00_00.tar.zst");
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG, pull: { [backupOld.ref]: "sha256:g2" } });
+    const other = join(dirs.dump, "vzdump-lxc-202-2026_01_01-00_00_00.tar.zst");
     await Bun.write(other, "keep me");
-    ssh("update 110");
+    ssh("update 210");
     expect(readdirSync(dirs.dump).length).toBe(4);
-    expect(ssh("finalize 110").code).toBe(0);
-    expect(readdirSync(dirs.dump)).toEqual(["vzdump-lxc-102-2026_01_01-00_00_00.tar.zst"]);
-    expect((await status(110)).restore).toBeNull();
+    expect(ssh("finalize 210").code).toBe(0);
+    expect(readdirSync(dirs.dump)).toEqual(["vzdump-lxc-202-2026_01_01-00_00_00.tar.zst"]);
+    expect((await status(210)).restore).toBeNull();
   });
 
   test("refuses when there is no restore point", async () => {
-    await ct(107, { containers: [ntfyOld] });
-    const r = ssh("finalize 107");
+    await ct(207, { containers: [giteaOld] });
+    const r = ssh("finalize 207");
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("no open restore point");
   });
@@ -476,18 +488,18 @@ describe("rollback", () => {
   });
 
   test("snapshot: pct rollback --start 1, then delete the snapshot", async () => {
-    await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], pull: { [ntfyOld.ref]: "sha256:new" } });
-    ssh("update 107");
-    const name = (await status(107)).restore!.name;
-    const r = ssh("rollback 107");
+    await ct(207, { containers: [{ ...giteaOld, health: "healthy" }], pull: { [giteaOld.ref]: "sha256:new" } });
+    ssh("update 207");
+    const name = (await status(207)).restore!.name;
+    const r = ssh("rollback 207");
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.stdout)).toEqual({ ct: 107, job: "rollback", unit: "atlas-rollback-107" });
+    expect(JSON.parse(r.stdout)).toEqual({ ct: 207, job: "rollback", unit: "atlas-rollback-207" });
     const c = await calls();
-    const rb = c.indexOf(`pct rollback 107 ${name} --start 1`);
-    const del = c.indexOf(`pct delsnapshot 107 ${name}`);
+    const rb = c.indexOf(`pct rollback 207 ${name} --start 1`);
+    const del = c.indexOf(`pct delsnapshot 207 ${name}`);
     expect(rb).toBeGreaterThanOrEqual(0);
     expect(del).toBeGreaterThan(rb);
-    const s = await status(107);
+    const s = await status(207);
     expect(s.job?.kind).toBe("rollback");
     expect(s.job?.status).toBe("rolled-back");
     expect(s.job?.resolution).toBe("rolled-back");
@@ -495,90 +507,123 @@ describe("rollback", () => {
   });
 
   test("vzdump: stop, restore --force onto local-lvm, start, then delete every archive file", async () => {
-    await ct(110, { containers: [gickupOld], config: BIND_CONFIG, pull: { [gickupOld.ref]: "sha256:g2" } });
-    ssh("update 110");
-    const archive = join(dirs.dump, (await status(110)).restore!.name);
-    expect(ssh("rollback 110").code).toBe(0);
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG, pull: { [backupOld.ref]: "sha256:g2" } });
+    ssh("update 210");
+    const archive = join(dirs.dump, (await status(210)).restore!.name);
+    expect(ssh("rollback 210").code).toBe(0);
     const c = await calls();
-    const stop = c.indexOf("pct stop 110");
-    const restore = c.indexOf(`pct restore 110 ${archive} --force 1 --storage local-lvm`);
-    const start = c.indexOf("pct start 110");
+    const stop = c.indexOf("pct stop 210");
+    const restore = c.indexOf(`pct restore 210 ${archive} --force 1 --storage local-lvm`);
+    const start = c.indexOf("pct start 210");
     expect(stop).toBeGreaterThanOrEqual(0);
     expect(restore).toBeGreaterThan(stop);
     expect(start).toBeGreaterThan(restore);
     expect(readdirSync(dirs.dump)).toEqual([]);
-    expect((await status(110)).job?.status).toBe("rolled-back");
+    expect((await status(210)).job?.status).toBe("rolled-back");
+  });
+
+  test("vzdump: other storages come from cts.conf and the CT's own root disk", async () => {
+    const dump = join(root, "backups");
+    mkdirSync(dump);
+    await writeConf(`dump_storage = backups\ndump_dir = ${dump}/\n${CONF}`);
+    const config = BIND_CONFIG.replace("local-lvm:vm-210-disk-0", "local-zfs:subvol-210-disk-0");
+    await ct(210, { containers: [backupOld], config, pull: { [backupOld.ref]: "sha256:g2" } });
+    expect(run(["update", "210"], { ATLAS_CTL_DUMP_DIR: dump }).code).toBe(0);
+    const archive = join(dump, (await status(210)).restore!.name);
+    expect(ssh("rollback 210").code).toBe(0);
+    const c = await calls();
+    expect(c.some((l) => l.startsWith("vzdump 210 --mode snapshot --storage backups "))).toBe(true);
+    expect(c).toContain(`pct restore 210 ${archive} --force 1 --storage local-zfs`);
+    expect(readdirSync(dump)).toEqual([]);
   });
 
   test("a failed restore keeps the archive", async () => {
-    await ct(110, { containers: [gickupOld], config: BIND_CONFIG, pull: { [gickupOld.ref]: "sha256:g2" } });
-    ssh("update 110");
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG, pull: { [backupOld.ref]: "sha256:g2" } });
+    ssh("update 210");
     await flag("fail_restore");
-    ssh("rollback 110");
-    const s = await status(110);
+    ssh("rollback 210");
+    const s = await status(210);
     expect(s.job?.status).toBe("rollback-failed");
     expect(s.restore?.kind).toBe("vzdump");
     expect(readdirSync(dirs.dump).length).toBe(3);
   });
 
   test("refuses when there is no restore point", async () => {
-    await ct(107, { containers: [ntfyOld] });
-    const r = ssh("rollback 107");
+    await ct(207, { containers: [giteaOld] });
+    const r = ssh("rollback 207");
     expect(r.code).toBe(1);
     expect(await calls()).not.toContainEqual(expect.stringContaining("systemd-run"));
   });
 });
 
-describe("kuma and cloudflared recipes", () => {
+describe("script recipe", () => {
+  const grafana = { id: "kk01", name: "grafana", ref: "grafana/grafana:latest", image: "sha256:k1", health: "healthy" };
+  const RUN_GRAFANA = "docker run -d --name grafana grafana/grafana:latest\n";
+
   beforeEach(async () => {
     await writeConf();
   });
 
-  test("kuma: pulls the tag and recreates the container like kuma.sh", async () => {
-    const kuma = { id: "kk01", name: "uptime-kuma", ref: "louislam/uptime-kuma:2", image: "sha256:k1", health: "healthy" };
-    await ct(108, { containers: [kuma], pull: { [kuma.ref]: "sha256:k2" } });
-    expect(ssh("update 108").code).toBe(0);
+  test("by name: pulls the image, removes the old container and runs the script", async () => {
+    const other = { id: "zz01", name: "other", ref: "redis:7", image: "sha256:r1" };
+    await ct(208, { containers: [grafana, other], pull: { [grafana.ref]: "sha256:k2" } });
+    await Bun.write(join(dirs.work, "run.sh"), RUN_GRAFANA);
+    expect(ssh("update 208").code).toBe(0);
     const c = await calls();
-    expect(c).toContain("ct108 docker pull louislam/uptime-kuma:2");
-    expect(c).toContain(
-      "ct108 docker run -d --restart=unless-stopped -p 80:3001 -v uptime-kuma:/app/data --name uptime-kuma louislam/uptime-kuma:2",
-    );
-    expect(c).toContain("curl -fsS -o /dev/null --max-time 10 http://192.168.1.108");
-    expect((await status(108)).job?.status).toBe("healthy");
+    const order = [
+      "ct208 docker ps -aq --filter name=^grafana$",
+      "ct208 docker pull grafana/grafana:latest",
+      "ct208 docker stop kk01",
+      "ct208 docker rm -f kk01",
+      "ct208 docker run -d --name grafana grafana/grafana:latest",
+      "curl -fsS -o /dev/null --max-time 10 http://192.0.2.208",
+    ].map((l) => c.indexOf(l));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(c.some((l) => l.includes("zz01"))).toBe(false);
+    expect((await status(208)).job?.status).toBe("healthy");
   });
 
-  test("kuma: a failing probe fails the update", async () => {
-    const kuma = { id: "kk01", name: "uptime-kuma", ref: "louislam/uptime-kuma:2", image: "sha256:k1" };
-    await writeConf(CONF.replace("[108]\nrecipe = kuma", "[108]\nrecipe = kuma\nhealth_timeout = 1"));
-    await ct(108, { containers: [kuma], pull: { [kuma.ref]: "sha256:k2" } });
+  test("a failing probe fails the update", async () => {
+    await writeConf(CONF.replace("[208]\n", "[208]\nhealth_timeout = 1\n"));
+    await ct(208, { containers: [grafana], pull: { [grafana.ref]: "sha256:k2" } });
+    await Bun.write(join(dirs.work, "run.sh"), RUN_GRAFANA);
     await flag("curl_exit", "22");
-    ssh("update 108");
-    const s = await status(108);
+    ssh("update 208");
+    const s = await status(208);
     expect(s.job?.status).toBe("failed");
-    expect(s.job?.message).toContain("probe http://192.168.1.108");
+    expect(s.job?.message).toContain("probe http://192.0.2.208");
   });
 
-  test("cloudflared: removes the old container found by ancestor before the pull, reruns the script, redacts the token", async () => {
-    const cf = { id: "cf01", name: "heuristic_boyd", ref: "cloudflare/cloudflared:latest", image: "sha256:c1" };
-    await ct(101, { containers: [cf], pull: { [cf.ref]: "sha256:c2" } });
-    await ctFlag(101, "run_echo");
+  test("refuses before any change when the script is missing", async () => {
+    await ct(208, { containers: [grafana], pull: { [grafana.ref]: "sha256:k2" } });
+    const r = ssh("update 208");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(`no script at ${dirs.work}/run.sh in CT 208`);
+    expect((await calls()).some((l) => l.startsWith("pct snapshot"))).toBe(false);
+  });
+
+  test("without a name: finds the container by image before the pull, and logs redact the script's secrets", async () => {
+    const web = { id: "cf01", name: "heuristic_boyd", ref: "nginx:stable", image: "sha256:c1" };
+    await ct(201, { containers: [web], pull: { [web.ref]: "sha256:c2" } });
+    await ctFlag(201, "run_echo");
     await Bun.write(
-      join(dirs.work, "cloudflared.sh"),
-      "docker run -d --restart unless-stopped cloudflare/cloudflared:latest tunnel --no-autoupdate run --token eyJTOPSECRET\n" +
-        "echo TUNNEL_TOKEN=eyJTOPSECRET2 >&2\n",
+      join(dirs.work, "run.sh"),
+      "docker run -d --restart unless-stopped nginx:stable run --token eyJTOPSECRET\n" +
+        "echo API_TOKEN=eyJTOPSECRET2 >&2\n",
     );
-    expect(ssh("update 101").code).toBe(0);
+    expect(ssh("update 201").code).toBe(0);
     const c = await calls();
-    const ancestor = c.indexOf("ct101 docker ps -aq --filter ancestor=cloudflare/cloudflared:latest");
-    const pull = c.indexOf("ct101 docker pull cloudflare/cloudflared:latest");
+    const ancestor = c.indexOf("ct201 docker ps -aq --filter ancestor=nginx:stable");
+    const pull = c.indexOf("ct201 docker pull nginx:stable");
     expect(ancestor).toBeGreaterThanOrEqual(0);
     expect(ancestor).toBeLessThan(pull);
-    expect(c).toContain("ct101 docker rm -f cf01");
-    expect((await status(101)).job?.status).toBe("healthy");
+    expect(c).toContain("ct201 docker rm -f cf01");
+    expect((await status(201)).job?.status).toBe("healthy");
 
-    const log = await jobLog(101);
+    const log = await jobLog(201);
     expect(log).toContain("--token [redacted]");
-    expect(log).toContain("TUNNEL_TOKEN=[redacted]");
+    expect(log).toContain("API_TOKEN=[redacted]");
     expect(log).not.toContain("TOPSECRET");
     for (const f of readdirSync(dirs.log)) {
       expect(await Bun.file(join(dirs.log, f)).text()).not.toContain("TOPSECRET");
@@ -588,94 +633,87 @@ describe("kuma and cloudflared recipes", () => {
 
 describe("inventory, log and housekeeping", () => {
   beforeEach(async () => {
-    await writeConf("[107]\nrecipe = compose\n[110]\nrecipe = compose\nquiesce = yes\nmin_free_gib = 4\n[108]\nrecipe = kuma\n");
+    await writeConf("[207]\nrecipe = compose\n[210]\nrecipe = compose\nquiesce = yes\nmin_free_gib = 4\n[208]\nrecipe = script\nimage = grafana/grafana:latest\nscript = /root/run.sh\n");
   });
 
   test("inventory prints one JSON line per CT and per container", async () => {
-    await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], dfAvailKb: 2048 });
-    await ct(110, { containers: [gickupOld], config: BIND_CONFIG });
-    await ct(108, { containers: [], status: "stopped" });
+    await ct(207, { containers: [{ ...giteaOld, health: "healthy" }], dfAvailKb: 2048 });
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG });
+    await ct(208, { containers: [], status: "stopped" });
     const r = ssh("inventory");
     expect(r.code).toBe(0);
     const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toEqual([
       {
-        type: "ct", ct: 107, recipe: "compose", state: "running", free_bytes: 2048 * 1024,
+        type: "ct", ct: 207, recipe: "compose", state: "running", free_bytes: 2048 * 1024,
         min_free_gib: 2, restore_method: "snapshot", quiesce: false,
         restore: null,
       },
       {
         type: "container",
-        ct: 107,
-        name: "/ntfy",
-        image: "binwiederhier/ntfy:v2",
+        ct: 207,
+        name: "/gitea",
+        image: "gitea/gitea:1",
         image_id: "sha256:old",
         state: "running",
         health: "healthy",
         compose_project: "",
-        compose_service: "ntfy",
+        compose_service: "gitea",
         repo_digests: ["repo@sha256:old"],
       },
       {
-        type: "ct", ct: 110, recipe: "compose", state: "running", free_bytes: 10485760 * 1024,
+        type: "ct", ct: 210, recipe: "compose", state: "running", free_bytes: 10485760 * 1024,
         min_free_gib: 4, restore_method: "vzdump", quiesce: true,
         restore: null,
       },
-      expect.objectContaining({ type: "container", ct: 110, name: "/gickup", health: null }),
+      expect.objectContaining({ type: "container", ct: 210, name: "/backup", health: null }),
       {
-        type: "ct", ct: 108, recipe: "kuma", state: "stopped", free_bytes: null,
+        type: "ct", ct: 208, recipe: "script", state: "stopped", free_bytes: null,
         min_free_gib: 2, restore_method: "snapshot", quiesce: false,
         restore: null,
       },
     ]);
-    expect(await calls()).not.toContainEqual(expect.stringMatching(/^pct exec 108/));
+    expect(await calls()).not.toContainEqual(expect.stringMatching(/^pct exec 208/));
   });
 
   test("log and status are empty before any job", async () => {
-    await ct(107, { containers: [ntfyOld] });
-    expect(ssh("log 107")).toEqual({ code: 0, stdout: "", stderr: "" });
-    expect(await status(107)).toEqual({ ct: 107, job: null, restore: null });
+    await ct(207, { containers: [giteaOld] });
+    expect(ssh("log 207")).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(await status(207)).toEqual({ ct: 207, job: null, restore: null });
   });
 
   test("logs older than 30 days are deleted on each run", async () => {
     mkdirSync(dirs.log, { recursive: true });
-    const old = join(dirs.log, "107-20250101-000000-update.log");
-    const fresh = join(dirs.log, "107-20261219-000000-update.log");
+    const old = join(dirs.log, "207-20250101-000000-update.log");
+    const fresh = join(dirs.log, "207-20261219-000000-update.log");
     await Bun.write(old, "old");
     await Bun.write(fresh, "fresh");
     const past = new Date(Date.now() - 40 * 86400 * 1000);
     utimesSync(old, past, past);
-    await ct(107, { containers: [ntfyOld] });
-    ssh("status 107");
+    await ct(207, { containers: [giteaOld] });
+    ssh("status 207");
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
   });
 
-  test("cts.conf.example parses and lists the v1 CTs", async () => {
+  test("cts.conf.example parses", async () => {
     await writeConf(await Bun.file(join(import.meta.dir, "cts.conf.example")).text());
-    for (const id of [101, 102, 103, 106, 107, 108, 109, 110]) {
-      await ct(id, { containers: [], status: "stopped" });
-    }
+    for (const id of [201, 202, 203]) await ct(id, { containers: [], status: "stopped" });
     const r = ssh("inventory");
     expect(r.stderr).toBe("");
     expect(r.code).toBe(0);
     const cts = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     expect(cts.map((c) => [c.ct, c.recipe])).toEqual([
-      [101, "cloudflared"],
-      [102, "compose"],
-      [103, "compose"],
-      [106, "compose"],
-      [107, "compose"],
-      [108, "kuma"],
-      [109, "compose"],
-      [110, "compose"],
+      [201, "compose"],
+      [202, "compose"],
+      [203, "script"],
     ]);
   });
 
   test("root can run verbs from argv on the host", async () => {
-    await ct(107, { containers: [ntfyOld] });
-    const r = run(["status", "107"]);
+    await ct(207, { containers: [giteaOld] });
+    const r = run(["status", "207"]);
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.stdout).ct).toBe(107);
+    expect(JSON.parse(r.stdout).ct).toBe(207);
   });
 });

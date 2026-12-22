@@ -132,7 +132,7 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
                 : "Down while the containers restart."}
             </dd>
           </dl>
-          {ct.outageWarning && <Notice tone="warn">Public hostnames drop until the tunnel reconnects.</Notice>}
+          {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
     };
@@ -157,7 +157,7 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
               ? "It stays down while the whole backup is restored, which can take minutes. Mounted host folders aren't changed."
               : "It restarts from the snapshot. The snapshot is deleted afterwards."}
           </p>
-          {ct.outageWarning && <Notice tone="warn">Public hostnames drop until the tunnel reconnects.</Notice>}
+          {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
     };

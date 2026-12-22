@@ -17,8 +17,8 @@ const restore = { kind: "snapshot" as const, name: "atlas_1", created: 1 };
 
 function ct(managed: Partial<NonNullable<CtView["managed"]>> | null, over: Partial<CtView> = {}): CtView {
   return {
-    id: 107,
-    name: "ntfy",
+    id: 207,
+    name: "gitea",
     ip: null,
     status: "running",
     cpu: 0,
@@ -41,8 +41,8 @@ function ct(managed: Partial<NonNullable<CtView["managed"]>> | null, over: Parti
       updates: 0,
       images: [
         {
-          container: "ntfy",
-          image: "ntfy:v2",
+          container: "gitea",
+          image: "gitea:1",
           imageId: "sha256:a",
           state: "running",
           health: null,
@@ -133,13 +133,13 @@ describe("job steps", () => {
     );
 
   test("follows a running update", () => {
-    expect(states("update", "running", "update CT 107 (recipe compose)", "taking snapshot atlas_1", "pulling images for the tags in use")).toEqual(
+    expect(states("update", "running", "update CT 207 (recipe compose)", "taking snapshot atlas_1", "pulling images for the tags in use")).toEqual(
       ["done", "done", "running", "waiting", "waiting", "waiting"],
     );
   });
 
   test("docker output can't fake a step", () => {
-    expect(states("update", "running", "update CT 107 (recipe compose)", ">removing dangling images")[0]).toBe("running");
+    expect(states("update", "running", "update CT 207 (recipe compose)", ">removing dangling images")[0]).toBe("running");
   });
 
   test("marks the step that failed", () => {
@@ -154,7 +154,7 @@ describe("job steps", () => {
   });
 
   test("nothing new, healthy, and rollback", () => {
-    expect(states("update", "up-to-date", "CT 110 has bind mounts, so …", "pulling images")).toEqual([
+    expect(states("update", "up-to-date", "CT 210 has bind mounts, so …", "pulling images")).toEqual([
       "done",
       "done",
       "done",
@@ -163,8 +163,8 @@ describe("job steps", () => {
       "skipped",
     ]);
     expect(new Set(states("update", "healthy"))).toEqual(new Set(["done"]));
-    expect(states("rollback", "running", "rolling CT 107 back to snapshot atlas_1")).toEqual(["running", "waiting"]);
-    expect(states("rollback", "rollback-failed", "restoring CT 110 from x")).toEqual(["failed", "skipped"]);
+    expect(states("rollback", "running", "rolling CT 207 back to snapshot atlas_1")).toEqual(["running", "waiting"]);
+    expect(states("rollback", "rollback-failed", "restoring CT 210 from x")).toEqual(["failed", "skipped"]);
   });
 
   test("the markers still match what host/atlas-ctl writes", async () => {

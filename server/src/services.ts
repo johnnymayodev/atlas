@@ -12,6 +12,8 @@ import { createRegistryClient } from "./registry";
  */
 export function buildServices(config: Config): Services {
   return {
+    power: config.power,
+    storage: config.proxmox.storage,
     proxmox: proxmoxFrom(config),
     atlasCtl: atlasCtlFrom(config),
     registry: () => createRegistryClient(),
@@ -20,6 +22,7 @@ export function buildServices(config: Config): Services {
 
 function proxmoxFrom(config: Config): Services["proxmox"] {
   const p = config.proxmox;
+  if (!p.url) return new NotConfiguredError("Proxmox isn't set up: ATLAS_PVE_URL is missing");
   if (!p.tokenSecret) return new NotConfiguredError("Proxmox isn't set up: ATLAS_PVE_TOKEN_SECRET is missing");
   if (!existsSync(p.caPath)) return new NotConfiguredError(`Proxmox isn't set up: no cluster CA at ${p.caPath}`);
   try {
@@ -29,6 +32,7 @@ function proxmoxFrom(config: Config): Services["proxmox"] {
       tokenId: p.tokenId,
       tokenSecret: p.tokenSecret,
       ca: readFileSync(p.caPath, "utf8"),
+      power: config.power,
     });
   } catch (err) {
     return new NotConfiguredError(`Proxmox isn't set up: ${(err as Error).message}`);
@@ -37,6 +41,8 @@ function proxmoxFrom(config: Config): Services["proxmox"] {
 
 function atlasCtlFrom(config: Config): Services["atlasCtl"] {
   const s = config.ssh;
+  if (!s.host) return new NotConfiguredError("atlas-ctl isn't set up: ATLAS_PVE_URL or ATLAS_SSH_HOST is missing");
+  if (!s.hostKey) return new NotConfiguredError("atlas-ctl isn't set up: ATLAS_SSH_HOST_KEY is missing");
   if (!existsSync(s.keyPath)) return new NotConfiguredError(`atlas-ctl isn't set up: no SSH key at ${s.keyPath}`);
   try {
     return createAtlasCtl({

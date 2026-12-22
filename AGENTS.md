@@ -1,9 +1,11 @@
 # AGENTS.md
 
-Atlas is a LAN-only web app that shows the state of the Proxmox containers on
-the user's homelab host, checks their Docker apps for new images, and updates
-them with one click. It runs in CT 111 (192.168.1.111) as a Docker Compose
-service and is **never** exposed to the internet.
+Atlas is a LAN-only web app that shows the state of the containers on a Proxmox
+host, checks their Docker apps for new images, and updates them with one click.
+It runs in its own container as a Docker Compose service and is **never**
+exposed to the internet.
+
+This is a public project that anyone can run on their own server.
 
 ## Commands
 
@@ -29,11 +31,16 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 - `drizzle/`: generated SQL migrations. They run at startup. Don't edit them by hand.
 - `web/`: Vite + React + Tailwind v4 + shadcn/ui on Base UI (`@base-ui/react`).
   `web/src/components/ui/` holds shadcn-style components.
-- `deploy/docker-compose.yml`: the file that goes in `/root` of CT 111.
+- `deploy/docker-compose.yml`: the Compose file people install.
 - `docs/`: how Atlas works. Update it in the same change when behavior changes.
 
 ## Rules
 
+- **Nothing here may be specific to one person's server.** No real addresses,
+  container IDs, host keys, hostnames, app lists or personal scripts in code,
+  defaults, docs, UI text, tests or examples. Anything that differs per setup
+  is an env var or a `cts.conf` key. Examples use 192.0.2.x addresses, CT IDs
+  from 201 and well-known images.
 - **Never add an endpoint that runs arbitrary commands or shells.** Atlas
   reaches the host only through the Proxmox API token and the forced-command
   SSH key (`atlas-ctl` verbs). See `docs/security.md`.
@@ -57,11 +64,14 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 | `ATLAS_TLS_PORT` | `8443` | HTTPS port inside the container |
 | `ATLAS_PUBLIC_HTTPS_PORT` | `443` | Port HTTP requests are redirected to |
 | `ATLAS_TLS_CERT` / `ATLAS_TLS_KEY` | `<data dir>/tls/cert.pem` / `key.pem` | HTTPS is on only when both exist |
-| `ATLAS_PVE_URL` | `https://192.168.1.99:8006` | Proxmox API |
+| `ATLAS_PVE_URL` | unset | Proxmox API, e.g. `https://192.0.2.10:8006`. Required |
 | `ATLAS_PVE_NODE` | `pve` | Proxmox node name |
 | `ATLAS_PVE_TOKEN_ID` | `atlas@pve!app` | API token ID |
-| `ATLAS_PVE_TOKEN_SECRET` | unset | API token secret (secret: `/root/atlas.env`) |
+| `ATLAS_PVE_TOKEN_SECRET` | unset | API token secret (secret). Required |
 | `ATLAS_PVE_CA` | `<data dir>/pve-root-ca.pem` | Proxmox cluster CA used to verify the API's cert |
-| `ATLAS_SSH_HOST` / `ATLAS_SSH_PORT` / `ATLAS_SSH_USER` | `192.168.1.99` / `22` / `root` | Where atlas-ctl runs |
+| `ATLAS_PVE_STORAGE` | `local-lvm` | Storage whose usage the overview shows |
+| `ATLAS_SELF_CT` | unset | The CT Atlas runs in. Atlas refuses to stop or reboot it |
+| `ATLAS_CRITICAL_CTS` | unset | CT IDs, comma-separated, whose shutdown, stop and reboot need a second confirm |
+| `ATLAS_SSH_HOST` / `ATLAS_SSH_PORT` / `ATLAS_SSH_USER` | host of `ATLAS_PVE_URL` / `22` / `root` | Where atlas-ctl runs |
 | `ATLAS_SSH_KEY` | `<data dir>/ssh/id_ed25519` | Private key forced to atlas-ctl (secret) |
-| `ATLAS_SSH_HOST_KEY` | `SHA256:ak2DpNvpQgiVfLAVhrBgQpmwSq5jIOFC8Z3kcOfq3Bg` | Pinned host key fingerprint |
+| `ATLAS_SSH_HOST_KEY` | unset | Pinned ed25519 host key fingerprint, `SHA256:…`. Required |

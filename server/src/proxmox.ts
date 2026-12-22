@@ -1,17 +1,24 @@
 // Proxmox VE API client: list CTs, read their status, power them on and off,
 // and follow the task a power action starts. Authenticates with the
-// privilege-separated token `atlas@pve!app` (role AtlasOps: audit and power
-// only) and verifies the host's certificate against the cluster CA.
+// privilege-separated token (its role allows audit and power only) and verifies
+// the host's certificate against the cluster CA.
 // See docs/proxmox-api.md.
 import type { PowerAction, TaskStatus } from "./api-types";
 
-/** The CT Atlas itself runs in. Atlas never powers it off or reboots it. */
-export const SELF_CT = 111;
-
-/** CTs whose stop, shutdown or reboot needs a second confirm, and why. */
-export const OUTAGE_WARNINGS: Readonly<Record<number, string>> = {
-  101: "This cuts all public hostnames (Cloudflare tunnel).",
+/** Which CTs get extra care, from ATLAS_SELF_CT and ATLAS_CRITICAL_CTS. */
+export type PowerPolicy = {
+  /** The CT Atlas itself runs in. Atlas never powers it off or reboots it. */
+  selfCt: number | null;
+  /** CTs whose stop, shutdown or reboot needs a second confirm. */
+  criticalCts: readonly number[];
 };
+
+/** Why this CT needs a second confirm, or null when it doesn't. */
+export function outageWarning(policy: PowerPolicy, vmid: number): string | null {
+  return policy.criticalCts.includes(vmid)
+    ? `CT ${vmid} is marked as critical. Other services may stop working while it's down.`
+    : null;
+}
 
 export const POWER_ACTIONS = ["start", "shutdown", "stop", "reboot"] as const satisfies readonly PowerAction[];
 export type { PowerAction };
@@ -50,7 +57,7 @@ export type NodeStatus = {
 export type StorageStatus = { storage: string; used: number; total: number; avail: number; active: boolean };
 
 export type ProxmoxOptions = {
-  /** e.g. `https://192.168.1.99:8006`. Must be https. */
+  /** e.g. `https://192.0.2.10:8006`. Must be https. */
   baseUrl: string;
   node: string;
   /** `user@realm!tokenname` */
@@ -58,6 +65,7 @@ export type ProxmoxOptions = {
   tokenSecret: string;
   /** PEM of the cluster CA (`/etc/pve/pve-root-ca.pem`). Required: no unverified TLS. */
   ca: string;
+  power: PowerPolicy;
   /** Per request. Default 15 s. */
   timeoutMs?: number;
   fetch?: (input: string, init?: RequestInit & { tls?: { ca?: string } }) => Promise<Response>;
@@ -102,14 +110,14 @@ function checkVmid(vmid: number): string {
 /**
  * Policy for power actions, checked before any request. `start` is always
  * allowed. Atlas never stops, shuts down or reboots its own CT (it would cut
- * itself off mid-request). The CTs in OUTAGE_WARNINGS need `confirmOutage`.
+ * itself off mid-request). Critical CTs need `confirmOutage`.
  */
-export function checkPowerGuard(vmid: number, action: PowerAction, confirmOutage = false): void {
+export function checkPowerGuard(policy: PowerPolicy, vmid: number, action: PowerAction, confirmOutage = false): void {
   if (action === "start") return;
-  if (vmid === SELF_CT) {
-    throw new PowerGuardError(`Atlas runs in CT ${SELF_CT} and won't ${action} it. Use the Proxmox UI.`, "self");
+  if (vmid === policy.selfCt) {
+    throw new PowerGuardError(`Atlas runs in CT ${vmid} and won't ${action} it. Use the Proxmox UI.`, "self");
   }
-  const warning = OUTAGE_WARNINGS[vmid];
+  const warning = outageWarning(policy, vmid);
   if (warning && !confirmOutage) throw new PowerGuardError(warning, "confirm-required");
 }
 
@@ -230,7 +238,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
   async function power(vmid: number, action: PowerAction, opts: { confirmOutage?: boolean } = {}): Promise<string> {
     if (!POWER_ACTIONS.includes(action)) throw new Error(`bad power action ${String(action)}`);
     const id = checkVmid(vmid);
-    checkPowerGuard(vmid, action, opts.confirmOutage === true);
+    checkPowerGuard(options.power, vmid, action, opts.confirmOutage === true);
     const data = await call("POST", `/nodes/${node}/lxc/${id}/status/${action}`, {});
     if (typeof data !== "string" || !UPID_RE.test(data)) {
       throw new ProxmoxError(`Proxmox sent no task ID for ${action} CT ${vmid}`, 200);

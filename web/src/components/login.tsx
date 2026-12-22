@@ -56,7 +56,7 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
       ) : (
         <Notice tone="warn">
           No admin password is set, so sign-in is off. Add <code className="font-mono">ATLAS_PASSWORD_HASH</code> to{" "}
-          <code className="font-mono">/root/atlas.env</code> on CT 111 and restart Atlas.
+          <code className="font-mono">atlas.env</code>, then run <code className="font-mono">docker compose up -d</code>.
         </Notice>
       )}
     </main>
