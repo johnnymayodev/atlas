@@ -70,6 +70,7 @@ jobs:
           echo "::error::the image is $health after 30 s"
           exit 1
       # v1.2.3 gets v1.2.3, v1.2 and v1. v1.2.3-rc.1 gets only its own tag.
+      # (type=semver ignores the pattern for -rc versions and drops the v.)
       - name: Tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -77,9 +78,9 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=semver,pattern=v{{version}}
-            type=semver,pattern=v{{major}}.{{minor}}
-            type=semver,pattern=v{{major}}
+            type=ref,event=tag
+            type=semver,pattern=v{{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern=v{{major}},enable=${{ !contains(github.ref_name, '-') }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
