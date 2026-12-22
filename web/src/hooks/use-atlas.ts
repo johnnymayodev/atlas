@@ -106,6 +106,7 @@ export function useAtlas() {
     checkError,
     jobErrors,
     power,
+    refresh,
     check,
     dismissCheckError: () => setCheckError(null),
     dismissPowerError: (id: number) => setPower(({ [id]: _, ...rest }) => rest),

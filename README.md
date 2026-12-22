@@ -3,8 +3,23 @@
 A LAN-only web app for a Proxmox VE host: container status, Docker image update
 checks, one-click updates with a restore point, and start/stop/reboot.
 
-Runs as a Docker Compose service. See [deploy/docker-compose.yml](deploy/docker-compose.yml)
-and [docs/](docs/). To install it, follow [docs/host-setup.md](docs/host-setup.md).
+## Quick start
+
+1. Create a Proxmox API token on your host (see [docs/host-setup.md](docs/host-setup.md)).
+2. Copy [deploy/docker-compose.yml](deploy/docker-compose.yml), paste your
+   Proxmox URL and API token into `environment`, and run:
+
+   ```bash
+   docker compose up -d
+   ```
+
+3. Open `http://<this-host>:8080`, create your admin password, and view your
+   containers.
+4. *(Optional)* Click **Enable Docker updates** in Atlas and run the one-line
+   command on your Proxmox host to unlock Docker image checks and one-click
+   updates.
+
+## Development
 
 ```bash
 bun install

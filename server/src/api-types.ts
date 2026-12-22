@@ -94,9 +94,22 @@ export type Overview = {
   cts: CtView[];
   /** Why host or CT data from Proxmox is missing, if it is. */
   proxmoxError: string | null;
+  /** True when atlas-ctl is paired and ready for Docker update checks/updates. */
+  dockerUpdatesEnabled: boolean;
   /** Last Check now, ms. */
   lastCheck: number | null;
   events: EventView[];
+};
+
+export type PairingStart = {
+  /** Single command to run on the Proxmox host to enable Docker updates. */
+  command: string;
+  /** Atlas's SSH public key (`ssh-ed25519 ...`). */
+  publicKey: string;
+  /** Unix ms when the one-time pairing token expires. */
+  expiresAt: number;
+  /** True if Docker updates are already paired. */
+  paired: boolean;
 };
 
 export type CtDetail = { ct: CtView; events: EventView[]; proxmoxError: string | null };

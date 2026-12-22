@@ -21,6 +21,8 @@ long log lines inside the log box.
 | `lib/status.ts` | What each CT's pill says and which actions are offered |
 | `lib/steps.ts` | Turns the job log into steps |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
+| `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
+| `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/ui/` | shadcn-style parts on Base UI |
 
 ## Status pills

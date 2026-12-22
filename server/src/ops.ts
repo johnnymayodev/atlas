@@ -317,7 +317,14 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
       };
     });
     const last = db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get();
-    return { host, cts, proxmoxError, lastCheck: last?.at.getTime() ?? null, events: recentEvents(20) };
+    return {
+      host,
+      cts,
+      proxmoxError,
+      dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
+      lastCheck: last?.at.getTime() ?? null,
+      events: recentEvents(20),
+    };
   }
 
   /** One CT, with fresh atlas-ctl status when it's managed. */

@@ -1,15 +1,27 @@
-# Put this next to atlas.env, then: docker compose up -d
-# Data lives in /var/lib/atlas (chown 1000:1000 before the first start).
-# Setup guide: docs/host-setup.md in the Atlas repo.
+# Copy this file, fill in your Proxmox URL and API token, then run:
+#   docker compose up -d
+# Open http://<this-host>:8080 to create your admin password.
+# Full guide: docs/host-setup.md in the Atlas repo.
 services:
   atlas:
     image: ghcr.io/johnnymayodev/atlas:v0
     container_name: atlas
     restart: unless-stopped
     ports:
-      - "80:8080"   # redirects to https (and answers the healthcheck)
-      - "443:8443"  # HTTPS, once /var/lib/atlas/tls/{cert,key}.pem exist
-    env_file: ./atlas.env  # mode 600: holds the password hash and the API token
+      - "8080:8080"
+      # Optional HTTPS: expose "443:8443" and place cert.pem + key.pem in /data/tls.
+    environment:
+      ATLAS_PVE_URL: https://192.0.2.10:8006
+      ATLAS_PVE_TOKEN_ID: atlas@pve!app
+      ATLAS_PVE_TOKEN_SECRET: replace-with-your-token-secret
+      # Optional:
+      # ATLAS_PVE_NODE: pve             # auto-detected if your host has one node
+      # ATLAS_PVE_STORAGE: local-lvm    # storage shown in the overview
+      # ATLAS_SELF_CT: 211              # CT Atlas runs in (refuses to stop/reboot it)
+      # ATLAS_CRITICAL_CTS: 201,204     # CTs that need a second confirm to stop/reboot
     volumes:
       - /etc/localtime:/etc/localtime:ro
-      - /var/lib/atlas:/data
+      - atlas_data:/data
+
+volumes:
+  atlas_data:

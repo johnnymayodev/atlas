@@ -13,7 +13,13 @@ actions.
 
 | Route | Answer |
 |---|---|
-| `GET /api/overview` | Host, CTs, last check time, the 20 latest events |
+| `POST /api/setup-password` | First-run only: creates the admin password (≥12 chars), stores its argon2id hash in SQLite, and signs in. 409 once a password exists |
+| `POST /api/pair/start` | Ensures Atlas's SSH keypair exists, creates a 15-min one-time pairing token, and returns `{command, publicKey, expiresAt, paired}` |
+| `POST /api/pair/manual` | Saves a manually entered SSH host key fingerprint (`{"hostKey": "SHA256:..."}`) and activates `atlas-ctl` |
+| `GET /api/pair/setup.sh?token=…` | Serves the one-time Proxmox host setup script (token-authenticated) |
+| `GET /api/pair/atlas-ctl?token=…` | Serves the bundled `host/atlas-ctl` script (token-authenticated) |
+| `POST /api/pair/complete` | Bearer-token callback from the host setup script with `{hostKey, selfCt?}`; saves settings, activates `atlas-ctl`, and consumes the token |
+| `GET /api/overview` | Host, CTs, `dockerUpdatesEnabled`, last check time, the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |

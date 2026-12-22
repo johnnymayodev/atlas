@@ -29,15 +29,14 @@ Browser ──HTTP(S)──▶ Atlas CT: Docker container "atlas" (uid 1000)
 
 ## Deployment
 
-A `docker-compose.yml` in Atlas's own container pulls a published image, and
-`docker compose up -d` starts the production build. The image is
-`ghcr.io/johnnymayodev/atlas`, with a moving major tag (`v0`). `/var/lib/atlas`
-in the container is mounted at `/data`. See `deploy/docker-compose.yml` and
-`host-setup.md`.
+A single `docker-compose.yml` pulls the published image
+(`ghcr.io/johnnymayodev/atlas`, moving major tag `v0`), passes the Proxmox API
+URL and token as environment variables, and mounts a named Docker volume
+(`atlas_data:/data`). See `deploy/docker-compose.yml` and `host-setup.md`.
 
-Everything that differs between servers is a setting: env vars for Atlas
-(listed in `AGENTS.md`) and `/etc/atlas/cts.conf` for `atlas-ctl`. Required
-settings have no default; Atlas starts without them and says what's missing.
+First-run settings (the admin password created in the browser, the paired SSH
+host key fingerprint, and auto-detected `self_ct`) live in SQLite's `settings`
+table; env vars take precedence when set.
 
 ## Data
 
@@ -45,6 +44,7 @@ settings have no default; Atlas starts without them and says what's missing.
 |---|---|
 | `events` | Activity history: CT ID, kind, message, time |
 | `sessions` | Signed-in sessions: SHA-256 of the cookie token, created, last seen |
+| `settings` | Persisted runtime settings: `password_hash`, `ssh_host_key`, `self_ct` |
 | `managed_cts` | What atlas-ctl last said per managed CT: recipe, free disk, restore point, job, and what an update would do (disk needed, restore method, quiesce) |
 | `image_checks` | The last check of each container's image: status, remote digest, reason |
 
@@ -55,8 +55,10 @@ settings have no default; Atlas starts without them and says what's missing.
 | File | Job |
 |---|---|
 | `routes.ts` | `/api` routes, error to status mapping (see `api.md`) |
+| `pairing.ts` | Auto-generates Atlas's SSH keypair and serves the one-command host pairing flow |
+| `settings.ts` | Read/write helpers for SQLite `settings` |
 | `ops.ts` | Joins Proxmox, atlas-ctl and the registry; writes `managed_cts`, `image_checks`, `events` |
 | `api-types.ts` | Types of the API answers, shared with the web app (types only) |
-| `services.ts` | Builds the Proxmox and atlas-ctl clients from config, or says what's missing |
+| `services.ts` | Builds and reloads the Proxmox and atlas-ctl clients from config + settings |
 | `atlas-ctl.ts` | SSH client for the `atlas-ctl` verbs |
 | `proxmox.ts`, `registry.ts`, `auth.ts`, `server.ts` | Proxmox API, registry checks, sign-in, HTTP/HTTPS |

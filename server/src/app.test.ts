@@ -57,10 +57,11 @@ describe("config", () => {
     const c = loadConfig({ ATLAS_DATA_DIR: "/data", ATLAS_PVE_URL: "https://192.0.2.10:8006", ATLAS_PVE_TOKEN_SECRET: "" });
     expect(c.proxmox).toEqual({
       url: "https://192.0.2.10:8006",
-      node: "pve",
+      node: null,
       tokenId: "atlas@pve!app",
       tokenSecret: null,
       caPath: "/data/pve-root-ca.pem",
+      caPathExplicit: false,
       storage: "local-lvm",
     });
     expect(c.ssh).toEqual({
@@ -71,6 +72,19 @@ describe("config", () => {
       hostKey: null,
     });
     expect(c.power).toEqual({ selfCt: null, criticalCts: [] });
+  });
+
+  test("Proxmox works without a CA file by default, but rejects an explicit missing ATLAS_PVE_CA", () => {
+    const base = {
+      ATLAS_DATA_DIR: "/nonexistent/atlas-data",
+      ATLAS_PVE_URL: "https://192.0.2.10:8006",
+      ATLAS_PVE_TOKEN_SECRET: "0b5f4a3e-9c2d-4e1f-8a7b-6c5d4e3f2a1b",
+    };
+    const withoutCa = buildServices(loadConfig(base));
+    expect(withoutCa.proxmox).not.toBeInstanceOf(Error);
+
+    const explicitMissing = buildServices(loadConfig({ ...base, ATLAS_PVE_CA: "/nonexistent/custom-ca.pem" }));
+    expect((explicitMissing.proxmox as Error).message).toContain("no cluster CA at /nonexistent/custom-ca.pem");
   });
 
   test("nothing points at a host until it's set", () => {

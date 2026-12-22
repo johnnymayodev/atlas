@@ -23,6 +23,15 @@ export const sessions = sqliteTable("sessions", {
 });
 
 /**
+ * Runtime settings persisted from the web UI or host pairing (admin password
+ * hash, paired SSH host key, detected self CT). Env vars take precedence.
+ */
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+/**
  * What atlas-ctl last said about each CT in /etc/atlas/cts.conf: recipe,
  * state, free disk, open restore point and last job. Refreshed by Check now
  * and whenever Atlas reads a CT's job status.

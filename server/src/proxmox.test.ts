@@ -99,7 +99,7 @@ describe("setup", () => {
     ["bad node", { node: "pve/../x" }, "bad Proxmox node name"],
     ["bad token id", { tokenId: "atlas" }, "bad Proxmox token id"],
     ["bad secret", { tokenSecret: `${SECRET}x` }, "bad Proxmox token secret"],
-    ["no CA", { ca: "" }, "Proxmox CA must be a PEM certificate"],
+    ["bad CA", { ca: "" }, "Proxmox CA must be a PEM certificate"],
   ])("refuses %s", (_name, override, message) => {
     let err: Error | null = null;
     try {
@@ -109,6 +109,33 @@ describe("setup", () => {
     }
     expect(err?.message).toContain(message);
     expect(err?.message).not.toContain(SECRET);
+  });
+
+  test("auto-detects the sole node when node is omitted and caches it", async () => {
+    const { c, calls } = client(
+      {
+        "GET /nodes": data([{ node: "homelab" }]),
+        "GET /nodes/homelab/lxc": data([STOPPED_CT]),
+        "GET /nodes/homelab/status": data(NODE_STATUS),
+      },
+      { node: null },
+    );
+    expect((await c.listCts()).map((x) => x.vmid)).toEqual([211]);
+    expect((await c.nodeStatus()).cpus).toBe(8);
+    expect(calls.filter((x) => x.url.endsWith("/nodes"))).toHaveLength(1);
+  });
+
+  test("fails clearly when multiple nodes exist and ATLAS_PVE_NODE is unset", async () => {
+    const { c } = client({ "GET /nodes": data([{ node: "pve1" }, { node: "pve2" }]) }, { node: null });
+    const err = await rejects(() => c.listCts());
+    expect(err.message).toContain("multiple nodes (pve1, pve2)");
+    expect(err.message).toContain("ATLAS_PVE_NODE");
+  });
+
+  test("fails clearly when no nodes are returned", async () => {
+    const { c } = client({ "GET /nodes": data([]) }, { node: null });
+    const err = await rejects(() => c.listCts());
+    expect(err.message).toContain("no nodes");
   });
 });
 
@@ -424,9 +451,21 @@ describe("TLS verification against the cluster CA", () => {
     expect((await real(good.port!).listCts()).map((c) => c.vmid)).toEqual([211]);
   });
 
-  test("a different cert for the same address is refused", async () => {
+  test("a different cert for the same address is refused when CA is set", async () => {
     const err = await rejects(() => real(evil.port!).listCts());
     expect(err).toBeInstanceOf(ProxmoxError);
     expect(err.message).toBe(`cannot reach Proxmox at 127.0.0.1:${evil.port} (self signed certificate)`);
+  });
+
+  test("a self-signed cert is accepted when no CA is set (default LAN mode)", async () => {
+    const c = createProxmoxClient({
+      baseUrl: `https://127.0.0.1:${evil.port}`,
+      node: "pve",
+      tokenId: "atlas@pve!app",
+      tokenSecret: SECRET,
+      ca: null,
+      power: POWER,
+    });
+    expect((await c.listCts()).map((x) => x.vmid)).toEqual([211]);
   });
 });
