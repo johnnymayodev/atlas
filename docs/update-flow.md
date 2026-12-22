@@ -20,9 +20,13 @@ inside a CT. Atlas reaches it only through the forced-command SSH key (see
 Inventory lines:
 
 ```json
-{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":5368709120,"restore":null}
+{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":5368709120,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":null}
 {"type":"container","ct":107,"name":"/ntfy","image":"binwiederhier/ntfy:v2","image_id":"sha256:…","state":"running","health":"healthy","compose_project":"root","compose_service":"ntfy","repo_digests":["binwiederhier/ntfy@sha256:…"]}
 ```
+
+`min_free_gib`, `restore_method` (`snapshot`, or `vzdump` when the CT has a
+bind mount) and `quiesce` say what an update would do. The UI shows them before
+the user confirms.
 
 `status` job object: `kind` (`update` or `rollback`), `status`, `started` and
 `finished` (Unix seconds, `finished` is `null` while running), `message`, and

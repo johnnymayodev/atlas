@@ -21,7 +21,7 @@ const NTFY_NEW = "sha256:1111111111111111111111111111111111111111111111111111111
 
 const inventoryLines = (ntfyId: string, restore107: string | null = null) =>
   [
-    `{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":2147483648,"restore":${restore107 ?? "null"}}`,
+    `{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":2147483648,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":${restore107 ?? "null"}}`,
     `{"type":"container","ct":107,"name":"/ntfy","image":"binwiederhier/ntfy:v2","image_id":"${ntfyId}","state":"running","health":"healthy","compose_project":"root","compose_service":"ntfy","repo_digests":["binwiederhier/ntfy@${ntfyId}"]}`,
     '{"type":"ct","ct":101,"recipe":"cloudflared","state":"running","free_bytes":4294967296,"restore":null}',
     '{"type":"container","ct":101,"name":"/peaceful_curran","image":"cloudflare/cloudflared:latest","image_id":"sha256:55c7","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":["cloudflare/cloudflared@sha256:55c7"]}',
@@ -180,6 +180,9 @@ describe("overview and Check now", () => {
     expect(ntfy.managed).toEqual({
       recipe: "compose",
       freeBytes: 2147483648,
+      minFreeGib: 2,
+      restoreMethod: "snapshot",
+      quiesce: false,
       restore: null,
       job: null,
       updates: 1,
@@ -207,6 +210,20 @@ describe("overview and Check now", () => {
     // Stored: a later overview shows the same without another inventory.
     const again = (await (await get("/api/overview")).json()) as Json;
     expect(again.cts.find((c: Json) => c.id === 107).managed.updates).toBe(1);
+  });
+
+  test("Check now finds out how the job behind an open restore point ended", async () => {
+    const { post, state, calls } = await setup();
+    const restore = { kind: "snapshot" as const, name: "atlas_20261221100000", created: 1797800001 };
+    state.restore107 = JSON.stringify(restore);
+    state.status107 = {
+      ct: 107,
+      job: { kind: "update", status: "failed", started: 1, finished: 2, message: "not healthy", resolution: null },
+      restore,
+    };
+    const o = (await (await post("/api/check")).json()) as Json;
+    expect(o.cts.find((c: Json) => c.id === 107).managed.job.status).toBe("failed");
+    expect(calls).not.toContain("status 101"); // no restore point, no extra call
   });
 
   test("parallel Check now clicks share one run", async () => {

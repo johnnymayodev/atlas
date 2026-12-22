@@ -761,7 +761,7 @@ job_status_now() {
 }
 
 cmd_inventory() {
-  local id state kb free line
+  local id state kb free line method quiesce
   for id in ${CT_IDS[@]+"${CT_IDS[@]}"}; do
     state=$(ct_state "$id")
     free=null
@@ -769,8 +769,14 @@ cmd_inventory() {
       kb=$(ct_free_kb "$id" 2>/dev/null || true)
       if [[ $kb =~ ^[0-9]+$ ]]; then free=$((kb * 1024)); fi
     fi
-    printf '{"type":"ct","ct":%s,"recipe":%s,"state":%s,"free_bytes":%s,"restore":%s}\n' \
-      "$id" "$(json_str "$(cfg "$id" recipe)")" "$(json_str "$state")" "$free" "$(restore_json "$id")"
+    # What an update would do, so Atlas can say it before the user confirms.
+    method=snapshot
+    if has_bind_mount "$id"; then method=vzdump; fi
+    quiesce=false
+    if [[ $(cfg "$id" quiesce no) == yes ]]; then quiesce=true; fi
+    printf '{"type":"ct","ct":%s,"recipe":%s,"state":%s,"free_bytes":%s,"min_free_gib":%s,"restore_method":"%s","quiesce":%s,"restore":%s}\n' \
+      "$id" "$(json_str "$(cfg "$id" recipe)")" "$(json_str "$state")" "$free" \
+      "$(cfg "$id" min_free_gib 2)" "$method" "$quiesce" "$(restore_json "$id")"
     if [[ $state == running ]]; then
       { ct "$id" sh -c "$INV_SCRIPT" sh "$INV_FMT" 2>/dev/null || true; } |
         while IFS= read -r line; do

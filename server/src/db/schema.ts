@@ -32,6 +32,11 @@ export const managedCts = sqliteTable("managed_cts", {
   recipe: text("recipe").notNull(),
   state: text("state").notNull(),
   freeBytes: integer("free_bytes"),
+  minFreeGib: integer("min_free_gib"),
+  /** The restore point an update would take: snapshot | vzdump */
+  restoreMethod: text("restore_method"),
+  /** The stack is stopped while the restore point is taken. */
+  quiesce: integer("quiesce", { mode: "boolean" }).notNull().default(false),
   restoreKind: text("restore_kind"),
   restoreName: text("restore_name"),
   /** Unix seconds. */

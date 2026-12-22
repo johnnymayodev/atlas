@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "../drizzle.config.ts", "../scripts", "../host"]
+  "include": ["src", "../drizzle.config.ts", "../scripts", "../host", "../web/src/lib/*.test.ts"]
 }

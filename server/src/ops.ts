@@ -2,7 +2,8 @@
 // registry checker last said (kept in SQLite), and records every action in
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { desc, eq, inArray, notInArray } from "drizzle-orm";
-import type { AtlasCtl, ContainerLine, CtLine, CtStatus, Job, RestorePoint } from "./atlas-ctl";
+import type { CtDetail, CtStatus, CtView, EventView, Job, Overview } from "./api-types";
+import type { AtlasCtl, ContainerLine, CtLine } from "./atlas-ctl";
 import type { Db } from "./db/client";
 import { events, imageChecks, managedCts } from "./db/schema";
 import { OUTAGE_WARNINGS, type PowerAction, type ProxmoxClient, SELF_CT, type TaskStatus } from "./proxmox";
@@ -18,67 +19,6 @@ export type Services = {
   atlasCtl: AtlasCtl | NotConfiguredError;
   /** A fresh registry client per check run (it caches per run). */
   registry: () => RegistryClient;
-};
-
-export type ImageView = {
-  container: string;
-  image: string;
-  imageId: string;
-  state: string;
-  health: string | null;
-  status: CheckStatus;
-  remoteDigest: string | null;
-  reason: string | null;
-};
-
-export type CtView = {
-  id: number;
-  name: string;
-  ip: string | null;
-  /** From Proxmox; null when Proxmox couldn't be read. */
-  status: string | null;
-  cpu: number | null;
-  cpus: number | null;
-  mem: number | null;
-  maxmem: number | null;
-  disk: number | null;
-  maxdisk: number | null;
-  uptime: number | null;
-  /** Atlas's own CT: no shutdown, stop or reboot from here. */
-  self: boolean;
-  /** Set for CTs whose stop/shutdown/reboot needs a second confirm. */
-  outageWarning: string | null;
-  /** Null when the CT isn't in /etc/atlas/cts.conf. */
-  managed: {
-    recipe: string;
-    freeBytes: number | null;
-    restore: RestorePoint | null;
-    job: Job | null;
-    images: ImageView[];
-    /** Containers whose image has an update. */
-    updates: number;
-  } | null;
-};
-
-export type EventView = { id: number; ct: number; kind: string; message: string; at: number };
-
-export type Overview = {
-  host: {
-    cpu: number;
-    cpus: number;
-    cpuModel: string;
-    memUsed: number;
-    memTotal: number;
-    uptime: number;
-    pveVersion: string;
-    storage: { name: string; used: number; total: number } | null;
-  } | null;
-  cts: CtView[];
-  /** Why host or CT data from Proxmox is missing, if it is. */
-  proxmoxError: string | null;
-  /** Last Check now, ms. */
-  lastCheck: number | null;
-  events: EventView[];
 };
 
 /** Job statuses after which the job is over (see docs/update-flow.md). */
@@ -169,6 +109,9 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
           recipe: ct.recipe,
           state: ct.state,
           freeBytes: ct.free_bytes,
+          minFreeGib: ct.min_free_gib,
+          restoreMethod: ct.restore_method,
+          quiesce: ct.quiesce,
           restoreKind: ct.restore?.kind ?? null,
           restoreName: ct.restore?.name ?? null,
           restoreCreated: ct.restore?.created ?? null,
@@ -211,6 +154,9 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
         const ctl = need(services.atlasCtl);
         const inv = await ctl.inventory();
         const results = await storeChecks(inv.cts, inv.containers);
+        // Inventory lists open restore points but not the job behind them. The
+        // user has to decide about those, so find out how the job ended.
+        await Promise.all(inv.cts.filter((c) => c.restore).map((c) => jobStatus(c.ct).catch(() => undefined)));
         const updates = results.filter((x) => x.r.status === "update").length;
         const unknown = results.filter((x) => x.r.status === "unknown").length;
         const parts = [`${updates} update${updates === 1 ? "" : "s"} available`];
@@ -298,6 +244,9 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
       map.set(r.ctId, {
         recipe: r.recipe,
         freeBytes: r.freeBytes,
+        minFreeGib: r.minFreeGib,
+        restoreMethod: r.restoreMethod === "snapshot" || r.restoreMethod === "vzdump" ? r.restoreMethod : null,
+        quiesce: r.quiesce,
         restore:
           r.restoreKind === "snapshot" || r.restoreKind === "vzdump"
             ? { kind: r.restoreKind, name: r.restoreName ?? "", created: r.restoreCreated }
@@ -369,7 +318,7 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
   }
 
   /** One CT, with fresh atlas-ctl status when it's managed. */
-  async function ctDetail(ct: number) {
+  async function ctDetail(ct: number): Promise<CtDetail | null> {
     const isManaged = db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get() !== undefined;
     if (isManaged && !(services.atlasCtl instanceof NotConfiguredError)) {
       try {

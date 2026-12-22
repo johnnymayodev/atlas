@@ -1,0 +1,269 @@
+// The real Atlas API with a made-up homelab behind it, for working on the UI
+// without touching the server: `bun run dev:stub`, password "atlas-dev-stub".
+// State is in memory. Updates, rollbacks and power actions play out in a few
+// seconds. CT 110's update fails its health check, CT 106 is low on disk.
+// `ATLAS_STUB=pve-down` makes Proxmox unreachable. Never part of the image.
+import { createApp } from "../server/src/app";
+import type { Job, RestorePoint, TaskStatus } from "../server/src/api-types";
+import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
+import { hashPassword } from "../server/src/auth";
+import { loadConfig } from "../server/src/config";
+import { openDb } from "../server/src/db/client";
+import type { Services } from "../server/src/ops";
+import { checkPowerGuard, type ProxmoxClient, ProxmoxError } from "../server/src/proxmox";
+import type { RegistryClient } from "../server/src/registry";
+
+const PASSWORD = "atlas-dev-stub";
+const STEP_MS = Number(process.env.ATLAS_STUB_STEP_MS ?? 2500);
+const MiB = 1024 ** 2;
+const GiB = 1024 ** 3;
+const sec = () => Math.floor(Date.now() / 1000);
+const digest = (text: string) => `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
+const old = (image: string) => digest(`old ${image}`);
+const latest = (image: string) => digest(`new ${image}`);
+
+type Fake = {
+  id: number;
+  name: string;
+  status: string;
+  cpu: number;
+  cores: number;
+  mem: number;
+  maxmem: number;
+  disk: number;
+  maxdisk: number;
+  bootedAt: number;
+  recipe?: string;
+  vzdump?: boolean;
+  quiesce?: boolean;
+  fails?: boolean;
+  images: { name: string; image: string; id: string; previous?: string }[];
+  job: Job | null;
+  restore: RestorePoint | null;
+  jobStart: number;
+  endLog: string;
+};
+
+const ct = (id: number, name: string, over: Partial<Fake> & { use?: [mem: number, max: number, disk: number, size: number] }): Fake => {
+  const [mem, maxmem, disk, maxdisk] = over.use ?? [180, 1024, 2.1, 8];
+  return {
+    id, name, status: "running", cpu: 0.02, cores: 1,
+    mem: mem * MiB, maxmem: maxmem * MiB, disk: disk * GiB, maxdisk: maxdisk * GiB,
+    bootedAt: Date.now() - 530_000_000, images: [], job: null, restore: null, jobStart: 0, endLog: "",
+    ...over,
+  };
+};
+const img = (name: string, image: string, outdated = false) => ({ name, image, id: outdated ? old(image) : latest(image) });
+
+const cts = [
+  ct(101, "cloudflared", { recipe: "cloudflared", use: [61, 512, 2, 8], images: [img("peaceful_curran", "cloudflare/cloudflared:latest", true)] }),
+  ct(102, "immich", {
+    recipe: "compose", vzdump: true, quiesce: true, cores: 4, cpu: 0.09, use: [2860, 6144, 19, 32],
+    images: [
+      img("immich_server", "ghcr.io/immich-app/immich-server:v3"),
+      img("immich_machine_learning", "ghcr.io/immich-app/immich-machine-learning:v3"),
+      img("immich_postgres", `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@${digest("pg")}`),
+      img("immich_redis", `docker.io/valkey/valkey:9@${digest("valkey")}`),
+    ],
+  }),
+  ct(103, "zerobyte", { recipe: "compose", use: [210, 1024, 4.6, 8], images: [img("zerobyte", "ghcr.io/nicotsx/zerobyte:v0", true)] }),
+  ct(104, "unifi", { cores: 2, cpu: 0.06, use: [2210, 4096, 6.8, 20] }),
+  ct(105, "plex", { status: "stopped", cores: 4, use: [0, 4096, 0, 16] }),
+  ct(106, "dawarich", {
+    recipe: "compose", quiesce: true, cores: 2, cpu: 0.31, use: [1320, 1536, 6.6, 8],
+    images: [
+      img("dawarich_app", "freikin/dawarich:latest", true),
+      img("dawarich_sidekiq", "freikin/dawarich:latest", true),
+      img("dawarich_db", "postgis/postgis:17-3.5-alpine"),
+      img("dawarich_redis", "redis:7.4-alpine"),
+    ],
+  }),
+  ct(107, "ntfy", { recipe: "compose", use: [48, 512, 2.1, 8], images: [img("ntfy", "binwiederhier/ntfy:v2", true)] }),
+  ct(108, "kuma", { recipe: "kuma", use: [190, 1024, 5.9, 8], images: [img("uptime-kuma", "louislam/uptime-kuma:2")] }),
+  ct(109, "homarr", {
+    recipe: "compose", use: [340, 512, 3.2, 8], images: [{ ...img("homarr", "ghcr.io/homarr-labs/homarr:v2"), previous: old("ghcr.io/homarr-labs/homarr:v2") }],
+    restore: { kind: "snapshot", name: "atlas_20261221093000", created: sec() - 5700 },
+    job: { kind: "update", status: "healthy", started: sec() - 5702, finished: sec() - 5640, message: "keep or roll back", resolution: null },
+    jobStart: Date.now() - 5_702_000,
+  }),
+  ct(110, "gickup", { recipe: "compose", vzdump: true, fails: true, use: [22, 512, 1.9, 8], images: [img("gickup", "ghcr.io/cooperspencer/gickup:latest", true)] }),
+  ct(111, "atlas", { use: [70, 512, 1.4, 8], bootedAt: Date.now() - 7_300_000 }),
+];
+
+const find = (id: number) => {
+  const c = cts.find((x) => x.id === id);
+  if (!c) throw new Error(`no CT ${id}`);
+  return c;
+};
+const active = (c: Fake) => c.job?.status === "running";
+const free = (c: Fake) => c.maxdisk - c.disk;
+
+const stamp = (ms: number) => {
+  const d = new Date(ms - new Date().getTimezoneOffset() * 60_000).toISOString();
+  return `[${d.slice(0, 10)} ${d.slice(11, 19)}]`;
+};
+
+/** The log lines per step, worded like host/atlas-ctl. */
+function script(c: Fake): string[][] {
+  if (c.job?.kind === "rollback") {
+    return [
+      [c.vzdump ? `restoring CT ${c.id} from ${c.restore?.name}` : `rolling CT ${c.id} back to snapshot ${c.restore?.name}`],
+      [`removed restore point ${c.vzdump ? "vzdump" : "snapshot"}`],
+    ];
+  }
+  const names = c.images.map((i) => i.name).join(" ");
+  const start = [
+    [`update CT ${c.id} (recipe ${c.recipe})`],
+    [
+      ...(c.quiesce ? ["stopping the stack before the restore point"] : []),
+      c.vzdump ? `CT ${c.id} has bind mounts, so the restore point is a vzdump to local` : "taking snapshot atlas_stub",
+    ],
+    ["pulling images for the tags in use", `>  ${names} Pulling`, ...c.images.map((i) => `>  ${i.name} Pulled`)],
+    ["recreating containers", ...c.images.map((i) => `>  Container ${i.name} Started`)],
+    ["waiting up to 180s for containers to be healthy"],
+  ];
+  return c.fails ? start : [...start, ["removing dangling images", ">Total reclaimed space: 212MB"]];
+}
+
+function logOf(c: Fake): string {
+  if (!c.job) return "";
+  const elapsed = active(c) ? Math.floor((Date.now() - c.jobStart) / STEP_MS) : Infinity;
+  const lines = script(c)
+    .slice(0, elapsed + 1)
+    .flatMap((step, i) => step.map((l) => (l.startsWith(">") ? l.slice(1) : `${stamp(c.jobStart + i * STEP_MS)} ${l}`)));
+  return `${lines.join("\n")}\n${c.endLog}`;
+}
+
+function startJob(c: Fake, kind: Job["kind"], finish: () => [status: string, message: string]) {
+  c.job = { kind, status: "running", started: sec(), finished: null, message: "", resolution: null };
+  c.jobStart = Date.now();
+  c.endLog = "";
+  setTimeout(() => {
+    const [status, message] = finish();
+    Object.assign(c.job!, { status, message, finished: sec() });
+    c.endLog = `${stamp(Date.now())} result: ${status}${message && ` (${message})`}\n`;
+  }, script(c).length * STEP_MS);
+  return { ct: c.id, job: kind, unit: `atlas-${kind}-${c.id}` };
+}
+
+const atlasCtl: AtlasCtl = {
+  inventory: async () => {
+    await Bun.sleep(1200);
+    const managed = cts.filter((c) => c.recipe);
+    return {
+      cts: managed.map((c): CtLine => ({
+        type: "ct", ct: c.id, recipe: c.recipe!, state: c.status,
+        free_bytes: c.status === "running" ? Math.round(free(c)) : null,
+        min_free_gib: 2, restore_method: c.vzdump ? "vzdump" : "snapshot", quiesce: !!c.quiesce, restore: c.restore,
+      })),
+      containers: managed.filter((c) => c.status === "running").flatMap((c) =>
+        c.images.map((i): ContainerLine => ({
+          type: "container", ct: c.id, name: i.name, image: i.image, image_id: i.id, state: "running",
+          health: c.job?.status === "failed" ? "unhealthy" : "healthy",
+          compose_project: "root", compose_service: i.name, repo_digests: null,
+        })),
+      ),
+    };
+  },
+  update: async (id) => {
+    const c = find(id);
+    if (active(c)) throw new AtlasCtlError(`a job is already running for CT ${id}`, "refused");
+    if (c.restore) throw new AtlasCtlError(`CT ${id} has an open restore point: keep or roll back first`, "refused");
+    if (free(c) < 2 * GiB) throw new AtlasCtlError(`CT ${id} has ${Math.round(free(c) / MiB)} MiB free, needs 2 GiB`, "refused");
+    return startJob(c, "update", () => {
+      for (const i of c.images) [i.previous, i.id] = [i.id, i.image.includes("@") ? i.id : latest(i.image)];
+      const name = c.vzdump ? `vzdump-lxc-${id}-2026_12_21-10_00_00.tar.zst` : "atlas_20261221100000";
+      c.restore = { kind: c.vzdump ? "vzdump" : "snapshot", name, created: sec() };
+      return c.fails
+        ? ["failed", "not healthy after 180s (gickup is unhealthy); restore point kept, prune skipped"]
+        : ["healthy", "keep or roll back"];
+    });
+  },
+  rollback: async (id) => {
+    const c = find(id);
+    if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");
+    return startJob(c, "rollback", () => {
+      for (const i of c.images) i.id = i.previous ?? i.id;
+      c.restore = null;
+      c.job!.resolution = "rolled-back";
+      return ["rolled-back", ""];
+    });
+  },
+  status: async (id) => ({ ct: id, job: structuredClone(find(id).job), restore: find(id).restore }),
+  log: async (id) => logOf(find(id)),
+  finalize: async (id) => {
+    const c = find(id);
+    if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");
+    c.restore = null;
+    if (c.job) c.job.resolution ??= "kept";
+  },
+};
+
+const tasks = new Map<string, number>();
+const reachable = () => {
+  if (process.env.ATLAS_STUB === "pve-down") throw new ProxmoxError("cannot reach Proxmox at 192.168.1.99:8006", 0);
+};
+const proxmox: ProxmoxClient = {
+  listCts: async () => {
+    reachable();
+    return cts.map((c) => {
+      const up = c.status === "running";
+      return {
+        vmid: c.id, name: c.name, status: c.status, cpus: c.cores, cpu: up ? c.cpu : 0,
+        mem: up ? c.mem : 0, maxmem: c.maxmem, swap: 0, maxswap: 512 * MiB, disk: up ? c.disk : 0, maxdisk: c.maxdisk,
+        uptime: up ? Math.floor((Date.now() - c.bootedAt) / 1000) : 0,
+      };
+    });
+  },
+  ctStatus: async (id) => (await proxmox.listCts()).find((c) => c.vmid === id)!,
+  nodeStatus: async () => ({
+    cpu: 0.11, cpus: 32, cpuModel: "Stub CPU", memUsed: 12.4 * GiB, memTotal: 62.7 * GiB, uptime: 2_210_000, pveVersion: "stub",
+  }),
+  storageStatus: async (storage) => ({ storage, used: 168 * GiB, total: 816 * GiB, avail: 648 * GiB, active: true }),
+  ctIp: async (id) => {
+    reachable();
+    return `192.168.1.${id}`;
+  },
+  power: async (id, action, opts = {}) => {
+    checkPowerGuard(id, action, opts.confirmOutage === true);
+    const upid = `UPID:pve:00000001:00000002:${Date.now().toString(16)}:vz${action}:${id}:atlas@pve!app:`;
+    tasks.set(upid, Date.now() + STEP_MS);
+    setTimeout(() => {
+      if (id === 104 && action === "stop") return; // see taskStatus
+      const c = find(id);
+      c.status = action === "shutdown" || action === "stop" ? "stopped" : "running";
+      if (action === "start" || action === "reboot") c.bootedAt = Date.now();
+    }, STEP_MS);
+    return upid;
+  },
+  taskStatus: async (upid): Promise<TaskStatus> => {
+    const done = Date.now() >= (tasks.get(upid) ?? 0);
+    // Force stop fails for CT 104, to see how the UI shows it.
+    const fails = upid.includes(":vzstop:104:");
+    return {
+      upid, type: "vz", status: done ? "stopped" : "running",
+      exitstatus: done ? (fails ? "command 'lxc-stop -n 104 --kill' failed: exit code 1" : "OK") : null,
+      ok: done && !fails,
+    };
+  },
+  waitForTask: async (upid) => proxmox.taskStatus(upid),
+};
+
+const registry = (): RegistryClient => ({
+  check: async (image, local) => {
+    if (image.includes("@")) return { image, status: "pinned", remoteDigest: null, reason: null };
+    if (image.startsWith("postgis/")) {
+      return { image, status: "unknown", remoteDigest: null, reason: "registry-1.docker.io answered 503" };
+    }
+    const remoteDigest = latest(image);
+    return { image, status: local.imageId === remoteDigest ? "up-to-date" : "update", remoteDigest, reason: null };
+  },
+  remoteDigest: async (ref) => latest(ref.repository),
+});
+
+const config = loadConfig({ ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) });
+const app = createApp(config, openDb(":memory:"), { services: { proxmox, atlasCtl, registry } satisfies Services });
+const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.ATLAS_PORT ?? 8080), fetch: app.fetch });
+console.log(`Stub API on ${server.url} (password: ${PASSWORD})`);
+
+export {};

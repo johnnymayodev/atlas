@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from "react";
+import { Notice } from "@/components/ui/notice";
+import { useNow } from "@/hooks/use-now";
+import { usePoll } from "@/hooks/use-poll";
+import { api, type Job } from "@/lib/api";
+import { duration } from "@/lib/format";
+import { isActive } from "@/lib/status";
+import { jobSteps, type StepState } from "@/lib/steps";
+import { cn } from "@/lib/utils";
+import { Section } from "./parts";
+
+const RESULT: Record<string, string> = {
+  queued: "Starting",
+  running: "Running",
+  healthy: "Healthy",
+  "up-to-date": "No new images",
+  error: "Stopped before any change",
+  failed: "Failed",
+  "rolled-back": "Rolled back",
+  "rollback-failed": "Rollback failed",
+  interrupted: "Interrupted",
+};
+
+const STEP_TEXT: Record<StepState, string> = {
+  done: "Done",
+  running: "Running",
+  failed: "Failed",
+  waiting: "Waiting",
+  skipped: "Skipped",
+};
+
+export function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) {
+  const active = isActive(job);
+  const [log, setLog] = useState("");
+  const [logError, setLogError] = useState<string | null>(null);
+  const now = useNow(active ? 1000 : null);
+
+  const load = async () => {
+    try {
+      setLog(await api.log(id));
+      setLogError(null);
+    } catch (err) {
+      setLogError((err as Error).message);
+    }
+  };
+  usePoll(active ? `log-${id}-${job.started}` : null, 2500, load);
+  // Once more when it ends, for the last lines.
+  useEffect(() => {
+    if (!active) void load();
+  }, [id, active, job.started, job.resolution]);
+
+  const end = active ? now / 1000 : job.finished;
+  const took = job.started !== null && end !== null ? duration(end - job.started) : null;
+  const kind = job.kind === "rollback" ? "Rollback" : "Update";
+
+  return (
+    <Section
+      title={active ? `${kind} in progress` : `Last ${kind.toLowerCase()}`}
+      aside={
+        <span className="tabular-nums">
+          {RESULT[job.status] ?? job.status}
+          {took && ` · ${took}`}
+          {job.resolution === "kept" && " · kept"}
+        </span>
+      }
+    >
+      {error && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
+      {job.status === "error" && job.message && <Notice tone="bad">{job.message}</Notice>}
+      <ol className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+        {jobSteps(job, log).map((s) => (
+          <li key={s.name} className="flex items-center gap-3">
+            <span
+              aria-hidden
+              className={cn(
+                "size-2.5 shrink-0 rounded-full border-2",
+                s.state === "done" && "border-success bg-success",
+                s.state === "running" && "border-primary",
+                s.state === "failed" && "border-destructive bg-destructive",
+              )}
+            />
+            <span className={cn("flex-1", s.state === "running" && "font-medium", (s.state === "waiting" || s.state === "skipped") && "text-muted-foreground")}>
+              {s.name}
+            </span>
+            <span className={cn("text-xs text-muted-foreground", s.state === "failed" && "text-destructive")}>{STEP_TEXT[s.state]}</span>
+          </li>
+        ))}
+      </ol>
+      <details open={active || undefined} className="group">
+        <summary className="cursor-pointer text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          Log
+        </summary>
+        {logError ? <Notice tone="warn" className="mt-2">{logError}</Notice> : <LogView text={log} />}
+      </details>
+    </Section>
+  );
+}
+
+/** Follows the end of the log unless the user has scrolled up. */
+function LogView({ text }: { text: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    if (ref.current && follow.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [text]);
+  return (
+    <pre
+      ref={ref}
+      tabIndex={0}
+      aria-label="Job log"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      }}
+      className="mt-2 max-h-80 overflow-auto rounded-lg border bg-card p-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {text || "The log is empty."}
+    </pre>
+  );
+}

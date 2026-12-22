@@ -11,7 +11,9 @@ export default defineConfig({
   resolve: { alias: { "@": `${root}src` } },
   server: {
     port: 5173,
-    proxy: { "/api": "http://localhost:8080" },
+    // Keep the browser's Host header: the API compares it with Origin on every
+    // POST, and Vite's string shorthand would rewrite it.
+    proxy: { "/api": { target: "http://localhost:8080", changeOrigin: false } },
   },
   build: { outDir: "dist", emptyOutDir: true },
 });

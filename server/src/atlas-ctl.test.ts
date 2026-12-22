@@ -78,7 +78,7 @@ async function failure(p: Promise<unknown>): Promise<AtlasCtlError> {
 
 // Lines in the exact format host/atlas-ctl prints (see host/atlas-ctl.test.ts).
 const INVENTORY = [
-  '{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":2147483648,"restore":null}',
+  '{"type":"ct","ct":107,"recipe":"compose","state":"running","free_bytes":2147483648,"min_free_gib":2,"restore_method":"vzdump","quiesce":true,"restore":null}',
   '{"type":"container","ct":107,"name":"/ntfy","image":"binwiederhier/ntfy:v2","image_id":"sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559","state":"running","health":"healthy","compose_project":"root","compose_service":"ntfy","repo_digests":["binwiederhier/ntfy@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559"]}',
   '{"type":"ct","ct":109,"recipe":"compose","state":"running","free_bytes":null,"restore":{"kind":"snapshot","name":"atlas_20261220190400","created":1797793440}}',
   '{"type":"container","ct":109,"name":"/homarr","image":"ghcr.io/homarr-labs/homarr:v2","image_id":"sha256:b0b3","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":null}',
@@ -94,6 +94,9 @@ describe("atlas-ctl over SSH", () => {
       [109, "compose", "running"],
       [108, "kuma", "stopped"],
     ]);
+    expect(inv.cts[0]).toMatchObject({ min_free_gib: 2, restore_method: "vzdump", quiesce: true });
+    // An older atlas-ctl doesn't say what an update would do.
+    expect(inv.cts[1]).toMatchObject({ min_free_gib: null, restore_method: null, quiesce: false });
     expect(inv.cts[1]!.restore).toEqual({ kind: "snapshot", name: "atlas_20261220190400", created: 1797793440 });
     expect(inv.containers[0]).toEqual({
       type: "container",

@@ -11,6 +11,7 @@ service and is **never** exposed to the internet.
 |---|---|
 | Install deps | `bun install` |
 | Dev (API on :8080, Vite on :5173 with `/api` proxied) | `bun run dev` |
+| Dev with a made-up homelab, no server needed (password `atlas-dev-stub`) | `bun run dev:stub` |
 | Typecheck | `bun run typecheck` |
 | Tests | `bun test` |
 | Build web assets | `bun run build` |

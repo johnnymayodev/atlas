@@ -3,6 +3,7 @@
 // atlas-ctl validates both again. See docs/update-flow.md.
 import { createHash } from "node:crypto";
 import { Client, type ConnectConfig } from "ssh2";
+import type { CtStatus, Job, JobStarted, RestorePoint } from "./api-types";
 
 export const VERBS = ["inventory", "update", "status", "log", "rollback", "finalize"] as const;
 export type Verb = (typeof VERBS)[number];
@@ -13,6 +14,12 @@ export type CtLine = {
   recipe: string;
   state: string;
   free_bytes: number | null;
+  /** Free GiB an update needs on the CT's `/`. */
+  min_free_gib: number | null;
+  /** The restore point an update would take: vzdump when the CT has a bind mount. */
+  restore_method: "snapshot" | "vzdump" | null;
+  /** The stack is stopped while the restore point is taken. */
+  quiesce: boolean;
   restore: RestorePoint | null;
 };
 
@@ -29,19 +36,7 @@ export type ContainerLine = {
   repo_digests: string[] | null;
 };
 
-export type RestorePoint = { kind: "snapshot" | "vzdump"; name: string; created: number | null };
-
-export type Job = {
-  kind: "update" | "rollback";
-  status: string;
-  started: number | null;
-  finished: number | null;
-  message: string;
-  resolution: "kept" | "rolled-back" | null;
-};
-
-export type CtStatus = { ct: number; job: Job | null; restore: RestorePoint | null };
-export type JobStarted = { ct: number; job: "update" | "rollback"; unit: string };
+export type { CtStatus, Job, JobStarted, RestorePoint };
 
 export type AtlasCtlOptions = {
   host: string;
@@ -128,6 +123,9 @@ export function parseInventory(stdout: string): { cts: CtLine[]; containers: Con
         recipe: strOr(v.recipe),
         state: strOr(v.state, "unknown"),
         free_bytes: numOrNull(v.free_bytes),
+        min_free_gib: numOrNull(v.min_free_gib),
+        restore_method: v.restore_method === "snapshot" || v.restore_method === "vzdump" ? v.restore_method : null,
+        quiesce: v.quiesce === true,
         restore: parseRestore(v.restore),
       });
     } else if (v.type === "container" && typeof v.image === "string") {

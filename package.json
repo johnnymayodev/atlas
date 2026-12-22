@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun scripts/dev.ts",
+    "dev:stub": "ATLAS_DEV_API=dev:stub:api bun scripts/dev.ts",
+    "dev:stub:api": "bun --watch scripts/dev-stub.ts",
     "dev:server": "bun --watch server/src/main.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "build": "vite build --config web/vite.config.ts",

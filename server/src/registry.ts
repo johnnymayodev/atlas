@@ -2,6 +2,7 @@
 // which digest the tag points at now (an anonymous HEAD, which Docker Hub does
 // not count against its pull limit) and compare it with the digests the CT
 // already has. See docs/update-check.md.
+import type { CheckStatus } from "./api-types";
 
 /** A parsed image reference, normalized the way Docker does it. */
 export type ImageRef = {
@@ -15,7 +16,7 @@ export type ImageRef = {
   digest: string | null;
 };
 
-export type CheckStatus = "up-to-date" | "update" | "pinned" | "unknown";
+export type { CheckStatus };
 
 export type CheckResult = {
   image: string;

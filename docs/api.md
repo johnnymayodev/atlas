@@ -2,7 +2,8 @@
 
 Every route here needs a session cookie (401 without one). Every POST also
 has to pass the same-origin check (403). See `security.md`. Code:
-`server/src/routes.ts` (routes) and `server/src/ops.ts` (what they do).
+`server/src/routes.ts` (routes) and `server/src/ops.ts` (what they do). The
+answers' types are in `server/src/api-types.ts`, which the web app uses too.
 
 No route runs a command of the caller's choosing. atlas-ctl gets a fixed verb
 and a CT ID that matches `^[1-9][0-9]{2,8}$`. Proxmox gets one of four power
@@ -13,7 +14,7 @@ actions.
 | Route | Answer |
 |---|---|
 | `GET /api/overview` | Host, CTs, last check time, the 20 latest events |
-| `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. Answers with the new overview |
+| `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `GET /api/events?limit=50&ct=107` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |
 | `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point |
@@ -36,7 +37,10 @@ CTs in `/etc/atlas/cts.conf` that a Check now has seen. Others get 404.
   (CT 111: no shutdown, stop or reboot) and `outageWarning` (CT 101).
 - **managed**: what atlas-ctl and the registry said at the last check: recipe,
   free disk, restore point, job, and each container's image with its status
-  (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`).
+  (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also
+  what an update would do, for the confirm dialog: `minFreeGib` (free disk it
+  needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
+  stops while the restore point is taken).
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
 

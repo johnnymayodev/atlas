@@ -588,18 +588,22 @@ describe("kuma and cloudflared recipes", () => {
 
 describe("inventory, log and housekeeping", () => {
   beforeEach(async () => {
-    await writeConf("[107]\nrecipe = compose\n[110]\nrecipe = compose\n[108]\nrecipe = kuma\n");
+    await writeConf("[107]\nrecipe = compose\n[110]\nrecipe = compose\nquiesce = yes\nmin_free_gib = 4\n[108]\nrecipe = kuma\n");
   });
 
   test("inventory prints one JSON line per CT and per container", async () => {
     await ct(107, { containers: [{ ...ntfyOld, health: "healthy" }], dfAvailKb: 2048 });
-    await ct(110, { containers: [gickupOld] });
+    await ct(110, { containers: [gickupOld], config: BIND_CONFIG });
     await ct(108, { containers: [], status: "stopped" });
     const r = ssh("inventory");
     expect(r.code).toBe(0);
     const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toEqual([
-      { type: "ct", ct: 107, recipe: "compose", state: "running", free_bytes: 2048 * 1024, restore: null },
+      {
+        type: "ct", ct: 107, recipe: "compose", state: "running", free_bytes: 2048 * 1024,
+        min_free_gib: 2, restore_method: "snapshot", quiesce: false,
+        restore: null,
+      },
       {
         type: "container",
         ct: 107,
@@ -612,9 +616,17 @@ describe("inventory, log and housekeeping", () => {
         compose_service: "ntfy",
         repo_digests: ["repo@sha256:old"],
       },
-      { type: "ct", ct: 110, recipe: "compose", state: "running", free_bytes: 10485760 * 1024, restore: null },
+      {
+        type: "ct", ct: 110, recipe: "compose", state: "running", free_bytes: 10485760 * 1024,
+        min_free_gib: 4, restore_method: "vzdump", quiesce: true,
+        restore: null,
+      },
       expect.objectContaining({ type: "container", ct: 110, name: "/gickup", health: null }),
-      { type: "ct", ct: 108, recipe: "kuma", state: "stopped", free_bytes: null, restore: null },
+      {
+        type: "ct", ct: 108, recipe: "kuma", state: "stopped", free_bytes: null,
+        min_free_gib: 2, restore_method: "snapshot", quiesce: false,
+        restore: null,
+      },
     ]);
     expect(await calls()).not.toContainEqual(expect.stringMatching(/^pct exec 108/));
   });

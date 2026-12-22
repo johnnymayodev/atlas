@@ -3,6 +3,7 @@
 // privilege-separated token `atlas@pve!app` (role AtlasOps: audit and power
 // only) and verifies the host's certificate against the cluster CA.
 // See docs/proxmox-api.md.
+import type { PowerAction, TaskStatus } from "./api-types";
 
 /** The CT Atlas itself runs in. Atlas never powers it off or reboots it. */
 export const SELF_CT = 111;
@@ -12,8 +13,8 @@ export const OUTAGE_WARNINGS: Readonly<Record<number, string>> = {
   101: "This cuts all public hostnames (Cloudflare tunnel).",
 };
 
-export const POWER_ACTIONS = ["start", "shutdown", "stop", "reboot"] as const;
-export type PowerAction = (typeof POWER_ACTIONS)[number];
+export const POWER_ACTIONS = ["start", "shutdown", "stop", "reboot"] as const satisfies readonly PowerAction[];
+export type { PowerAction };
 
 export type CtSummary = {
   vmid: number;
@@ -21,7 +22,7 @@ export type CtSummary = {
   /** `running` or `stopped` (Proxmox may report others, passed through). */
   status: string;
   cpus: number;
-  /** CPU load, 0..cpus. */
+  /** CPU load, 0..1 of the cores the CT has (PVE divides by `cpus`). */
   cpu: number;
   mem: number;
   maxmem: number;
@@ -33,16 +34,7 @@ export type CtSummary = {
   uptime: number;
 };
 
-export type TaskStatus = {
-  upid: string;
-  type: string;
-  /** `running` or `stopped`. */
-  status: string;
-  /** Set once stopped: `OK`, or the error Proxmox recorded. */
-  exitstatus: string | null;
-  /** True when stopped with `OK`. */
-  ok: boolean;
-};
+export type { TaskStatus };
 
 export type NodeStatus = {
   /** CPU load, 0..1 across all threads. */
