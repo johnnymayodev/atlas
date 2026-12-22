@@ -26,7 +26,7 @@ NODE=pve                # the Proxmox node's name (run `hostname` on the host)
 VERSION=v0.2.0          # the Atlas release you're installing
 ```
 
-Releases are listed at https://github.com/johnnymayodev/atlas/releases.
+Releases are listed at https://github.com/johnnymayodev/atlas/tags.
 
 ## 1. Create a container with Docker
 
