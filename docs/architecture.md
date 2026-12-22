@@ -62,5 +62,5 @@ CT is mounted at `/data`. See `deploy/docker-compose.yml`.
 Built: the host script `atlas-ctl` (`host/`, see `update-flow.md`), the
 registry checker (`update-check.md`), the Proxmox API client
 (`proxmox-api.md`), sign-in with HTTPS (`security.md`), the `/api` routes
-(`api.md`) and the web UI (`web-ui.md`). Not built yet: image publishing.
-Nothing is deployed to the server yet.
+(`api.md`), the web UI (`web-ui.md`), and image publishing (`releasing.md`).
+Nothing is deployed to the server yet; `host-setup.md` is the guide for that.
