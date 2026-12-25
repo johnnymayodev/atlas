@@ -1,17 +1,19 @@
 // Every action that changes a container goes through this confirm dialog. It
 // says what will happen, and shows the server's reason if it's refused.
 import { type ReactNode, useState } from "react";
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import type { CtView, PowerAction } from "@/lib/api";
 import { shortDigest } from "@/lib/format";
-import { ctName, decision } from "@/lib/status";
-
-export type ActionRequest =
-  | { kind: "update" | "rollback" | "keep"; id: number }
-  | { kind: "power"; id: number; action: PowerAction };
+import { type ActionRequest, ctName, decision, POWER_LABEL } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -61,13 +63,13 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
         {spec.outage && (
-          <label className="mt-4 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm">
+          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg bg-destructive/15 px-5 py-4 text-sm">
             <input
               type="checkbox"
               checked={accepted}
               disabled={pending}
               onChange={(e) => setAccepted(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 accent-destructive"
+              className="-my-px size-5.5 shrink-0 cursor-pointer accent-destructive outline-offset-2 outline-ring focus-visible:outline-2"
             />
             <span>{spec.outage} I understand.</span>
           </label>
@@ -77,8 +79,8 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
             {error}
           </Notice>
         )}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" disabled={pending} onClick={onClose}>
+        <AlertDialogActions>
+          <Button variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
           <Button
@@ -88,7 +90,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
           >
             {pending ? spec.pending : spec.confirm}
           </Button>
-        </div>
+        </AlertDialogActions>
       </AlertDialogContent>
     </AlertDialog>
   );
@@ -181,12 +183,11 @@ const RESTORE_TEXT = {
   unknown: "Taken before anything changes.",
 };
 
-const POWER: Record<PowerAction, { verb: string; text: string; pending: string }> = {
-  start: { verb: "Start", text: "The container boots and its apps start.", pending: "Starting…" },
-  reboot: { verb: "Reboot", text: "The container shuts down cleanly and starts again.", pending: "Rebooting…" },
-  shutdown: { verb: "Shut down", text: "The container shuts down cleanly and stays off until you start it.", pending: "Shutting down…" },
+const POWER: Record<PowerAction, { text: string; pending: string }> = {
+  start: { text: "The container boots and its apps start.", pending: "Starting…" },
+  reboot: { text: "The container shuts down cleanly and starts again.", pending: "Rebooting…" },
+  shutdown: { text: "The container shuts down cleanly and stays off until you start it.", pending: "Shutting down…" },
   stop: {
-    verb: "Force stop",
     text: "This cuts the power at once, and apps can lose data they haven't saved. Use it only if shutting down hangs.",
     pending: "Stopping…",
   },
@@ -196,9 +197,9 @@ function powerSpec(action: PowerAction, ct: CtView, atlas: Atlas, accepted: bool
   const p = POWER[action];
   const outage = action === "start" ? null : ct.outageWarning;
   return {
-    title: `${p.verb} ${ctName(ct)}?`,
+    title: `${POWER_LABEL[action]} ${ctName(ct)}?`,
     description: p.text,
-    confirm: p.verb,
+    confirm: POWER_LABEL[action],
     pending: p.pending,
     destructive: action === "stop" || outage !== null,
     outage,

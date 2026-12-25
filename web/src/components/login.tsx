@@ -1,6 +1,8 @@
 import { type FormEvent, useState } from "react";
+import { StartScreen } from "@/components/start-screen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import { api } from "@/lib/api";
 
 const MIN_PASSWORD_LENGTH = 12;
@@ -39,14 +41,12 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
   };
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-xs flex-col justify-center gap-6 p-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Atlas</h1>
-        {!passwordSet && (
-          <p className="mt-1 text-sm text-muted-foreground">Create an admin password to finish setting up Atlas.</p>
-        )}
-      </div>
-      <form onSubmit={submit} className="flex flex-col gap-3">
+    <StartScreen>
+      <h1 className="text-3xl font-semibold tracking-tight">Atlas</h1>
+      {!passwordSet && (
+        <p className="mt-2 text-sm text-muted-foreground">Create an admin password to finish setting up Atlas.</p>
+      )}
+      <form onSubmit={submit} className="mt-6 flex flex-col gap-3">
         {/* Lets password managers save the entry under a name. */}
         <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
         <label htmlFor="password" className="text-sm font-medium">
@@ -82,14 +82,14 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
           </>
         )}
         {error && (
-          <p id="login-error" role="alert" className="text-sm text-destructive">
+          <Notice id="login-error" tone="bad" role="alert">
             {error}
-          </p>
+          </Notice>
         )}
-        <Button type="submit" size="lg" disabled={pending}>
+        <Button type="submit" size="lg" className="mt-2" disabled={pending}>
           {passwordSet ? (pending ? "Signing in…" : "Sign in") : pending ? "Saving…" : "Create password"}
         </Button>
       </form>
-    </main>
+    </StartScreen>
   );
 }

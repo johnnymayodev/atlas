@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CtView, Job } from "../../../server/src/api-types";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { blockedReason, canOfferUpdate, ctStatus, decision } from "./status";
+import { blockedReason, canOfferUpdate, ctGroup, ctStatus, ctSummary, decision, groupCts, updateLists } from "./status";
 import { jobSteps } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -123,6 +123,85 @@ describe("CT status", () => {
     });
     expect(decision(ct({ restore, job: job("running") }))).toBeNull();
     expect(decision(ct({}))).toBeNull();
+  });
+});
+
+describe("CT summary", () => {
+  const failed = { ...job("failed"), message: "not healthy after 180s; restore point kept" };
+  const image = ct({}).managed!.images[0]!;
+  test.each([
+    ["info", "Updating", "Power is locked", ct({ updates: 1, job: job("running") })],
+    ["info", "Keep or roll back", "gitea was updated and is healthy.", ct({ restore, job: job("healthy") })],
+    ["bad", "Update failed", "didn't update cleanly. Not healthy after 180s; restore point kept.", ct({ restore, job: failed })],
+    ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 })],
+    ["warn", "2 updates", "takes a full backup first", ct({ updates: 2, restoreMethod: "vzdump" })],
+    ["warn", "Update blocked", "Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB })],
+    ["warn", "Update blocked", "Start it first", ct({ updates: 1 }, { status: "stopped" })],
+    ["idle", "This app", "Atlas runs here", ct(null, { self: true })],
+    ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 }, { self: true })],
+    ["idle", "Not managed", "isn't in /etc/atlas/cts.conf", ct(null)],
+    ["idle", "No containers seen", "found no Docker containers", ct({ images: [] })],
+    ["idle", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
+    ["ok", "Up to date", "No newer images", ct({})],
+  ])("%s: %s, %s", (tone, title, text, view) => {
+    const summary = ctSummary(view, 1);
+    expect([summary.tone as string, summary.title]).toEqual([tone, title]);
+    expect(summary.text).toContain(text);
+  });
+
+  test("before the first check it doesn't claim a container isn't managed", () => {
+    expect(ctSummary(ct(null), null)).toMatchObject({ title: "Not checked yet" });
+    expect(ctSummary(ct(null, { self: true }), null).title).toBe("This app");
+  });
+});
+
+test("the Updates page lists what waits for someone, runs, or couldn't be checked", () => {
+  const unknown = { ...ct({}).managed!.images[0]!, status: "unknown" as const };
+  const cts = [
+    ct({}, { id: 201 }),
+    ct(null, { id: 202 }),
+    ct({ updates: 1 }, { id: 203 }),
+    ct({ updates: 1 }, { id: 204, status: "stopped" }),
+    ct({ restore, job: job("healthy") }, { id: 205 }),
+    ct({ job: job("running") }, { id: 206 }),
+    ct({ images: [unknown] }, { id: 207 }),
+    ct({ updates: 1, images: [unknown] }, { id: 208 }),
+  ];
+  const { pending, unchecked } = updateLists(cts);
+  expect(pending.map((c) => c.id)).toEqual([203, 204, 205, 206, 208]);
+  expect(unchecked.map((c) => c.id)).toEqual([207]);
+});
+
+describe("CT groups", () => {
+  const off = { status: "stopped" };
+  test.each([
+    ["attention", "healthy update to keep or roll back", ct({ restore, job: job("healthy") })],
+    ["attention", "failed update", ct({ restore, job: job("failed") })],
+    ["attention", "failed update of a CT that is off", ct({ restore, job: job("failed") }, off)],
+    ["attention", "update blocked by low disk", ct({ updates: 1, freeBytes: GiB })],
+    ["attention", "rolling back", ct({ restore, job: job("running", "rollback") })],
+    ["updates", "update ready", ct({ updates: 1 })],
+    ["updates", "updating, before the restore point", ct({ updates: 1, job: job("running") })],
+    ["updates", "updating, after the restore point", ct({ updates: 1, restore, job: job("running") })],
+    ["running", "up to date", ct({})],
+    ["running", "not managed", ct(null)],
+    ["running", "Atlas itself", ct(null, { self: true })],
+    ["off", "not managed and off", ct(null, off)],
+    ["off", "off with updates waiting", ct({ updates: 1 }, off)],
+    ["unknown", "Proxmox can't be read", ct({}, { status: null })],
+    ["updates", "Proxmox can't be read, but an update is known", ct({ updates: 1 }, { status: null })],
+  ])("%s: %s", (group, _, view) => {
+    expect(ctGroup(view)).toBe(group as ReturnType<typeof ctGroup>);
+  });
+
+  test("come in a fixed order, without empty ones", () => {
+    const groups = groupCts([ct(null, { id: 1, ...off }), ct({}, { id: 2 }), ct({ updates: 1 }, { id: 3 }), ct({}, { id: 4 })]);
+    expect(groups.map((g) => [g.label, g.cts.map((c) => c.id)])).toEqual([
+      ["Updates ready", [3]],
+      ["Running", [2, 4]],
+      ["Off", [1]],
+    ]);
+    expect(groupCts([])).toEqual([]);
   });
 });
 

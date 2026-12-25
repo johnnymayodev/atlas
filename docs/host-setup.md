@@ -66,7 +66,7 @@ Proxmox's API can't inspect or update Docker containers running inside your
 LXCs. To unlock Docker image update checks and one-click updates with
 snapshots/rollbacks:
 
-1. Click **Enable Docker updates** in Atlas.
+1. Click **Enable updates** in Atlas.
 2. Copy the one-line command it shows and run it as root on your **Proxmox host**.
 
 That command:
