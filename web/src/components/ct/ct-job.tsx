@@ -1,13 +1,14 @@
+import { Check, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Section } from "@/components/parts";
 import { Notice } from "@/components/ui/notice";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { api, type Job } from "@/lib/api";
+import { api, type CtView, type Job } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { isActive } from "@/lib/status";
 import { jobSteps, type StepState } from "@/lib/steps";
 import { cn } from "@/lib/utils";
-import { Section } from "./parts";
 
 const RESULT: Record<string, string> = {
   queued: "Starting",
@@ -29,7 +30,13 @@ const STEP_TEXT: Record<StepState, string> = {
   skipped: "Skipped",
 };
 
-export function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) {
+/** The running job, or else the last one: its steps and log. Nothing if there never was one. */
+export function CtJob({ ct, error }: { ct: CtView; error?: string }) {
+  const job = ct.managed?.job;
+  return job ? <JobPanel key={ct.id} id={ct.id} job={job} error={isActive(job) ? error : undefined} /> : null;
+}
+
+function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) {
   const active = isActive(job);
   const [log, setLog] = useState("");
   const [logError, setLogError] = useState<string | null>(null);
@@ -66,18 +73,21 @@ export function JobPanel({ id, job, error }: { id: number; job: Job; error?: str
     >
       {error && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
       {job.status === "error" && job.message && <Notice tone="bad">{job.message}</Notice>}
-      <ol className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+      <ol className="flex flex-col gap-3 text-sm">
         {jobSteps(job, log).map((s) => (
           <li key={s.name} className="flex items-center gap-3">
             <span
               aria-hidden
               className={cn(
-                "size-2.5 shrink-0 rounded-full border-2",
+                "grid size-5 shrink-0 place-items-center rounded-full border-2 text-background",
                 s.state === "done" && "border-success bg-success",
-                s.state === "running" && "border-info",
+                s.state === "running" && "border-6 border-info",
                 s.state === "failed" && "border-destructive bg-destructive",
               )}
-            />
+            >
+              {s.state === "done" && <Check className="size-3" strokeWidth={4} />}
+              {s.state === "failed" && <X className="size-3" strokeWidth={4} />}
+            </span>
             <span className={cn("flex-1", s.state === "running" && "font-medium", (s.state === "waiting" || s.state === "skipped") && "text-muted-foreground")}>
               {s.name}
             </span>

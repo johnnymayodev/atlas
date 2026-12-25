@@ -129,7 +129,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             </Notice>
           )}
           {selected === null ? (
-            <OverviewPane overview={overview} now={now} onAction={setAction} onEnableUpdates={() => setPairOpen(true)} />
+            <OverviewPane overview={overview} atlas={atlas} now={now} onAction={setAction} onEnableUpdates={() => setPairOpen(true)} />
           ) : ct ? (
             <CtPane key={ct.id} ct={ct} atlas={atlas} now={now} onAction={setAction} />
           ) : (

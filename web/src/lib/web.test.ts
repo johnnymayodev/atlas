@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CtView, Job } from "../../../server/src/api-types";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { blockedReason, canOfferUpdate, ctGroup, ctStatus, decision, groupCts } from "./status";
+import { blockedReason, canOfferUpdate, ctGroup, ctStatus, ctSummary, decision, groupCts } from "./status";
 import { jobSteps } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -123,6 +123,35 @@ describe("CT status", () => {
     });
     expect(decision(ct({ restore, job: job("running") }))).toBeNull();
     expect(decision(ct({}))).toBeNull();
+  });
+});
+
+describe("CT summary", () => {
+  const failed = { ...job("failed"), message: "not healthy after 180s; restore point kept" };
+  const image = ct({}).managed!.images[0]!;
+  test.each([
+    ["info", "Updating", "Power is locked", ct({ updates: 1, job: job("running") })],
+    ["info", "Keep or roll back", "gitea was updated and is healthy.", ct({ restore, job: job("healthy") })],
+    ["bad", "Update failed", "didn't update cleanly. Not healthy after 180s; restore point kept.", ct({ restore, job: failed })],
+    ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 })],
+    ["warn", "2 updates", "takes a full backup first", ct({ updates: 2, restoreMethod: "vzdump" })],
+    ["warn", "Update blocked", "Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB })],
+    ["warn", "Update blocked", "Start it first", ct({ updates: 1 }, { status: "stopped" })],
+    ["idle", "This app", "Atlas runs here", ct(null, { self: true })],
+    ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 }, { self: true })],
+    ["idle", "Not managed", "isn't in /etc/atlas/cts.conf", ct(null)],
+    ["idle", "No containers seen", "found no Docker containers", ct({ images: [] })],
+    ["idle", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
+    ["ok", "Up to date", "No newer images", ct({})],
+  ])("%s: %s, %s", (tone, title, text, view) => {
+    const summary = ctSummary(view, 1);
+    expect([summary.tone as string, summary.title]).toEqual([tone, title]);
+    expect(summary.text).toContain(text);
+  });
+
+  test("before the first check it doesn't claim a container isn't managed", () => {
+    expect(ctSummary(ct(null), null)).toMatchObject({ title: "Not checked yet" });
+    expect(ctSummary(ct(null, { self: true }), null).title).toBe("This app");
   });
 });
 

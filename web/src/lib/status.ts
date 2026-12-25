@@ -81,6 +81,42 @@ export function decision(ct: CtView): Decision | null {
   }
 }
 
+/**
+ * One title and one sentence on the state of a CT, for the top of its page.
+ * `lastCheck` is null until the first Check now.
+ */
+export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; title: string; text: string } {
+  const m = ct.managed;
+  // What the pill would say if this were any other CT, since Atlas's own can have an update too.
+  const { tone, text: title } = ctStatus({ ...ct, self: false });
+  if (isActive(m?.job)) return { tone, title, text: "Power is locked until this finishes." };
+  const d = decision(ct);
+  if (d) {
+    const why = d.tone === "bad" && m?.job?.message ? ` ${sentence(m.job.message)}` : "";
+    return { tone: d.tone, title, text: `${ctName(ct)} ${d.text}${why}` };
+  }
+  if (canOfferUpdate(ct)) {
+    const restore = m?.restoreMethod === "vzdump" ? "a full backup" : m?.restoreMethod === "snapshot" ? "a snapshot" : "a restore point";
+    return { tone, title, text: blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.` };
+  }
+  if (ct.self) {
+    return { tone: "idle", title: "This app", text: "Atlas runs here, so it can't power off or update this container itself. Use the Proxmox UI." };
+  }
+  if (lastCheck === null && !m?.images.length) {
+    return { tone: "idle", title: "Not checked yet", text: "Press Check now to see which containers Atlas manages." };
+  }
+  if (!m) {
+    return { tone, title, text: "Atlas doesn't update this container, because it isn't in /etc/atlas/cts.conf. Status and power still work." };
+  }
+  if (!m.images.length) return { tone, title, text: "The last check found no Docker containers in it." };
+  const unknown = m.images.filter((i) => i.status === "unknown").length;
+  if (unknown) return { tone, title, text: `${unknown} of ${m.images.length} images couldn't be checked. The image list says why.` };
+  return { tone, title, text: "No newer images were found at the last check." };
+}
+
+/** atlas-ctl's messages start in lower case and have no full stop. */
+const sentence = (text: string) => `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+
 /** Where a CT belongs in a list, in the order the groups are shown. */
 export const CT_GROUPS = [
   { id: "attention", label: "Needs you" },

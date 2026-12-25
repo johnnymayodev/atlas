@@ -1,13 +1,16 @@
+import { CtCallout } from "@/components/ct/ct-callout";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import type { Atlas } from "@/hooks/use-atlas";
 import type { Overview } from "@/lib/api";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { canOfferUpdate, ctName, decision } from "@/lib/status";
 import type { ActionRequest } from "./action-dialog";
-import { History, RestoreNotice, Section, Stat, StatGrid } from "./parts";
+import { History, Section, Stat, StatGrid } from "./parts";
 
-export function OverviewPane({ overview, now, onAction, onEnableUpdates }: {
+export function OverviewPane({ overview, atlas, now, onAction, onEnableUpdates }: {
   overview: Overview;
+  atlas: Atlas;
   now: number;
   onAction: (a: ActionRequest) => void;
   onEnableUpdates: () => void;
@@ -40,7 +43,7 @@ export function OverviewPane({ overview, now, onAction, onEnableUpdates }: {
       {open.length > 0 && (
         <div className="flex flex-col gap-2">
           {open.map((c) => (
-            <RestoreNotice key={c.id} ct={c} now={now} onAction={onAction} />
+            <CtCallout key={c.id} ct={c} atlas={atlas} now={now} onAction={onAction} />
           ))}
         </div>
       )}

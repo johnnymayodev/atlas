@@ -1,0 +1,48 @@
+import { Play, Power, RotateCw } from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import type { PowerAction } from "@/lib/api";
+import { isActive } from "@/lib/status";
+import type { CtProps } from "./types";
+
+const DOING: Record<PowerAction, string> = {
+  start: "Starting…",
+  shutdown: "Shutting down…",
+  stop: "Stopping…",
+  reboot: "Rebooting…",
+};
+
+/** The power buttons. When Proxmox can't be read, says so instead. */
+export function CtPower({ ct, atlas, onAction }: CtProps) {
+  const power = atlas.power[ct.id];
+  if (ct.self) return null; // CtCallout says why
+  if (ct.status === null) return <Hint>Power needs Proxmox, and Atlas can't read it right now.</Hint>;
+  if (power && !power.error) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {DOING[power.action]}
+      </p>
+    );
+  }
+  const busy = isActive(ct.managed?.job);
+  const button = (action: PowerAction, label: ReactNode, variant: "default" | "secondary" | "destructive" = "secondary") => (
+    <Button size="sm" variant={variant} disabled={busy} onClick={() => onAction({ kind: "power", id: ct.id, action })}>
+      {label}
+    </Button>
+  );
+  return (
+    <div className="flex flex-wrap gap-2">
+      {ct.status === "running" ? (
+        <>
+          {button("reboot", <><RotateCw aria-hidden className="size-4" />Reboot</>)}
+          {button("shutdown", <><Power aria-hidden className="size-4" />Shut down</>)}
+          {button("stop", "Force stop", "destructive")}
+        </>
+      ) : (
+        button("start", <><Play aria-hidden className="size-4" />Start</>, "default")
+      )}
+    </div>
+  );
+}
+
+const Hint = ({ children }: { children: ReactNode }) => <p className="max-w-prose text-sm text-muted-foreground">{children}</p>;

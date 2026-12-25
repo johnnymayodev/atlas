@@ -20,9 +20,12 @@ long log lines inside the log box.
 | `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
 | `lib/route.ts` | What each URL path means |
 | `lib/view.ts`, `hooks/use-view.ts` | Which view this browser shows, `console` or `map`. No screen uses it yet |
-| `lib/status.ts` | What each CT's pill says, which actions are offered, and which group it's in |
+| `lib/status.ts` | What each CT's pill and callout say, which actions are offered, and which group it's in |
 | `lib/ct-icon.ts` | Matches an icon to a CT by its images, then its name |
 | `lib/steps.ts` | Turns the job log into steps |
+| `components/ct-pane.tsx` | A container's page. Only puts the parts from `components/ct/` in order |
+| `components/ct/` | The parts of a container's page: callout, power, usage, images, job, history, facts |
+| `components/usage-bars.tsx` | Usage bars with the percentage and amount |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
@@ -45,6 +48,20 @@ long log lines inside the log box.
 
 "Update blocked" is only a hint from the last check. atlas-ctl's preflight
 decides, and the dialog shows its reason if it refuses.
+
+## A container's page
+
+The callout at the top says what state the CT is in and why, and has the buttons
+for it: Update, Roll back or Keep. The words come from `ctSummary` in
+`lib/status.ts`. A failed power action shows above it until it's dismissed. The
+overview uses the same callout for every open restore point.
+
+A running job shows right under the callout. A finished one moves below the
+images. Values Atlas can't read show as "–".
+
+Each part in `components/ct/` takes the CT, the state from `use-atlas.ts` and
+`onAction`, which opens the confirm dialog. A part never calls the API to change
+something itself, so every screen that uses it asks first.
 
 ## Actions
 
