@@ -18,7 +18,10 @@ long log lines inside the log box.
 | `App.tsx` | Session, sign-in, the split view |
 | `hooks/use-atlas.ts` | All server state and actions |
 | `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
-| `lib/status.ts` | What each CT's pill says and which actions are offered |
+| `lib/route.ts` | What each URL path means |
+| `lib/view.ts`, `hooks/use-view.ts` | Which view this browser shows, `console` or `map`. No screen uses it yet |
+| `lib/status.ts` | What each CT's pill says, which actions are offered, and which group it's in |
+| `lib/ct-icon.ts` | Matches an icon to a CT by its images, then its name |
 | `lib/steps.ts` | Turns the job log into steps |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |

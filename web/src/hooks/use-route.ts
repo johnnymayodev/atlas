@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { parseRoute } from "@/lib/route";
 
 const listeners = new Set<() => void>();
 
@@ -17,11 +18,8 @@ export function navigate(path: string) {
   for (const fn of listeners) fn();
 }
 
-export const ctPath = (id: number) => `/ct/${id}`;
-
-/** The CT in the URL (`/ct/207`), or null for the overview. */
-export function useSelectedCt(): number | null {
+/** The page in the URL. See lib/route.ts for the paths. */
+export function useRoute() {
   const path = useSyncExternalStore(subscribe, () => location.pathname);
-  const id = /^\/ct\/(\d+)\/?$/.exec(path)?.[1];
-  return id ? Number(id) : null;
+  return useMemo(() => parseRoute(path), [path]);
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CtView, Job } from "../../../server/src/api-types";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { blockedReason, canOfferUpdate, ctStatus, decision } from "./status";
+import { blockedReason, canOfferUpdate, ctGroup, ctStatus, decision, groupCts } from "./status";
 import { jobSteps } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -123,6 +123,39 @@ describe("CT status", () => {
     });
     expect(decision(ct({ restore, job: job("running") }))).toBeNull();
     expect(decision(ct({}))).toBeNull();
+  });
+});
+
+describe("CT groups", () => {
+  const off = { status: "stopped" };
+  test.each([
+    ["attention", "healthy update to keep or roll back", ct({ restore, job: job("healthy") })],
+    ["attention", "failed update", ct({ restore, job: job("failed") })],
+    ["attention", "failed update of a CT that is off", ct({ restore, job: job("failed") }, off)],
+    ["attention", "update blocked by low disk", ct({ updates: 1, freeBytes: GiB })],
+    ["attention", "rolling back", ct({ restore, job: job("running", "rollback") })],
+    ["updates", "update ready", ct({ updates: 1 })],
+    ["updates", "updating, before the restore point", ct({ updates: 1, job: job("running") })],
+    ["updates", "updating, after the restore point", ct({ updates: 1, restore, job: job("running") })],
+    ["running", "up to date", ct({})],
+    ["running", "not managed", ct(null)],
+    ["running", "Atlas itself", ct(null, { self: true })],
+    ["off", "not managed and off", ct(null, off)],
+    ["off", "off with updates waiting", ct({ updates: 1 }, off)],
+    ["unknown", "Proxmox can't be read", ct({}, { status: null })],
+    ["updates", "Proxmox can't be read, but an update is known", ct({ updates: 1 }, { status: null })],
+  ])("%s: %s", (group, _, view) => {
+    expect(ctGroup(view)).toBe(group as ReturnType<typeof ctGroup>);
+  });
+
+  test("come in a fixed order, without empty ones", () => {
+    const groups = groupCts([ct(null, { id: 1, ...off }), ct({}, { id: 2 }), ct({ updates: 1 }, { id: 3 }), ct({}, { id: 4 })]);
+    expect(groups.map((g) => [g.label, g.cts.map((c) => c.id)])).toEqual([
+      ["Updates ready", [3]],
+      ["Running", [2, 4]],
+      ["Off", [1]],
+    ]);
+    expect(groupCts([])).toEqual([]);
   });
 });
 

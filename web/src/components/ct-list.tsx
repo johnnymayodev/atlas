@@ -1,8 +1,9 @@
 import type { MouseEvent, ReactNode } from "react";
 import { StateDot, StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
-import { ctPath, navigate } from "@/hooks/use-route";
+import { navigate } from "@/hooks/use-route";
 import type { CtView } from "@/lib/api";
+import { ctPath } from "@/lib/route";
 import { blockedReason, canOfferUpdate, ctName, ctStatus } from "@/lib/status";
 import { cn } from "@/lib/utils";
 

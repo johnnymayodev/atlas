@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
-import { useSelectedCt } from "@/hooks/use-route";
+import { useRoute } from "@/hooks/use-route";
 import { api, setSignedOutHandler } from "@/lib/api";
 import { ctName } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -47,7 +47,8 @@ export function App() {
 
 function Shell({ onSignOut }: { onSignOut: () => void }) {
   const atlas = useAtlas();
-  const selected = useSelectedCt();
+  const route = useRoute();
+  const selected = route.page === "ct" ? route.id : null;
   const now = useNow(30_000);
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [pairOpen, setPairOpen] = useState(false);

@@ -80,3 +80,31 @@ export function decision(ct: CtView): Decision | null {
       return { restore, tone: "info", text: "has an open restore point.", rollback: true, keepLabel: "Keep as it is" };
   }
 }
+
+/** Where a CT belongs in a list, in the order the groups are shown. */
+export const CT_GROUPS = [
+  { id: "attention", label: "Needs you" },
+  { id: "updates", label: "Updates ready" },
+  { id: "running", label: "Running" },
+  { id: "off", label: "Off" },
+  { id: "unknown", label: "State unknown" },
+] as const;
+
+export type CtGroup = (typeof CT_GROUPS)[number]["id"];
+
+export function ctGroup(ct: CtView): CtGroup {
+  const job = ct.managed?.job;
+  // A running job stays in one group, although its restore point appears halfway.
+  if (isActive(job)) return job?.kind === "rollback" ? "attention" : "updates";
+  if (decision(ct)) return "attention";
+  // One that is off on purpose doesn't need anyone, also when it has updates.
+  if (ct.status !== null && ct.status !== "running") return "off";
+  if (canOfferUpdate(ct)) return blockedReason(ct) ? "attention" : "updates";
+  // Proxmox couldn't be read, so don't claim that it runs.
+  return ct.status === null ? "unknown" : "running";
+}
+
+/** The groups that have CTs. The CTs keep the order they came in. */
+export function groupCts(cts: CtView[]) {
+  return CT_GROUPS.map((g) => ({ ...g, cts: cts.filter((c) => ctGroup(c) === g.id) })).filter((g) => g.cts.length > 0);
+}
