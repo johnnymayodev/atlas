@@ -11,7 +11,8 @@ const TONES: Record<Tone, string> = {
 };
 
 /** A message box. `actions` sit at the end, or below the text when it's narrow. */
-export function Notice({ tone, children, actions, className, role }: {
+export function Notice({ id, tone, children, actions, className, role }: {
+  id?: string;
   tone: Tone;
   children: ReactNode;
   actions?: ReactNode;
@@ -20,6 +21,7 @@ export function Notice({ tone, children, actions, className, role }: {
 }) {
   return (
     <div
+      id={id}
       role={role}
       className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-5 py-4 text-sm", TONES[tone], className)}
     >

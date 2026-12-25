@@ -1,7 +1,13 @@
 // Every action that changes a container goes through this confirm dialog. It
 // says what will happen, and shows the server's reason if it's refused.
 import { type ReactNode, useState } from "react";
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
@@ -57,13 +63,13 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
         {spec.outage && (
-          <label className="mt-4 flex items-start gap-3 rounded-lg bg-destructive/15 px-4 py-3 text-sm">
+          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg bg-destructive/15 px-5 py-4 text-sm">
             <input
               type="checkbox"
               checked={accepted}
               disabled={pending}
               onChange={(e) => setAccepted(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 accent-destructive"
+              className="-my-px size-5.5 shrink-0 cursor-pointer accent-destructive outline-offset-2 outline-ring focus-visible:outline-2"
             />
             <span>{spec.outage} I understand.</span>
           </label>
@@ -73,7 +79,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
             {error}
           </Notice>
         )}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <AlertDialogActions>
           <Button variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
@@ -84,7 +90,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
           >
             {pending ? spec.pending : spec.confirm}
           </Button>
-        </div>
+        </AlertDialogActions>
       </AlertDialogContent>
     </AlertDialog>
   );

@@ -2,17 +2,20 @@
 // without touching the server: `bun run dev:stub`, password "atlas-dev-stub".
 // State is in memory. Updates, rollbacks and power actions play out in a few
 // seconds. CT 210's update fails its health check, CT 206 is low on disk.
-// `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB_CTS=40` makes a
+// `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
+// before the password and the host are set up, `ATLAS_STUB_CTS=40` makes a
 // larger host. Never part of the image.
+import { join } from "node:path";
 import { createApp } from "../server/src/app";
 import type { Job, RestorePoint, TaskStatus } from "../server/src/api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
 import { hashPassword } from "../server/src/auth";
 import { loadConfig } from "../server/src/config";
 import { openDb } from "../server/src/db/client";
-import type { Services } from "../server/src/ops";
+import { NotConfiguredError, type Services } from "../server/src/ops";
 import { checkPowerGuard, type ProxmoxClient, ProxmoxError } from "../server/src/proxmox";
 import type { RegistryClient } from "../server/src/registry";
+import { getSetting } from "../server/src/settings";
 
 const PASSWORD = "atlas-dev-stub";
 const STEP_MS = Number(process.env.ATLAS_STUB_STEP_MS ?? 2500);
@@ -273,9 +276,26 @@ const registry = (): RegistryClient => ({
   remoteDigest: async (ref) => latest(ref.repository),
 });
 
-const config = loadConfig({ ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) });
-const app = createApp(config, openDb(":memory:"), { services: { power, storage: "local-lvm", proxmox, atlasCtl, registry } satisfies Services });
+// ATLAS_STUB=new: no password yet, and no host paired. Pairing makes an SSH key,
+// so it gets a folder of its own, away from the data of `bun run dev`.
+const isNew = process.env.ATLAS_STUB === "new";
+const config = loadConfig(
+  isNew
+    ? { ATLAS_DATA_DIR: join(process.cwd(), ".data", "stub") }
+    : { ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) },
+);
+const db = openDb(":memory:");
+const services: Services = {
+  power,
+  storage: "local-lvm",
+  proxmox,
+  registry,
+  get atlasCtl() {
+    return isNew && !getSetting(db, "ssh_host_key") ? new NotConfiguredError("atlas-ctl isn't set up") : atlasCtl;
+  },
+};
+const app = createApp(config, db, { services });
 const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.ATLAS_PORT ?? 8080), fetch: app.fetch });
-console.log(`Stub API on ${server.url} (password: ${PASSWORD})`);
+console.log(`Stub API on ${server.url} (password: ${isNew ? "not set yet" : PASSWORD})`);
 
 export {};

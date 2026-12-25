@@ -1,4 +1,5 @@
 import { AlertDialog as Primitive } from "@base-ui/react/alert-dialog";
+import type { ReactNode } from "react";
 import { backdropClass } from "@/components/ui/dialog";
 import { glassVariants } from "@/components/ui/glass";
 import { cn } from "@/lib/utils";
@@ -33,4 +34,9 @@ function AlertDialogDescription({ className, ...props }: Primitive.Description.P
   return <Primitive.Description className={cn("mt-2 text-sm text-muted-foreground", className)} {...props} />;
 }
 
-export { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle };
+/** Buttons that share the row, and stack when their words don't fit next to each other. */
+function AlertDialogActions({ children }: { children: ReactNode }) {
+  return <div className="mt-6 flex flex-wrap gap-2 *:flex-1">{children}</div>;
+}
+
+export { AlertDialog, AlertDialogActions, AlertDialogContent, AlertDialogDescription, AlertDialogTitle };

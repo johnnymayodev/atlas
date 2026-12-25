@@ -4,8 +4,8 @@ import { Console } from "@/components/console/console";
 import { DockerUpdatesDialog } from "@/components/docker-updates-dialog";
 import { Login } from "@/components/login";
 import { QuickSearch } from "@/components/quick-search";
+import { StartError, StartLoading } from "@/components/start-screen";
 import { Button } from "@/components/ui/button";
-import { Notice } from "@/components/ui/notice";
 import { pageFocus, type ViewProps } from "@/components/view";
 import { ViewError } from "@/components/view-error";
 import { useAtlas } from "@/hooks/use-atlas";
@@ -35,13 +35,7 @@ export function App() {
   }, []);
 
   if (error) {
-    return (
-      <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center p-4">
-        <Notice tone="bad" role="alert" actions={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>
-          {error}
-        </Notice>
-      </main>
-    );
+    return <StartError actions={<Button onClick={load}>Try again</Button>}>{error}</StartError>;
   }
   if (!session) return null;
   if (!session.authenticated) {
@@ -71,14 +65,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const signOut = () => api.logout().then(onSignOut, (err: Error) => setSignOutError(err.message));
 
   if (!overview) {
-    return (
-      <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center p-4 text-sm">
-        {atlas.loadError ? (
-          <Notice tone="bad" role="alert">{atlas.loadError} Atlas keeps trying.</Notice>
-        ) : (
-          <p className="text-center text-muted-foreground">Loading containers…</p>
-        )}
-      </main>
+    return atlas.loadError ? (
+      <StartError>{atlas.loadError} Atlas keeps trying.</StartError>
+    ) : (
+      <StartLoading>Loading containers…</StartLoading>
     );
   }
 
@@ -98,7 +88,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     <>
       {view === "map" ? (
         <ViewError>
-          <Suspense fallback={<p className="p-4 text-center text-sm text-muted-foreground">Loading the map…</p>}>
+          <Suspense fallback={<StartLoading>Loading the map…</StartLoading>}>
             <MapView {...props} />
             <FocusPage />
           </Suspense>

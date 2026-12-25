@@ -152,6 +152,8 @@
     background-image: radial-gradient(color-mix(in srgb, var(--foreground) 18%, transparent) 1.2px, transparent 1.4px);
     background-size: 26px 26px;
   }
+  /* The light behind the card of sign-in and other start screens. */
+  .start-light { background: radial-gradient(closest-side, var(--light-1) 10%, transparent); }
   /* The light behind the clear glass: beside the sidebar, or behind the phone's top bar. */
   .console-light {
     background: radial-gradient(ellipse 70% 6rem at 30% 0, var(--light-1), transparent);

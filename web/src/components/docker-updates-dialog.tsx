@@ -1,7 +1,14 @@
 // Guides the user through enabling Docker image checks and 1-click updates
 // with a single copy-paste command on the Proxmox host.
+import { Check, ChevronRight, Copy } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
@@ -113,22 +120,25 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
           </Notice>
         ) : pairing ? (
           <div className="mt-4 flex flex-col gap-3">
-            <pre className="overflow-x-auto rounded-md border bg-background p-3 font-mono text-xs leading-relaxed select-all">
+            {/* Wraps, so people can read all of what they run as root. */}
+            <pre className="rounded-md bg-fill p-4 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
               {pairing.command}
             </pre>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Button type="button" size="sm" onClick={copy}>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <Button type="button" onClick={copy}>
+                {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
                 {copied ? "Copied" : "Copy command"}
               </Button>
-              <span className="text-xs text-muted-foreground">Waiting for your Proxmox host…</span>
+              <span className="text-sm text-muted-foreground">Waiting for your Proxmox host…</span>
             </div>
 
-            <details className="mt-2 rounded-md border px-3 py-2 text-sm">
-              <summary className="cursor-pointer text-xs text-muted-foreground">
+            <details className="group mt-2 border-t pt-2 text-sm">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
                 Proxmox host can't reach Atlas directly? Enter its SSH fingerprint manually
               </summary>
-              <form onSubmit={submitManual} className="mt-3 flex flex-col gap-2">
-                <label htmlFor="hostKey" className="text-xs font-medium">
+              <form onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
+                <label htmlFor="hostKey" className="font-medium">
                   SSH host key fingerprint
                 </label>
                 <div className="flex gap-2">
@@ -136,15 +146,15 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
                     id="hostKey"
                     name="hostKey"
                     placeholder="SHA256:..."
-                    className="font-mono text-xs"
+                    className="font-mono split:text-xs"
                     required
                   />
-                  <Button type="submit" size="sm" variant="secondary" disabled={savingManual}>
+                  <Button type="submit" variant="secondary" disabled={savingManual}>
                     {savingManual ? "Saving…" : "Save"}
                   </Button>
                 </div>
                 {manualError && (
-                  <p role="alert" className="text-xs text-destructive">
+                  <p role="alert" className="text-sm text-destructive">
                     {manualError}
                   </p>
                 )}
@@ -155,11 +165,11 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
           <p className="mt-4 text-sm text-muted-foreground">Preparing command…</p>
         )}
 
-        <div className="mt-5 flex justify-end">
+        <AlertDialogActions>
           <Button variant={connected ? "default" : "secondary"} onClick={onClose}>
             {connected ? "Done" : "Close"}
           </Button>
-        </div>
+        </AlertDialogActions>
       </AlertDialogContent>
     </AlertDialog>
   );

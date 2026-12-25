@@ -50,6 +50,7 @@ long log lines inside the log box, and the tabs on very narrow screens.
 | `components/usage-bars.tsx`, `host-usage.tsx` | Usage bars with the percentage and amount, and the host's details |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
+| `components/start-screen.tsx` | The card of sign-in and of errors without a page, and the loading text |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/ui/` | shadcn-style parts on Base UI, and the glass surface |
 | `lib/lens.ts`, `lib/lens-map.ts` | The bent rim of the glass |
@@ -162,7 +163,7 @@ page content stay flat. `components/ui/glass.tsx` has three kinds:
 
 | Kind | Use |
 |---|---|
-| `clear` | Over a backdrop the app draws itself, never over scrolling content |
+| `clear` | Over a backdrop the app draws itself, never over scrolling content. The sidebar and the sign-in card, each with a warm light behind it |
 | `regular` | Bars the page scrolls under |
 | `thick` | Panels and dialogs with a lot to read |
 
@@ -182,6 +183,8 @@ fails when text on the page or on any glass drops below 4.5:1, even without blur
   stopped, CT 209 has an open restore point, force stop fails on CT 204, and
   CT 201 is marked as critical.
 - `ATLAS_STUB=pve-down` makes Proxmox unreachable.
+- `ATLAS_STUB=new` starts before the password is set and the host is paired. To
+  finish pairing, paste any `SHA256:` fingerprint of 43 characters.
 - `ATLAS_STUB_CTS=40` makes a large host, and `0` an empty one.
 - `ATLAS_STUB_STEP_MS=500` makes jobs run faster.
 

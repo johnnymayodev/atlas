@@ -49,12 +49,14 @@ describe.each(Object.entries(themes))("%s contrast is at least 4.5:1", (_, t) =>
     }
   });
 
-  test("clear glass, over the lights behind the sidebar", () => {
+  test("clear glass, over the lights behind the sidebar and the sign-in card", () => {
     for (const backdrop of ["background", "light-1", "light-2"]) {
       const surface = over(t["glass-clear"]!, saturate(rgb(t[backdrop]!)));
       for (const text of onGlass) check(text, surface);
       // The selected and hovered rows.
       for (const text of onGlass) check(text, over(t.fill!, surface));
+      // An error on the sign-in card: `bg-destructive/15` with normal text.
+      check("foreground", over(`${t.destructive}26`, surface));
     }
   });
 
