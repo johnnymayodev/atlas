@@ -7,11 +7,7 @@ import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import type { CtView, PowerAction } from "@/lib/api";
 import { shortDigest } from "@/lib/format";
-import { ctName, decision } from "@/lib/status";
-
-export type ActionRequest =
-  | { kind: "update" | "rollback" | "keep"; id: number }
-  | { kind: "power"; id: number; action: PowerAction };
+import { type ActionRequest, ctName, decision, POWER_LABEL } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -181,12 +177,11 @@ const RESTORE_TEXT = {
   unknown: "Taken before anything changes.",
 };
 
-const POWER: Record<PowerAction, { verb: string; text: string; pending: string }> = {
-  start: { verb: "Start", text: "The container boots and its apps start.", pending: "Starting…" },
-  reboot: { verb: "Reboot", text: "The container shuts down cleanly and starts again.", pending: "Rebooting…" },
-  shutdown: { verb: "Shut down", text: "The container shuts down cleanly and stays off until you start it.", pending: "Shutting down…" },
+const POWER: Record<PowerAction, { text: string; pending: string }> = {
+  start: { text: "The container boots and its apps start.", pending: "Starting…" },
+  reboot: { text: "The container shuts down cleanly and starts again.", pending: "Rebooting…" },
+  shutdown: { text: "The container shuts down cleanly and stays off until you start it.", pending: "Shutting down…" },
   stop: {
-    verb: "Force stop",
     text: "This cuts the power at once, and apps can lose data they haven't saved. Use it only if shutting down hangs.",
     pending: "Stopping…",
   },
@@ -196,9 +191,9 @@ function powerSpec(action: PowerAction, ct: CtView, atlas: Atlas, accepted: bool
   const p = POWER[action];
   const outage = action === "start" ? null : ct.outageWarning;
   return {
-    title: `${p.verb} ${ctName(ct)}?`,
+    title: `${POWER_LABEL[action]} ${ctName(ct)}?`,
     description: p.text,
-    confirm: p.verb,
+    confirm: POWER_LABEL[action],
     pending: p.pending,
     destructive: action === "stop" || outage !== null,
     outage,

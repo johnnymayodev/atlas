@@ -1,6 +1,7 @@
-import { Menu, X } from "lucide-react";
+import { Menu, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AppNotices } from "@/components/app-notices";
+import { SearchButton } from "@/components/quick-search";
 import { RouteLink } from "@/components/route-link";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -37,9 +38,13 @@ export function Console(props: ViewProps) {
       >
         <Drawer {...props} returnFocus={() => main.current} />
         <Brand className="justify-self-center" />
+        <Button variant="ghost" size="icon" aria-label="Quick search" onClick={props.onSearch}>
+          <Search aria-hidden className="size-5" />
+        </Button>
       </Glass>
       <Glass variant="clear" render={<div />} className="fixed inset-y-3.5 left-3.5 z-20 hidden w-65 flex-col rounded-2xl p-3.5 split:flex">
         <Brand className="mx-3 mt-1.5 mb-3.5 w-fit" />
+        <SearchButton onClick={props.onSearch} className="mb-3.5" />
         <ConsoleNav {...props} />
       </Glass>
 

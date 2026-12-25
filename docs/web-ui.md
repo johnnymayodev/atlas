@@ -29,6 +29,7 @@ long log lines inside the log box, and the tabs on very narrow screens.
 |---|---|
 | `App.tsx` | Session, sign-in, data and dialogs |
 | `components/console/` | The view people see: sidebar, pages, and a container's page |
+| `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
 | `hooks/use-atlas.ts` | All server state and actions |
 | `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
@@ -81,8 +82,22 @@ something itself, so every screen that uses it asks first.
 
 Update, Keep, Roll back and all power actions ask first. The dialog names the
 restore point type and the downtime, and stays open with the server's message
-if the action is refused. Focus starts on Cancel. Reboot, shutdown and force
-stop of a CT in `ATLAS_CRITICAL_CTS` need a ticked box.
+if the action is refused. Reboot, shutdown and force stop of a CT in
+`ATLAS_CRITICAL_CTS` need a ticked box. Focus starts on that box, otherwise on
+Cancel.
+
+## Quick search
+
+Opens from the sidebar, the phone's top bar, and Ctrl K or Cmd K. The shortcut
+does nothing while another dialog is open.
+
+It finds containers by name, ID, address or image, and pages by name. Every word
+has to match. Actions only show once something is typed, and only those the
+container allows right now: none for Atlas's own CT or a busy one, and no
+Update when it's blocked. Picking an action opens the confirm dialog.
+
+`findCommands` in `lib/commands.ts` builds the list. The rules for power actions
+are in `powerActions` in `lib/status.ts`, which the Power tab uses too.
 
 ## Polling
 

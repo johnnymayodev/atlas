@@ -7,14 +7,12 @@ import { Notice } from "@/components/ui/notice";
 import type { ViewProps } from "@/components/view";
 import type { Overview } from "@/lib/api";
 import { ago, duration } from "@/lib/format";
-import { type Page, pagePath } from "@/lib/route";
+import { PAGE_TITLE, type Page, pagePath } from "@/lib/route";
 import { ctName, updateLists } from "@/lib/status";
 import { CtGroups, CtRows } from "./ct-rows";
 import { PageHeader, WithAside } from "./layout";
 
 const RECENT = 5;
-
-export const PAGE_TITLE: Record<Page, string> = { containers: "Containers", updates: "Updates", activity: "Activity", host: "Host" };
 
 export function ConsolePage({ page, ...props }: ViewProps & { page: Page }) {
   return { containers: Containers, updates: Updates, activity: Activity, host: Host }[page](props);

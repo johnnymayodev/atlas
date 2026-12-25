@@ -7,6 +7,8 @@ export type Page = (typeof PAGES)[number];
 export type CtTab = (typeof CT_TABS)[number];
 export type Route = { page: Page } | { page: "ct"; id: number; tab: CtTab };
 
+export const PAGE_TITLE: Record<Page, string> = { containers: "Containers", updates: "Updates", activity: "Activity", host: "Host" };
+
 const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
   (list as readonly string[]).includes(value ?? "");
 

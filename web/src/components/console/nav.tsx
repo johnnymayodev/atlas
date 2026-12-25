@@ -4,12 +4,11 @@ import { RouteLink } from "@/components/route-link";
 import { Button } from "@/components/ui/button";
 import { toneDot } from "@/components/status-pill";
 import type { ViewProps } from "@/components/view";
-import { ctPath, PAGES, type Page, pagePath } from "@/lib/route";
+import { ctPath, PAGE_TITLE, PAGES, type Page, pagePath } from "@/lib/route";
 import { ctName, ctStatus, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
-import { PAGE_TITLE } from "./pages";
 
-const ICONS: Record<Page, LucideIcon> = { containers: Box, updates: CircleArrowUp, activity: Clock, host: Cpu };
+export const PAGE_ICON: Record<Page, LucideIcon> = { containers: Box, updates: CircleArrowUp, activity: Clock, host: Cpu };
 
 /** The sidebar's content, also inside the phone's drawer. */
 export function ConsoleNav({ route, overview, onSignOut, signOutError, onPick }: ViewProps & { onPick?: () => void }) {
@@ -19,7 +18,7 @@ export function ConsoleNav({ route, overview, onSignOut, signOutError, onPick }:
       <nav aria-label="Main" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 [scrollbar-width:thin]">
         <ul>
           {PAGES.map((page) => {
-            const Icon = ICONS[page];
+            const Icon = PAGE_ICON[page];
             return (
               <li key={page}>
                 <Item to={pagePath(page)} current={route.page === page} onPick={onPick} className="min-h-11 split:min-h-10.5">

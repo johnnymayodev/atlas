@@ -1,10 +1,12 @@
-import { Play, Power, RotateCw } from "lucide-react";
+import { type LucideIcon, Play, Power, PowerOff, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { PowerAction } from "@/lib/api";
-import { isActive } from "@/lib/status";
+import { isActive, POWER_LABEL, powerActions } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import type { CtProps } from "./types";
+
+export const POWER_ICON: Record<PowerAction, LucideIcon> = { start: Play, reboot: RotateCw, shutdown: Power, stop: PowerOff };
 
 const DOING: Record<PowerAction, string> = {
   start: "Starting…",
@@ -26,23 +28,24 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
     );
   }
   const busy = isActive(ct.managed?.job);
-  const button = (action: PowerAction, label: ReactNode, variant: "default" | "secondary" | "destructive" = "secondary") => (
-    <Button size="sm" variant={variant} disabled={busy} onClick={() => onAction({ kind: "power", id: ct.id, action })}>
-      {label}
-    </Button>
-  );
   return (
     <div className="flex flex-wrap gap-2">
       {busy && <Hint className="w-full">Power is locked until the {ct.managed?.job?.kind} finishes.</Hint>}
-      {ct.status === "running" ? (
-        <>
-          {button("reboot", <><RotateCw aria-hidden className="size-4" />Reboot</>)}
-          {button("shutdown", <><Power aria-hidden className="size-4" />Shut down</>)}
-          {button("stop", "Force stop", "destructive")}
-        </>
-      ) : (
-        button("start", <><Play aria-hidden className="size-4" />Start</>, "default")
-      )}
+      {powerActions(ct).map((action) => {
+        const Icon = POWER_ICON[action];
+        return (
+          <Button
+            key={action}
+            size="sm"
+            variant={action === "start" ? "default" : action === "stop" ? "destructive" : "secondary"}
+            disabled={busy}
+            onClick={() => onAction({ kind: "power", id: ct.id, action })}
+          >
+            <Icon aria-hidden className="size-4" />
+            {POWER_LABEL[action]}
+          </Button>
+        );
+      })}
     </div>
   );
 }

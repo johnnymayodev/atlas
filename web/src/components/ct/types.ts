@@ -1,4 +1,4 @@
-import type { ActionRequest } from "@/components/action-dialog";
+import type { ActionRequest } from "@/lib/status";
 import type { Atlas } from "@/hooks/use-atlas";
 import type { CtView } from "@/lib/api";
 

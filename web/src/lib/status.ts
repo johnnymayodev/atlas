@@ -1,9 +1,14 @@
 // What the UI says about a CT, and what it lets the user do.
-import type { CtView, Job, RestorePoint } from "../../../server/src/api-types";
+import type { CtView, Job, PowerAction, RestorePoint } from "../../../server/src/api-types";
 import { bytes } from "./format";
 
 export type Tone = "ok" | "warn" | "bad" | "info" | "idle";
 export type Status = { tone: Tone; text: string };
+
+/** What a user can ask for. Always goes through the confirm dialog. */
+export type ActionRequest =
+  | { kind: "update" | "rollback" | "keep"; id: number }
+  | { kind: "power"; id: number; action: PowerAction };
 
 export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";
 
@@ -45,6 +50,19 @@ export function blockedReason(ct: CtView): string | null {
 export function canOfferUpdate(ct: CtView): boolean {
   const m = ct.managed;
   return !!m && m.updates > 0 && !m.restore && !isActive(m.job);
+}
+
+export const POWER_LABEL: Record<PowerAction, string> = {
+  start: "Start",
+  reboot: "Reboot",
+  shutdown: "Shut down",
+  stop: "Force stop",
+};
+
+/** The power actions that make sense in a CT's state. They're locked while a job runs. */
+export function powerActions(ct: CtView): PowerAction[] {
+  if (ct.self || ct.status === null) return [];
+  return ct.status === "running" ? ["reboot", "shutdown", "stop"] : ["start"];
 }
 
 export type Decision = { restore: RestorePoint; tone: Tone; text: string; rollback: boolean; keepLabel: string };

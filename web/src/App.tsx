@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import { ActionDialog, type ActionRequest } from "@/components/action-dialog";
+import { ActionDialog } from "@/components/action-dialog";
 import { Console } from "@/components/console/console";
-import { PAGE_TITLE } from "@/components/console/pages";
 import { DockerUpdatesDialog } from "@/components/docker-updates-dialog";
 import { Login } from "@/components/login";
+import { QuickSearch } from "@/components/quick-search";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
 import { useRoute } from "@/hooks/use-route";
 import { api, setSignedOutHandler } from "@/lib/api";
-import { ctName } from "@/lib/status";
+import { PAGE_TITLE } from "@/lib/route";
+import { type ActionRequest, ctName } from "@/lib/status";
 
 type Session = { authenticated: boolean; passwordSet: boolean };
 
@@ -50,6 +51,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const now = useNow(30_000);
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const { overview } = atlas;
   const ct = route.page === "ct" ? overview?.cts.find((c) => c.id === route.id) : undefined;
@@ -82,9 +84,11 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         now={now}
         onAction={setAction}
         onEnableUpdates={() => setPairOpen(true)}
+        onSearch={() => setSearchOpen(true)}
         onSignOut={signOut}
         signOutError={signOutError}
       />
+      <QuickSearch cts={overview.cts} atlas={atlas} open={searchOpen} onOpenChange={setSearchOpen} onAction={setAction} />
       {action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />}
       {pairOpen && <DockerUpdatesDialog atlas={atlas} onClose={() => setPairOpen(false)} />}
     </>

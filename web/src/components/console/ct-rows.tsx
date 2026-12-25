@@ -1,5 +1,5 @@
 import { CtIcon } from "@/components/ct-icon";
-import type { ActionRequest } from "@/components/action-dialog";
+import type { ActionRequest } from "@/lib/status";
 import { Section } from "@/components/parts";
 import { RouteLink } from "@/components/route-link";
 import { StatusPill } from "@/components/status-pill";
