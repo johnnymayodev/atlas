@@ -2,6 +2,12 @@ import { existsSync } from "node:fs";
 import type { Hono } from "hono";
 import type { Config } from "./config";
 
+/**
+ * Seconds a request may go without an answer. Bun's default of 10 drops a check
+ * while atlas-ctl (up to 120 s) and the registries still work. 255 is Bun's maximum.
+ */
+export const IDLE_TIMEOUT_S = 255;
+
 /** A Host header that is safe to put back into a redirect. */
 const HOST_RE = /^(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
 
@@ -31,11 +37,12 @@ export function startServer(config: Config, app: Hono) {
   if (existsSync(certPath) && existsSync(keyPath)) {
     const https = Bun.serve({
       port: config.tls.port,
+      idleTimeout: IDLE_TIMEOUT_S,
       tls: { cert: Bun.file(certPath), key: Bun.file(keyPath) },
       fetch: app.fetch,
     });
     const http = Bun.serve({ port: config.port, fetch: httpRedirect(config.tls.publicPort) });
     return { https, http };
   }
-  return { https: null, http: Bun.serve({ port: config.port, fetch: app.fetch }) };
+  return { https: null, http: Bun.serve({ port: config.port, idleTimeout: IDLE_TIMEOUT_S, fetch: app.fetch }) };
 }

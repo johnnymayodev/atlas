@@ -23,6 +23,8 @@ Browser ──HTTP(S)──▶ Atlas CT: Docker container "atlas" (uid 1000)
   return `index.html`, so client-side routes work on reload.
 - `GET /api/health` checks the DB and answers `{ "ok": true }`. The image's
   Docker `HEALTHCHECK` calls it over HTTP on 8080.
+- A request may take up to 255 s before the server drops it, because a check
+  waits for every CT and registry.
 - With a cert in `/data/tls/`, the app is on HTTPS 8443 and 8080 redirects
   (see `security.md`). `bun server/src/main.ts hash-password` prints the
   `ATLAS_PASSWORD_HASH` line instead of starting the server.
