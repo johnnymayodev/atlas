@@ -5,7 +5,13 @@ the actions listed there.
 
 ## Layout
 
-A glass sidebar on the left and one page at a time on the right.
+There are two views of the same data. People switch in the sidebar, the map's
+toolbar or quick search, and each browser remembers its own choice. The URL stays,
+so the same container stays open.
+
+- **Console**, the default: a glass sidebar on the left and one page at a time on
+  the right. The table below is about this view.
+- **Map**: the host and its containers as connected nodes. See [The map](#the-map).
 
 | URL | Page |
 |---|---|
@@ -28,23 +34,46 @@ long log lines inside the log box, and the tabs on very narrow screens.
 | Path | What |
 |---|---|
 | `App.tsx` | Session, sign-in, data and dialogs |
-| `components/console/` | The view people see: sidebar, pages, and a container's page |
+| `components/console/` | The console: sidebar, pages, and a container's page |
+| `components/map/` | The map: canvas, nodes and wires, and the panel. Its own file in the build, so only browsers that open the map download it |
+| `lib/map-layout.ts`, `lib/map-camera.ts` | Where nodes and wires go, and what part of the map is on screen |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
 | `hooks/use-atlas.ts` | All server state and actions |
 | `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
 | `lib/route.ts`, `components/route-link.tsx` | What each URL path means, and links to them |
-| `lib/view.ts`, `hooks/use-view.ts` | Which view this browser shows, `console` or `map`. No screen uses it yet |
+| `lib/view.ts`, `hooks/use-view.ts` | Which view this browser shows, `console` or `map` |
 | `lib/status.ts` | What each CT's pill and callout say, which actions are offered, and which group it's in |
 | `lib/ct-icon.ts` | Matches an icon to a CT by its images, then its name |
 | `lib/steps.ts` | Turns the job log into steps |
 | `components/ct/` | The parts of a container's page: callout, power, usage, images, job, history, facts |
-| `components/usage-bars.tsx`, `host-usage.tsx` | Usage bars with the percentage and amount |
+| `components/usage-bars.tsx`, `host-usage.tsx` | Usage bars with the percentage and amount, and the host's details |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/ui/` | shadcn-style parts on Base UI, and the glass surface |
 | `lib/lens.ts`, `lib/lens-map.ts` | The bent rim of the glass |
+
+## The map
+
+`mapLayout` places the nodes. It looks at the container IDs only, so nothing moves
+when a state changes. IDs run column by column from left to right. Every other
+column sits half a row lower, which leaves each wire a gap to go through, so no
+wire crosses a node. `lib/map-layout.test.ts` checks that for up to 100 containers.
+
+A wire has the color of the container's state. It's dashed to a container that is
+off, and thick while a job runs. A node also shows how long its job has been
+running and how full its disk is. The steps are in the panel.
+
+- Drag or scroll to move, Ctrl + scroll or pinch to zoom, **Fit** to see it all.
+  Until someone moves it, the map fits itself to the window.
+- Nodes are links. Tab goes through them in ID order and brings each into view.
+- `/ct/:id`, `/host` and `/activity` open a panel over the map. Escape closes it.
+  On phones the map is a list under the host, and the panel a sheet from below.
+- If the map can't be downloaded, Atlas says so and offers the console.
+
+Nodes have no blur, and the dots move in one layer with the nodes. With 40
+containers either would make dragging slow.
 
 ## Status pills
 
@@ -91,7 +120,8 @@ Cancel.
 Opens from the sidebar, the phone's top bar, and Ctrl K or Cmd K. The shortcut
 does nothing while another dialog is open.
 
-It finds containers by name, ID, address or image, and pages by name. Every word
+It finds containers by name, ID, address or image, pages by name, and the other
+view. Every word
 has to match. Actions only show once something is typed, and only those the
 container allows right now: none for Atlas's own CT or a busy one, and no
 Update when it's blocked. Picking an action opens the confirm dialog.
@@ -152,6 +182,7 @@ fails when text on the page or on any glass drops below 4.5:1, even without blur
   stopped, CT 209 has an open restore point, force stop fails on CT 204, and
   CT 201 is marked as critical.
 - `ATLAS_STUB=pve-down` makes Proxmox unreachable.
+- `ATLAS_STUB_CTS=40` makes a large host, and `0` an empty one.
 - `ATLAS_STUB_STEP_MS=500` makes jobs run faster.
 
 Vite's `/api` proxy keeps the browser's `Host` header (`changeOrigin: false`).

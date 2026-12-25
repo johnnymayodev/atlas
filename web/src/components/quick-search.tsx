@@ -6,9 +6,12 @@ import { CtIcon } from "@/components/ct-icon";
 import { POWER_ICON } from "@/components/ct/ct-power";
 import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle, isDialogOpen } from "@/components/ui/dialog";
+import { pageFocus } from "@/components/view";
+import { VIEW_ICON } from "@/components/view-switch";
 import type { Atlas } from "@/hooks/use-atlas";
 import { navigate } from "@/hooks/use-route";
+import { setView, useView } from "@/hooks/use-view";
 import type { CtView } from "@/lib/api";
 import { type Command, type CommandGroup, findCommands } from "@/lib/commands";
 import { type ActionRequest, ctStatus } from "@/lib/status";
@@ -35,7 +38,7 @@ export function QuickSearch({ open, onOpenChange, onAction, ...props }: Props) {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
       e.preventDefault(); // some browsers use it for their address bar
       // Never on top of another dialog, such as a confirm.
-      if (!open && document.querySelector("[role=dialog], [role=alertdialog]")) return;
+      if (!open && isDialogOpen()) return;
       picked.current = null;
       onOpenChange(!open);
     };
@@ -47,6 +50,7 @@ export function QuickSearch({ open, onOpenChange, onAction, ...props }: Props) {
     picked.current = command.type;
     onOpenChange(false);
     if (command.type === "action") onAction(command.action);
+    else if (command.type === "view") setView(command.view);
     else navigate(command.path);
   };
 
@@ -60,7 +64,7 @@ export function QuickSearch({ open, onOpenChange, onAction, ...props }: Props) {
     >
       <DialogContent
         // To the new page, to the confirm dialog, or back to where it was.
-        finalFocus={() => (picked.current === "action" ? false : picked.current ? document.getElementById("main") : true)}
+        finalFocus={() => (picked.current === "action" ? false : picked.current ? pageFocus() : true)}
         className="inset-x-3.5 top-3.5 mx-auto max-w-155 split:top-[12dvh]"
       >
         <DialogTitle className="sr-only">Quick search</DialogTitle>
@@ -72,8 +76,9 @@ export function QuickSearch({ open, onOpenChange, onAction, ...props }: Props) {
 
 function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick: (c: Command) => void }) {
   const [query, setQuery] = useState("");
+  const view = useView();
   const powering = new Set(Object.entries(atlas.power).flatMap(([id, p]) => (p.error ? [] : [Number(id)])));
-  const groups = findCommands(cts, powering, query);
+  const groups = findCommands(cts, powering, query, view);
 
   return (
     <Autocomplete.Root
@@ -143,7 +148,7 @@ function Row({ command: c }: { command: Command }) {
       </>
     );
   }
-  const Icon = c.type === "page" ? PAGE_ICON[c.page] : c.action.kind === "power" ? POWER_ICON[c.action.action] : ACTION_ICON[c.action.kind];
+  const Icon = c.type === "page" ? PAGE_ICON[c.page] : c.type === "view" ? VIEW_ICON[c.view] : c.action.kind === "power" ? POWER_ICON[c.action.action] : ACTION_ICON[c.action.kind];
   return (
     <>
       <Icon aria-hidden className="size-5 shrink-0" />

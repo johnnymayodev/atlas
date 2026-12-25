@@ -26,13 +26,13 @@ const cts = [
 const none: ReadonlySet<number> = new Set();
 /** `Group: label, label` per group. */
 const find = (query: string, list = cts, powering = none) =>
-  Object.fromEntries(findCommands(list, powering, query).map((g) => [g.label, g.items.map((i) => i.label)]));
+  Object.fromEntries(findCommands(list, powering, query, "console").map((g) => [g.label, g.items.map((i) => i.label)]));
 
 describe("quick search", () => {
   test("without a query it lists containers and pages, but no actions", () => {
     expect(find("  ")).toEqual({
       Containers: ["proxy", "paperless", "gitea", "old-gitea"],
-      Pages: ["Containers", "Updates", "Activity", "Host"],
+      Pages: ["Containers", "Updates", "Activity", "Host", "Map view"],
     });
   });
 
@@ -45,10 +45,10 @@ describe("quick search", () => {
   });
 
   test("finds a container by image and says which one", () => {
-    const [group, ...rest] = findCommands(cts, none, "postgres");
+    const [group, ...rest] = findCommands(cts, none, "postgres", "console");
     expect(rest).toEqual([]);
     expect(group?.items).toMatchObject([{ label: "paperless", detail: "postgres:17-alpine", path: "/ct/206" }]);
-    expect(findCommands(cts, none, "paperless")[0]?.items).toMatchObject([{ detail: "CT 206 · 192.0.2.206" }]);
+    expect(findCommands(cts, none, "paperless", "console")[0]?.items).toMatchObject([{ detail: "CT 206 · 192.0.2.206" }]);
   });
 
   test("every word has to match", () => {
@@ -61,8 +61,13 @@ describe("quick search", () => {
     expect(find("turn off proxy").Actions).toEqual(["Shut down proxy"]);
   });
 
+  test("offers the view that isn't open", () => {
+    expect(find("switch")).toEqual({ Pages: ["Map view"] });
+    expect(findCommands(cts, none, "view", "map")).toMatchObject([{ label: "Pages", items: [{ type: "view", view: "console", label: "Console view" }] }]);
+  });
+
   test("an action is only a request, for the confirm dialog", () => {
-    expect(findCommands(cts, none, "force stop proxy")).toMatchObject([
+    expect(findCommands(cts, none, "force stop proxy", "console")).toMatchObject([
       { label: "Actions", items: [{ type: "action", action: { kind: "power", id: 201, action: "stop" } }] },
     ]);
   });

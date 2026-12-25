@@ -3,6 +3,7 @@ import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import type { Overview, PowerAction } from "@/lib/api";
 import { ctName } from "@/lib/status";
+import { cn } from "@/lib/utils";
 
 const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown", stop: "Force stop", reboot: "Reboot" };
 
@@ -10,7 +11,7 @@ const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown
  * What went wrong, above every page. A power task can fail after its page was
  * left, so those are here too.
  */
-export function AppNotices({ overview, atlas }: { overview: Overview; atlas: Atlas }) {
+export function AppNotices({ overview, atlas, className }: { overview: Overview; atlas: Atlas; className?: string }) {
   const failed = Object.entries(atlas.power).filter(([, p]) => p.error);
   const dismiss = (onClick: () => void) => (
     <Button size="sm" variant="secondary" onClick={onClick}>
@@ -18,7 +19,7 @@ export function AppNotices({ overview, atlas }: { overview: Overview; atlas: Atl
     </Button>
   );
   return (
-    <div className="mb-6 flex flex-col gap-3 empty:hidden">
+    <div className={cn("flex flex-col gap-3 empty:hidden", className)}>
       {atlas.loadError && (
         <Notice tone="bad" role="alert">
           {atlas.loadError} The page shows the last data it got.

@@ -25,6 +25,9 @@ function DialogContent({ className, children, ...props }: Primitive.Popup.Props)
   );
 }
 
+/** Whether a dialog is open, so a page-wide shortcut doesn't act behind it. */
+const isDialogOpen = () => document.querySelector("[role=dialog], [role=alertdialog]") !== null;
+
 function DialogTitle({ className, ...props }: Primitive.Title.Props) {
   return <Primitive.Title data-slot="dialog-title" className={cn("text-xl font-semibold text-balance", className)} {...props} />;
 }
@@ -33,4 +36,4 @@ function DialogDescription({ className, ...props }: Primitive.Description.Props)
   return <Primitive.Description data-slot="dialog-description" className={cn("text-sm text-muted-foreground", className)} {...props} />;
 }
 
-export { backdropClass, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger };
+export { backdropClass, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger, isDialogOpen };

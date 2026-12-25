@@ -14,6 +14,9 @@ export const isActive = (job: Job | null | undefined) => job?.status === "queued
 
 export const ctName = (ct: Pick<CtView, "id" | "name">) => ct.name || `CT ${ct.id}`;
 
+/** Looks up names for the event list. A deleted CT keeps its ID. */
+export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) => c.id === id) ?? { id, name: "" });
+
 export function ctStatus(ct: CtView): Status {
   if (ct.self) return { tone: "idle", text: "This app" };
   const m = ct.managed;

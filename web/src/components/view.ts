@@ -16,3 +16,6 @@ export type ViewProps = {
   onSignOut: () => void;
   signOutError: string | null;
 };
+
+/** Where the keyboard goes on after opening a page: the map's panel, or the page itself. */
+export const pageFocus = () => document.getElementById("panel-title") ?? document.getElementById("main");

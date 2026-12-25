@@ -2,7 +2,8 @@
 // without touching the server: `bun run dev:stub`, password "atlas-dev-stub".
 // State is in memory. Updates, rollbacks and power actions play out in a few
 // seconds. CT 210's update fails its health check, CT 206 is low on disk.
-// `ATLAS_STUB=pve-down` makes Proxmox unreachable. Never part of the image.
+// `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB_CTS=40` makes a
+// larger host. Never part of the image.
 import { createApp } from "../server/src/app";
 import type { Job, RestorePoint, TaskStatus } from "../server/src/api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
@@ -89,6 +90,16 @@ const cts = [
   ct(210, "backup", { recipe: "compose", vzdump: true, fails: true, use: [22, 512, 1.9, 8], images: [img("backup", "ghcr.io/example/backup:latest", true)] }),
   ct(211, "atlas", { use: [70, 512, 1.4, 8], bootedAt: Date.now() - 7_300_000 }),
 ];
+
+// ATLAS_STUB_CTS=40 shows a large host, and 0 an empty one.
+const EXTRA = [["postgres", "postgres:17-alpine"], ["redis", "redis:7-alpine"], ["uptime", "louislam/uptime-kuma:1"], ["photos", "ghcr.io/immich-app/immich-server:release"]] as const;
+const count = Number(process.env.ATLAS_STUB_CTS ?? cts.length);
+cts.length = Math.min(cts.length, count);
+while (cts.length < count) {
+  const id = 201 + cts.length;
+  const [name, image] = EXTRA[id % EXTRA.length]!;
+  cts.push(ct(id, `${name}-${id}`, { recipe: "compose", images: [img(name, image, id % 5 === 0)], ...(id % 9 === 0 && { status: "stopped" }) }));
+}
 
 const find = (id: number) => {
   const c = cts.find((x) => x.id === id);

@@ -34,6 +34,8 @@
   /* The warm light behind the clear glass of the sidebar. */
   --light-1: #ff9a3d;
   --light-2: #ffc46b;
+  --map-ground: #eceef2;
+  --map-line: #a9aebb;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -64,6 +66,8 @@
     --glass-shadow: #00000099;
     --light-1: #d95a06;
     --light-2: #a82f0a;
+    --map-ground: #000000;
+    --map-line: #555a66;
   }
 }
 
@@ -84,7 +88,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-ring: var(--ring);
-  /* Below this the sidebar is a drawer (docs/web-ui.md). console.tsx uses it too. */
+  /* Below this the sidebar is a drawer (docs/web-ui.md). hooks/use-wide.ts has it too. */
   --breakpoint-split: 51.25rem;
   --radius-sm: calc(var(--radius) - 0.625rem);
   --radius-md: calc(var(--radius) - 0.25rem);
@@ -96,6 +100,11 @@
 @layer base {
   * { @apply border-border; }
   body { @apply bg-background font-sans text-foreground antialiased; }
+}
+
+/* The phone's sheet over the map scrolls, not the page below it. */
+@media (width < 51.25rem) {
+  html:has(.map-panel) { overflow: hidden; }
 }
 
 /*
@@ -138,6 +147,10 @@
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }
+  }
+  .map-dots {
+    background-image: radial-gradient(color-mix(in srgb, var(--foreground) 18%, transparent) 1.2px, transparent 1.4px);
+    background-size: 26px 26px;
   }
   /* The light behind the clear glass: beside the sidebar, or behind the phone's top bar. */
   .console-light {

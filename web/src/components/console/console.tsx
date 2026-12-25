@@ -8,6 +8,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "
 import { Glass } from "@/components/ui/glass";
 import { Notice } from "@/components/ui/notice";
 import type { ViewProps } from "@/components/view";
+import { WIDE } from "@/hooks/use-wide";
 import { CtPage } from "./ct-page";
 import { ConsoleNav } from "./nav";
 import { ConsolePage } from "./pages";
@@ -49,7 +50,7 @@ export function Console(props: ViewProps) {
       </Glass>
 
       <main ref={main} id="main" tabIndex={-1} className="@container mx-auto max-w-6xl px-4.5 pt-7 pb-12 outline-none split:px-7 split:pt-9 lg:px-10">
-        <AppNotices overview={overview} atlas={atlas} />
+        <AppNotices overview={overview} atlas={atlas} className="mb-6" />
         {route.page !== "ct" ? (
           <ConsolePage {...props} page={route.page} />
         ) : ct ? (
@@ -79,7 +80,7 @@ function Drawer({ returnFocus, ...props }: ViewProps & { returnFocus: () => HTML
 
   // The sidebar itself shows from here on, so don't leave the drawer over it.
   useEffect(() => {
-    const wide = matchMedia("(min-width: 51.25rem)");
+    const wide = matchMedia(WIDE);
     const close = () => wide.matches && setOpen(false);
     wide.addEventListener("change", close);
     return () => wide.removeEventListener("change", close);

@@ -7,11 +7,11 @@ import { CtPower } from "@/components/ct/ct-power";
 import { CtUsage } from "@/components/ct/ct-usage";
 import type { CtProps } from "@/components/ct/types";
 import { Section } from "@/components/parts";
-import { RouteLink } from "@/components/route-link";
+import { PageLink } from "@/components/route-link";
 import { StatusPill } from "@/components/status-pill";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { navigate } from "@/hooks/use-route";
-import { CT_TABS, type CtTab, ctPath, pagePath } from "@/lib/route";
+import { CT_TABS, type CtTab, ctPath } from "@/lib/route";
 import { ctName, ctStatus, isActive } from "@/lib/status";
 import { PageHeader, WithAside } from "./layout";
 
@@ -23,12 +23,7 @@ export function CtPage({ tab, now, ...props }: CtProps & { tab: CtTab; now: numb
   return (
     <>
       <nav aria-label="Breadcrumb" className="mb-1 flex gap-2 text-sm text-muted-foreground">
-        <RouteLink
-          to={pagePath("containers")}
-          className="rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-split:-my-3 max-split:py-3"
-        >
-          Containers
-        </RouteLink>
+        <PageLink page="containers">Containers</PageLink>
         <span aria-hidden>/</span>
         <span className="truncate">{ctName(ct)}</span>
       </nav>

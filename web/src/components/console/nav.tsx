@@ -1,9 +1,10 @@
 import { Box, CircleArrowUp, Clock, Cpu, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { RouteLink } from "@/components/route-link";
-import { Button } from "@/components/ui/button";
+import { SignOut } from "@/components/sign-out";
 import { toneDot } from "@/components/status-pill";
 import type { ViewProps } from "@/components/view";
+import { ViewSwitch } from "@/components/view-switch";
 import { ctPath, PAGE_TITLE, PAGES, type Page, pagePath } from "@/lib/route";
 import { ctName, ctStatus, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -54,14 +55,8 @@ export function ConsoleNav({ route, overview, onSignOut, signOutError, onPick }:
         </ul>
       </nav>
       <div className="pt-2">
-        <Button variant="ghost" className="w-full justify-start px-3 font-medium" onClick={onSignOut}>
-          Sign out
-        </Button>
-        {signOutError && (
-          <p role="alert" className="px-3 text-sm">
-            {signOutError}
-          </p>
-        )}
+        <ViewSwitch to="map" className="w-full justify-start px-3 text-base font-medium" />
+        <SignOut onSignOut={onSignOut} signOutError={signOutError} className="w-full justify-start px-3 font-medium" />
       </div>
     </>
   );

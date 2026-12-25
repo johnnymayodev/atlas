@@ -3,6 +3,8 @@
 
 export type View = "console" | "map";
 
+export const VIEW_LABEL: Record<View, string> = { console: "Console view", map: "Map view" };
+
 const KEY = "atlas-view";
 const DEFAULT: View = "console";
 
