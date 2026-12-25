@@ -1,6 +1,5 @@
-// Small pieces used by both the overview and the CT page.
+// Small pieces that several pages use.
 import type { ReactNode } from "react";
-import { Meter } from "@/components/ui/meter";
 import type { EventView } from "@/lib/api";
 import { ago } from "@/lib/format";
 
@@ -16,25 +15,21 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
   );
 }
 
-export function Stat({ label, value, sub, pct }: { label: string; value: string; sub?: string; pct?: number | null }) {
+/** Labels and values. Leaves out what isn't known. */
+export function Facts({ items }: { items: [label: string, value: string | null][] }) {
   return (
-    <div className="flex flex-col gap-1 rounded-lg border bg-card p-3">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="flex flex-1 flex-col gap-2">
-        <span className="font-semibold tabular-nums">{value}</span>
-        {sub && <span className="text-xs text-muted-foreground tabular-nums">{sub}</span>}
-        {pct != null && (
-          <div className="mt-auto">
-            <Meter value={pct} label={label} />
-          </div>
-        )}
-      </dd>
-    </div>
+    <dl className="flex flex-col gap-3 text-sm tabular-nums">
+      {items.map(
+        ([label, value]) =>
+          value && (
+            <div key={label} className="flex justify-between gap-4">
+              <dt className="shrink-0 text-muted-foreground">{label}</dt>
+              <dd className="text-right wrap-anywhere">{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
   );
-}
-
-export function StatGrid({ children }: { children: ReactNode }) {
-  return <dl className="grid grid-cols-2 gap-3 @2xl:grid-cols-4">{children}</dl>;
 }
 
 export function History({ events, now, name }: { events: EventView[]; now: number; name?: (ct: number) => string }) {

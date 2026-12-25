@@ -5,27 +5,40 @@ the actions listed there.
 
 ## Layout
 
-A split view. The container list is always on the left. The right pane shows
-the host overview at `/`, or one container at `/ct/:id`.
+A glass sidebar on the left and one page at a time on the right.
 
-Below 54rem (the `split` breakpoint in `index.css`, 864px) it is one column:
-the overview with the 5 latest events, then the list. A container's page
-replaces both and has a "← Containers" link. Nothing scrolls sideways except
-long log lines inside the log box.
+| URL | Page |
+|---|---|
+| `/` | All containers in groups, with host usage and the 5 latest events next to them |
+| `/updates` | Containers with something to do, and those that couldn't be checked |
+| `/activity` | The latest events |
+| `/host` | Host usage and details |
+| `/ct/:id` | One container. `/images`, `/updates` and `/power` after it open that tab |
+
+The sidebar lists every container in ID order, so nothing moves when a state
+changes. A colored dot marks one with something to do or a running job.
+
+Below 51.25rem (820px, the `split` breakpoint in `index.css`) the sidebar is a
+drawer behind the menu button in the top bar. Nothing scrolls sideways except
+long log lines inside the log box, and the tabs on very narrow screens.
+
+`App.tsx` loads the data and owns the dialogs. A view gets both as `ViewProps`
+(`components/view.ts`) and only shows them.
 
 | Path | What |
 |---|---|
-| `App.tsx` | Session, sign-in, the split view |
+| `App.tsx` | Session, sign-in, data and dialogs |
+| `components/console/` | The view people see: sidebar, pages, and a container's page |
+| `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
 | `hooks/use-atlas.ts` | All server state and actions |
 | `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
-| `lib/route.ts` | What each URL path means |
+| `lib/route.ts`, `components/route-link.tsx` | What each URL path means, and links to them |
 | `lib/view.ts`, `hooks/use-view.ts` | Which view this browser shows, `console` or `map`. No screen uses it yet |
 | `lib/status.ts` | What each CT's pill and callout say, which actions are offered, and which group it's in |
 | `lib/ct-icon.ts` | Matches an icon to a CT by its images, then its name |
 | `lib/steps.ts` | Turns the job log into steps |
-| `components/ct-pane.tsx` | A container's page. Only puts the parts from `components/ct/` in order |
 | `components/ct/` | The parts of a container's page: callout, power, usage, images, job, history, facts |
-| `components/usage-bars.tsx` | Usage bars with the percentage and amount |
+| `components/usage-bars.tsx`, `host-usage.tsx` | Usage bars with the percentage and amount |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
@@ -51,13 +64,14 @@ decides, and the dialog shows its reason if it refuses.
 
 ## A container's page
 
-The callout at the top says what state the CT is in and why, and has the buttons
-for it: Update, Roll back or Keep. The words come from `ctSummary` in
-`lib/status.ts`. A failed power action shows above it until it's dismissed. The
-overview uses the same callout for every open restore point.
+The Overview and Updates tabs start with a callout. It says what state the CT is
+in and why, and has the buttons for it: Update, Roll back or Keep. The words come
+from `ctSummary` in `lib/status.ts`.
 
-A running job shows right under the callout. A finished one moves below the
-images. Values Atlas can't read show as "–".
+The steps of a running job show on both tabs, and those of the last job on the
+Updates tab. Values Atlas can't read show as "–". A failed power action shows
+above every page until it's dismissed, because it can fail after you left the
+container's page.
 
 Each part in `components/ct/` takes the CT, the state from `use-atlas.ts` and
 `onAction`, which opens the confirm dialog. A part never calls the API to change

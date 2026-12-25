@@ -12,9 +12,12 @@ function subscribe(fn: () => void) {
   };
 }
 
-export function navigate(path: string) {
+/** Opens a page at its top. `keepScroll` is for parts of a page, such as tabs. */
+export function navigate(path: string, { keepScroll = false } = {}) {
   if (path === location.pathname) return;
   history.pushState(null, "", path);
+  // Not on Back: the browser returns to the old place itself.
+  if (!keepScroll) window.scrollTo(0, 0);
   for (const fn of listeners) fn();
 }
 

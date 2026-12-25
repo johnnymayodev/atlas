@@ -117,6 +117,13 @@ export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; t
 /** atlas-ctl's messages start in lower case and have no full stop. */
 const sentence = (text: string) => `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 
+/** What the Updates page lists: CTs with something to do, and CTs a registry didn't answer for. */
+export function updateLists(cts: CtView[]) {
+  const pending = cts.filter((c) => canOfferUpdate(c) || decision(c) || isActive(c.managed?.job));
+  const unchecked = cts.filter((c) => !pending.includes(c) && c.managed?.images.some((i) => i.status === "unknown"));
+  return { pending, unchecked };
+}
+
 /** Where a CT belongs in a list, in the order the groups are shown. */
 export const CT_GROUPS = [
   { id: "attention", label: "Needs you" },

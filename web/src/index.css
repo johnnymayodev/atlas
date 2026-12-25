@@ -84,8 +84,8 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-ring: var(--ring);
-  /* Below this the split view is one column (docs/web-ui.md). */
-  --breakpoint-split: 54rem;
+  /* Below this the sidebar is a drawer (docs/web-ui.md). console.tsx uses it too. */
+  --breakpoint-split: 51.25rem;
   --radius-sm: calc(var(--radius) - 0.625rem);
   --radius-md: calc(var(--radius) - 0.25rem);
   --radius-lg: var(--radius);
@@ -137,6 +137,15 @@
       --glass-body: var(--card);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
+    }
+  }
+  /* The light behind the clear glass: beside the sidebar, or behind the phone's top bar. */
+  .console-light {
+    background: radial-gradient(ellipse 70% 6rem at 30% 0, var(--light-1), transparent);
+    @variant split {
+      background:
+        radial-gradient(circle 17rem at 1.25rem 5.5rem, var(--light-1) 45%, transparent),
+        radial-gradient(ellipse 12rem 18rem at 0 74%, var(--light-2) 40%, transparent);
     }
   }
 }

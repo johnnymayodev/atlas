@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { PowerAction } from "@/lib/api";
 import { isActive } from "@/lib/status";
+import { cn } from "@/lib/utils";
 import type { CtProps } from "./types";
 
 const DOING: Record<PowerAction, string> = {
@@ -12,10 +13,10 @@ const DOING: Record<PowerAction, string> = {
   reboot: "Rebooting…",
 };
 
-/** The power buttons. When Proxmox can't be read, says so instead. */
+/** The power buttons, or why there are none. */
 export function CtPower({ ct, atlas, onAction }: CtProps) {
   const power = atlas.power[ct.id];
-  if (ct.self) return null; // CtCallout says why
+  if (ct.self) return <Hint>Atlas runs here, so it can't turn itself off. Use the Proxmox UI.</Hint>;
   if (ct.status === null) return <Hint>Power needs Proxmox, and Atlas can't read it right now.</Hint>;
   if (power && !power.error) {
     return (
@@ -32,6 +33,7 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
   );
   return (
     <div className="flex flex-wrap gap-2">
+      {busy && <Hint className="w-full">Power is locked until the {ct.managed?.job?.kind} finishes.</Hint>}
       {ct.status === "running" ? (
         <>
           {button("reboot", <><RotateCw aria-hidden className="size-4" />Reboot</>)}
@@ -45,4 +47,6 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
   );
 }
 
-const Hint = ({ children }: { children: ReactNode }) => <p className="max-w-prose text-sm text-muted-foreground">{children}</p>;
+const Hint = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <p className={cn("max-w-prose text-sm text-muted-foreground", className)}>{children}</p>
+);

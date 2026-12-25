@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CtView, Job } from "../../../server/src/api-types";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { blockedReason, canOfferUpdate, ctGroup, ctStatus, ctSummary, decision, groupCts } from "./status";
+import { blockedReason, canOfferUpdate, ctGroup, ctStatus, ctSummary, decision, groupCts, updateLists } from "./status";
 import { jobSteps } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -153,6 +153,23 @@ describe("CT summary", () => {
     expect(ctSummary(ct(null), null)).toMatchObject({ title: "Not checked yet" });
     expect(ctSummary(ct(null, { self: true }), null).title).toBe("This app");
   });
+});
+
+test("the Updates page lists what waits for someone, runs, or couldn't be checked", () => {
+  const unknown = { ...ct({}).managed!.images[0]!, status: "unknown" as const };
+  const cts = [
+    ct({}, { id: 201 }),
+    ct(null, { id: 202 }),
+    ct({ updates: 1 }, { id: 203 }),
+    ct({ updates: 1 }, { id: 204, status: "stopped" }),
+    ct({ restore, job: job("healthy") }, { id: 205 }),
+    ct({ job: job("running") }, { id: 206 }),
+    ct({ images: [unknown] }, { id: 207 }),
+    ct({ updates: 1, images: [unknown] }, { id: 208 }),
+  ];
+  const { pending, unchecked } = updateLists(cts);
+  expect(pending.map((c) => c.id)).toEqual([203, 204, 205, 206, 208]);
+  expect(unchecked.map((c) => c.id)).toEqual([207]);
 });
 
 describe("CT groups", () => {

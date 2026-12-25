@@ -96,7 +96,7 @@ function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) 
         ))}
       </ol>
       <details open={active || undefined} className="group">
-        <summary className="cursor-pointer text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="cursor-pointer rounded-sm text-sm max-split:py-3 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
           Log
         </summary>
         {logError ? <Notice tone="warn" className="mt-2">{logError}</Notice> : <LogView text={log} />}
