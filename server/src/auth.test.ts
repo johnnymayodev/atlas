@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { loadConfig } from "./config";
 import { openDb } from "./db/client";
 import { sessions } from "./db/schema";
 import { type HashIo, runHashPassword } from "./hash-password";
-import { httpRedirect, startServer } from "./server";
+import { httpRedirect, IDLE_TIMEOUT_S, startServer } from "./server";
 
 const PASSWORD = "correct horse battery";
 let HASH: string;
@@ -394,6 +394,20 @@ describe("HTTPS server", () => {
       expect(s.http.port).toBe(18081);
     } finally {
       s.http.stop(true);
+    }
+  });
+
+  test("gives slow requests longer than atlas-ctl may take, with and without TLS", () => {
+    expect(IDLE_TIMEOUT_S).toBeGreaterThan(120);
+    const serve = spyOn(Bun, "serve").mockImplementation((() => ({})) as never);
+    try {
+      const app = createApp(loadConfig({}), openDb(":memory:"));
+      startServer(loadConfig({ ATLAS_TLS_CERT: join(dir, "missing.pem") }), app);
+      startServer(loadConfig({ ATLAS_TLS_CERT: join(dir, "cert.pem"), ATLAS_TLS_KEY: join(dir, "key.pem") }), app);
+      const appServers = serve.mock.calls.map(([o]) => o).filter((o) => o.fetch === app.fetch);
+      expect(appServers.map((o) => (o as { idleTimeout?: number }).idleTimeout)).toEqual([IDLE_TIMEOUT_S, IDLE_TIMEOUT_S]);
+    } finally {
+      serve.mockRestore();
     }
   });
 });
