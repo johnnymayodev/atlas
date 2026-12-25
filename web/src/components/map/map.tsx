@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppNotices } from "@/components/app-notices";
 import { CheckButton } from "@/components/check-updates";
 import { RouteLink } from "@/components/route-link";
@@ -58,6 +58,18 @@ export default function MapView(props: ViewProps) {
   // On phones the panel covers most of the page, so it takes over.
   const covered = !wide && panel !== null;
 
+  // The map keeps clear of the notices, so they never hide a container.
+  const notices = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    const el = notices.current!;
+    const measure = () => setTop(el.offsetHeight && el.getBoundingClientRect().bottom);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const nodes = cts.map((ct) => (
     <CtNode key={ct.id} ct={ct} open={panel === ct.id} rect={wide ? layout.nodes.find((n) => n.id === ct.id) : undefined} />
   ));
@@ -83,13 +95,15 @@ export default function MapView(props: ViewProps) {
       </Glass>
       <main id="main" tabIndex={-1} inert={covered} className="outline-none max-split:px-3.5 max-split:pt-5 max-split:pb-10">
         <h1 className="sr-only">Containers</h1>
-        <AppNotices
-          overview={overview}
-          atlas={atlas}
-          className="max-split:mb-5 glass glass-thick rounded-2xl p-3 split:fixed split:top-22 split:left-5 split:z-20 split:max-h-[50dvh] split:w-100 split:overflow-y-auto"
-        />
+        <div ref={notices} className="split:fixed split:top-22 split:left-5 split:z-20 split:w-100">
+          <AppNotices
+            overview={overview}
+            atlas={atlas}
+            className="max-split:mb-5 glass glass-thick rounded-2xl p-3 split:max-h-[50dvh] split:overflow-y-auto"
+          />
+        </div>
         {wide ? (
-          <MapCanvas layout={layout} selected={selected}>
+          <MapCanvas layout={layout} top={top} selected={selected}>
             <Wires layout={layout} cts={cts} />
             <HostNode overview={overview} open={panel === "host"} rect={layout.host} />
             <ul>{nodes}</ul>

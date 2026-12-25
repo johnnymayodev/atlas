@@ -24,8 +24,10 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
  * buttons. Until someone does, it keeps the whole map in view. It fills the
  * window, so pointer positions need no offset.
  */
-export function MapCanvas({ layout, selected, children }: {
+export function MapCanvas({ layout, top, selected, children }: {
   layout: MapLayout;
+  /** Where the notices below the toolbar end, or 0 without any. */
+  top: number;
   /** The node whose panel is open. It stays in view next to the panel. */
   selected: Rect | null;
   children: ReactNode;
@@ -39,6 +41,7 @@ export function MapCanvas({ layout, selected, children }: {
   const placed = useRef(false);
   const fitted = useRef(true);
   const right = PAD.right + (selected ? PANEL : 0);
+  const free = { ...PAD, top: Math.max(PAD.top, top && top + 16) };
 
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -51,15 +54,14 @@ export function MapCanvas({ layout, selected, children }: {
 
   useLayoutEffect(() => {
     if (!size) return;
-    const pad = { ...PAD, right };
     const animate = placed.current;
     placed.current = true;
     setState((s) => {
       // The panel moves the map, but doesn't shrink it, so the names stay readable.
-      const cam = fitted.current ? fit(layout, size, PAD) : s.cam;
-      return { cam: selected ? reveal(cam, selected, size, pad) : cam, glide: animate };
+      const cam = fitted.current ? fit(layout, size, free) : s.cam;
+      return { cam: selected ? reveal(cam, selected, size, { ...free, right }) : cam, glide: animate };
     });
-  }, [layout, size, right, selected]);
+  }, [layout, size, free.top, right, selected]);
 
   const move = (change: (cam: Camera) => Camera, smooth = false) => {
     fitted.current = false;
@@ -118,16 +120,16 @@ export function MapCanvas({ layout, selected, children }: {
     const key = e.target.closest<HTMLElement>("[data-node]")?.dataset.node;
     const node = key === "host" ? layout.host : layout.nodes.find((n) => String(n.id) === key);
     if (!node || !size || !e.target.matches(":focus-visible")) return;
-    const next = reveal(cam, node, size, { ...PAD, right });
+    const next = reveal(cam, node, size, { ...free, right });
     if (next.x !== cam.x || next.y !== cam.y) move(() => next, true);
   };
 
   const zoom = (factor: number) =>
-    size && move((c) => zoomAt(c, factor, (PAD.left + size.w - right) / 2, (PAD.top + size.h - PAD.bottom) / 2), true);
+    size && move((c) => zoomAt(c, factor, (PAD.left + size.w - right) / 2, (free.top + size.h - PAD.bottom) / 2), true);
   const fitAll = () => {
     if (!size) return;
     fitted.current = !selected;
-    setState({ cam: fit(layout, size, { ...PAD, right }), glide: true });
+    setState({ cam: fit(layout, size, { ...free, right }), glide: true });
   };
 
   return (
