@@ -6,8 +6,8 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
     <input
       data-slot="input"
       className={cn(
-        // 16px on phones, so iOS doesn't zoom in on focus.
-        "h-10 w-full rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm",
+        // 16px and 44px high on phones, so iOS doesn't zoom in on focus.
+        "h-11 w-full rounded-full border border-transparent bg-fill px-4 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive split:h-10 split:text-sm",
         className,
       )}
       {...props}

@@ -139,7 +139,7 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
                     className="font-mono text-xs"
                     required
                   />
-                  <Button type="submit" size="sm" variant="outline" disabled={savingManual}>
+                  <Button type="submit" size="sm" variant="secondary" disabled={savingManual}>
                     {savingManual ? "Saving…" : "Save"}
                   </Button>
                 </div>
@@ -156,7 +156,7 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
         )}
 
         <div className="mt-5 flex justify-end">
-          <Button variant={connected ? "default" : "outline"} onClick={onClose}>
+          <Button variant={connected ? "default" : "secondary"} onClick={onClose}>
             {connected ? "Done" : "Close"}
           </Button>
         </div>

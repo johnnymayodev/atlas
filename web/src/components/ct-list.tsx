@@ -37,7 +37,7 @@ export function CtList({ cts, selected, onUpdate }: {
           key={ct.id}
           className={cn(
             "relative flex items-center gap-3 px-4 py-2.5 hover:bg-muted",
-            ct.id === selected && "bg-muted shadow-[inset_3px_0_0_var(--primary)]",
+            ct.id === selected && "bg-muted shadow-[inset_3px_0_0_var(--info)]",
           )}
         >
           <StateDot state={ct.status} />
@@ -57,7 +57,7 @@ export function CtList({ cts, selected, onUpdate }: {
           </div>
           <StatusPill status={ctStatus(ct)} />
           {canOfferUpdate(ct) && !blockedReason(ct) && (
-            <Button size="sm" variant="outline" className="relative z-10" onClick={() => onUpdate(ct.id)} aria-label={`Update ${ctName(ct)}`}>
+            <Button size="sm" variant="secondary" className="relative z-10" onClick={() => onUpdate(ct.id)} aria-label={`Update ${ctName(ct)}`}>
               Update
             </Button>
           )}

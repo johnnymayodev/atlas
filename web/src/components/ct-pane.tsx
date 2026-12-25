@@ -60,7 +60,7 @@ export function CtPane({ ct, atlas, now, onAction }: {
           tone="bad"
           role="alert"
           actions={
-            <Button size="sm" variant="outline" onClick={() => atlas.dismissPowerError(ct.id)}>
+            <Button size="sm" variant="secondary" onClick={() => atlas.dismissPowerError(ct.id)}>
               Dismiss
             </Button>
           }
@@ -144,7 +144,7 @@ function PowerButtons({ ct, atlas, onAction }: { ct: CtView; atlas: Atlas; onAct
     );
   }
   const busy = isActive(ct.managed?.job);
-  const button = (action: PowerAction, label: string, variant: "outline" | "destructive" | "default" = "outline") => (
+  const button = (action: PowerAction, label: string, variant: "secondary" | "destructive" | "default" = "secondary") => (
     <Button size="sm" variant={variant} disabled={busy} onClick={() => onAction({ kind: "power", id: ct.id, action })}>
       {label}
     </Button>

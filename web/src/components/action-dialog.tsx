@@ -61,7 +61,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
         {spec.outage && (
-          <label className="mt-4 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm">
+          <label className="mt-4 flex items-start gap-3 rounded-lg bg-destructive/15 px-4 py-3 text-sm">
             <input
               type="checkbox"
               checked={accepted}
@@ -78,7 +78,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
           </Notice>
         )}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" disabled={pending} onClick={onClose}>
+          <Button variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
           <Button

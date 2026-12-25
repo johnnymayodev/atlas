@@ -73,11 +73,11 @@ export function RestoreNotice({ ct, now, onAction }: { ct: CtView; now: number; 
       tone={d.tone}
       actions={
         <>
-          <Button size="sm" variant={d.tone === "info" ? "default" : "outline"} onClick={() => onAction({ kind: "keep", id: ct.id })}>
+          <Button size="sm" variant={d.tone === "info" ? "default" : "secondary"} onClick={() => onAction({ kind: "keep", id: ct.id })}>
             {d.keepLabel}
           </Button>
           {d.rollback && (
-            <Button size="sm" variant={d.tone === "bad" ? "default" : "outline"} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
+            <Button size="sm" variant={d.tone === "bad" ? "default" : "secondary"} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
               Roll back
             </Button>
           )}

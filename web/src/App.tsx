@@ -32,7 +32,7 @@ export function App() {
   if (error) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center p-4">
-        <Notice tone="bad" role="alert" actions={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>
+        <Notice tone="bad" role="alert" actions={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>
           {error}
         </Notice>
       </main>
@@ -89,11 +89,11 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             Atlas
           </RouteLink>
           {overview.dockerUpdatesEnabled ? (
-            <Button variant="outline" size="sm" className="ml-auto" disabled={atlas.checking} onClick={atlas.check}>
+            <Button variant="secondary" size="sm" className="ml-auto" disabled={atlas.checking} onClick={atlas.check}>
               {atlas.checking ? "Checking…" : "Check now"}
             </Button>
           ) : (
-            <Button variant="outline" size="sm" className="ml-auto" onClick={() => setPairOpen(true)}>
+            <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setPairOpen(true)}>
               Enable updates
             </Button>
           )}
@@ -122,7 +122,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             <Notice
               tone="bad"
               role="alert"
-              actions={<Button size="sm" variant="outline" onClick={atlas.dismissCheckError}>Dismiss</Button>}
+              actions={<Button size="sm" variant="secondary" onClick={atlas.dismissCheckError}>Dismiss</Button>}
             >
               The check for updates failed: {atlas.checkError}
             </Notice>

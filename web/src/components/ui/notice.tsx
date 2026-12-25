@@ -3,11 +3,11 @@ import type { Tone } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const TONES: Record<Tone, string> = {
-  ok: "border-success/30 bg-success/10",
-  warn: "border-warning/30 bg-warning/10",
-  bad: "border-destructive/30 bg-destructive/10",
-  info: "border-primary/30 bg-primary/10",
-  idle: "bg-muted",
+  ok: "bg-success/15",
+  warn: "bg-warning/15",
+  bad: "bg-destructive/15",
+  info: "bg-info/15",
+  idle: "bg-fill",
 };
 
 /** A message box. `actions` sit at the end, or below the text when it's narrow. */
@@ -21,7 +21,7 @@ export function Notice({ tone, children, actions, className, role }: {
   return (
     <div
       role={role}
-      className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-3 text-sm", TONES[tone], className)}
+      className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-5 py-4 text-sm", TONES[tone], className)}
     >
       <div className="min-w-0 flex-1 basis-60 wrap-anywhere">{children}</div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

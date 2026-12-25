@@ -2,16 +2,18 @@ import type { Status } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const TONES: Record<Status["tone"], string> = {
-  ok: "bg-success/10 text-success",
-  warn: "bg-warning/10 text-warning",
-  bad: "bg-destructive/10 text-destructive",
-  info: "bg-primary/10 text-primary",
-  idle: "bg-muted text-muted-foreground",
+  ok: "bg-success",
+  warn: "bg-warning",
+  bad: "bg-destructive",
+  info: "bg-info",
+  idle: "border-2 border-muted-foreground",
 };
 
+/** A colored dot and the state in words. The text keeps the normal color, so it reads on glass too. */
 export function StatusPill({ status }: { status: Status }) {
   return (
-    <span className={cn("inline-flex rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", TONES[status.tone])}>
+    <span className="inline-flex items-center gap-2 text-sm font-medium whitespace-nowrap">
+      <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", TONES[status.tone])} />
       {status.text}
     </span>
   );

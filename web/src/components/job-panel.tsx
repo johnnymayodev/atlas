@@ -74,7 +74,7 @@ export function JobPanel({ id, job, error }: { id: number; job: Job; error?: str
               className={cn(
                 "size-2.5 shrink-0 rounded-full border-2",
                 s.state === "done" && "border-success bg-success",
-                s.state === "running" && "border-primary",
+                s.state === "running" && "border-info",
                 s.state === "failed" && "border-destructive bg-destructive",
               )}
             />

@@ -28,7 +28,7 @@ export function OverviewPane({ overview, now, onAction, onEnableUpdates }: {
         <Notice
           tone="info"
           actions={
-            <Button size="sm" variant="outline" onClick={onEnableUpdates}>
+            <Button size="sm" variant="secondary" onClick={onEnableUpdates}>
               Enable Docker updates
             </Button>
           }

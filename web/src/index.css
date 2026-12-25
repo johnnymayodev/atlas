@@ -1,60 +1,142 @@
 @import "tailwindcss";
+@import "@fontsource-variable/instrument-sans";
 
 /* Follows the system color scheme. Dark mode is true black with white text. */
 :root {
-  --background: #f6f7f9;
-  --foreground: #0d1117;
-  --card: #ffffff;
-  --muted: #eef0f3;
-  --muted-foreground: #5b6472;
-  --border: #e1e4e8;
-  --primary: #2456d6;
+  --background: #ffffff;
+  --foreground: #0b0d12;
+  --card: #f4f5f8;
+  --muted: #eceef2;
+  --muted-foreground: #4b5260;
+  --border: #dfe2e8;
+  /* See-through, so it works on the page and on glass. */
+  --fill: #0b0d1212;
+  --fill-strong: #0b0d1220;
+  /* Buttons are black on white, or white on black. Color is for state only. */
+  --primary: #0b0d12;
   --primary-foreground: #ffffff;
-  --destructive: #c22c2c;
-  --success: #18794e;
-  --warning: #a35200;
-  --ring: #2456d6;
-  --radius: 0.625rem;
+  --info: #1658d8;
+  --success: #0f7a46;
+  --warning: #9a5200;
+  --destructive: #b01c27;
+  --ring: #1658d8;
+  --radius: 1.25rem;
+
+  /* Glass, from most to least see-through. contrast.test.ts checks them. */
+  --glass-clear: #ffffff8c;
+  --glass: #ffffffb8;
+  --glass-thick: #fbfcfff0;
+  --glass-muted-foreground: #3b414d;
+  --glass-rim: #ffffff;
+  --glass-edge: #0b0d121c;
+  --glass-glow: #ffffff70;
+  --glass-shadow: #1a2a4a2e;
+  /* The warm light behind the clear glass of the sidebar. */
+  --light-1: #ff9a3d;
+  --light-2: #ffc46b;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #000000;
     --foreground: #ffffff;
-    --card: #0c0c0d;
-    --muted: #161618;
-    --muted-foreground: #a1a1aa;
-    --border: #232326;
-    --primary: #5b8cff;
+    --card: #0f1116;
+    --muted: #191c23;
+    --muted-foreground: #a9aeb9;
+    --border: #262a33;
+    --fill: #ffffff1c;
+    --fill-strong: #ffffff30;
+    --primary: #ffffff;
     --primary-foreground: #000000;
-    --destructive: #ff6b6b;
-    --success: #3ddc84;
-    --warning: #ffb020;
-    --ring: #5b8cff;
+    --info: #7db0ff;
+    --success: #45dd8b;
+    --warning: #ffb73d;
+    --destructive: #ff7a7f;
+    --ring: #7db0ff;
+
+    --glass-clear: #181b2490;
+    --glass: #14161db8;
+    --glass-thick: #11131af0;
+    --glass-muted-foreground: #d5d8df;
+    --glass-rim: #ffffffa0;
+    --glass-edge: #ffffff24;
+    --glass-glow: #ffffff12;
+    --glass-shadow: #00000099;
+    --light-1: #d95a06;
+    --light-2: #a82f0a;
   }
 }
 
 @theme inline {
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-border: var(--border);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-info: var(--info);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-ring: var(--ring);
   /* Below this the split view is one column (docs/web-ui.md). */
   --breakpoint-split: 54rem;
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 0.625rem);
+  --radius-md: calc(var(--radius) - 0.25rem);
   --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 0.375rem);
+  --radius-2xl: calc(var(--radius) + 0.875rem);
 }
 
 @layer base {
   * { @apply border-border; }
-  body { @apply bg-background text-foreground antialiased; }
+  body { @apply bg-background font-sans text-foreground antialiased; }
+}
+
+/*
+ * Glass is only for things that float over the page. Use it through
+ * components/ui/glass.tsx. Utilities win over these, so an element can still
+ * be fixed or sticky.
+ */
+@layer components {
+  .glass {
+    --glass-body: var(--glass);
+    --muted-foreground: var(--glass-muted-foreground);
+    position: relative;
+    background: var(--glass-body);
+    /* lib/lens.ts sets --lens where the browser can bend the backdrop. */
+    -webkit-backdrop-filter: blur(16px) saturate(1.8);
+    backdrop-filter: var(--lens, blur(16px)) saturate(1.8);
+    box-shadow: 0 10px 34px var(--glass-shadow), inset 0 0 14px var(--glass-glow);
+  }
+  .glass-clear { --glass-body: var(--glass-clear); }
+  .glass-thick {
+    --glass-body: var(--glass-thick);
+    -webkit-backdrop-filter: blur(30px) saturate(1.8);
+    backdrop-filter: blur(30px) saturate(1.8);
+  }
+  /* The lit rim: a gradient that shows only in a thin ring at the edge. */
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 1.2px;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(155deg, var(--glass-rim), var(--glass-edge) 32%, var(--glass-edge) 66%, var(--glass-rim));
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .glass {
+      --glass-body: var(--card);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
 }

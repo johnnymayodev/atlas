@@ -23,7 +23,8 @@ long log lines inside the log box.
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
-| `components/ui/` | shadcn-style parts on Base UI |
+| `components/ui/` | shadcn-style parts on Base UI, and the glass surface |
+| `lib/lens.ts`, `lib/lens-map.ts` | The bent rim of the glass |
 
 ## Status pills
 
@@ -72,6 +73,26 @@ from docker's output. If you change those lines in `host/atlas-ctl`, update
 
 Follows the system color scheme. Dark is true black with white text. No
 looping animations: a running job shows a static marker and the elapsed time.
+
+Buttons are black or white. Color is only for state: a dot with the state in
+words, or the tint of a notice. The font is Instrument Sans, built into the web
+assets, so the page loads nothing from outside.
+
+Glass is only for things that float over the page, such as dialogs. Lists and
+page content stay flat. `components/ui/glass.tsx` has three kinds:
+
+| Kind | Use |
+|---|---|
+| `clear` | Over a backdrop the app draws itself, never over scrolling content |
+| `regular` | Bars the page scrolls under |
+| `thick` | Panels and dialogs with a lot to read |
+
+`lens` also bends the backdrop at the rim (`lib/lens.ts`). That works in
+Chromium only. Other browsers show a plain blur, and people who ask their system
+for less transparency get a solid surface.
+
+The colors are tokens in `index.css`. `lib/contrast.test.ts` reads them and
+fails when text on the page or on any glass drops below 4.5:1, even without blur.
 
 ## Working on it without the server
 
