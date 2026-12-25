@@ -51,6 +51,8 @@ long log lines inside the log box, and the tabs on very narrow screens.
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
 | `components/start-screen.tsx` | The card of sign-in and of errors without a page, and the loading text |
+| `components/view-switch.tsx`, `check-updates.tsx`, `sign-out.tsx` | Controls both views have |
+| `components/view-error.tsx` | Offers the console when the map can't be shown |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/ui/` | shadcn-style parts on Base UI, and the glass surface |
 | `lib/lens.ts`, `lib/lens-map.ts` | The bent rim of the glass |
@@ -67,7 +69,7 @@ off, and thick while a job runs. A node also shows how long its job has been
 running and how full its disk is. The steps are in the panel.
 
 - Drag or scroll to move, Ctrl + scroll or pinch to zoom, **Fit** to see it all.
-  Until someone moves it, the map fits itself to the window.
+  Until someone moves it, the map fits itself to the window, below any notice.
 - Nodes are links. Tab goes through them in ID order and brings each into view.
 - `/ct/:id`, `/host` and `/activity` open a panel over the map. Escape closes it.
   On phones the map is a list under the host, and the panel a sheet from below.
@@ -187,6 +189,9 @@ fails when text on the page or on any glass drops below 4.5:1, even without blur
   finish pairing, paste any `SHA256:` fingerprint of 43 characters.
 - `ATLAS_STUB_CTS=40` makes a large host, and `0` an empty one.
 - `ATLAS_STUB_STEP_MS=500` makes jobs run faster.
+
+To see the production build with the same data, run `bun run build` and then
+`NODE_ENV=production bun scripts/dev-stub.ts`. It serves both on port 8080.
 
 Vite's `/api` proxy keeps the browser's `Host` header (`changeOrigin: false`).
 Without that the same-origin check refuses every POST in development.

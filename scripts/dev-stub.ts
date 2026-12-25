@@ -279,11 +279,13 @@ const registry = (): RegistryClient => ({
 // ATLAS_STUB=new: no password yet, and no host paired. Pairing makes an SSH key,
 // so it gets a folder of its own, away from the data of `bun run dev`.
 const isNew = process.env.ATLAS_STUB === "new";
-const config = loadConfig(
-  isNew
+const config = loadConfig({
+  // "production" serves the built web app from web/dist.
+  NODE_ENV: process.env.NODE_ENV,
+  ...(isNew
     ? { ATLAS_DATA_DIR: join(process.cwd(), ".data", "stub") }
-    : { ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) },
-);
+    : { ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) }),
+});
 const db = openDb(":memory:");
 const services: Services = {
   power,
