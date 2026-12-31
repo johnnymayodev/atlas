@@ -1,8 +1,9 @@
 # /etc/atlas/cts.conf: the CTs atlas-ctl may touch, and how to update each.
 # Root-owned, mode 644. Atlas can't change this file; only you can.
 #
-# Replace the example sections at the end with your own CTs. Leave out the CT
-# Atlas runs in.
+# Replace the example sections at the end with your own CTs. The CT Atlas runs
+# in can be one of them, so Atlas can update itself. Give that one
+# auto_rollback = yes.
 #
 # Format: one [<CT id>] section per CT, then "key = value" lines. "#" starts a
 # comment. A CT that isn't listed here is refused by every verb. An unknown
@@ -25,6 +26,11 @@
 #                   container that runs <image> is replaced [none]
 #   quiesce         yes | no: docker compose stop before the restore point,
 #                   start after it. compose only. Safer for databases [no]
+#   auto_rollback   yes | no: go back to the restore point when the update
+#                   fails, without asking. For Atlas's own CT, where the Roll
+#                   back button is gone if Atlas doesn't start. Everything
+#                   written in the CT since the restore point is lost. Not with
+#                   quiesce = yes [no]
 #   min_free_gib    free GiB needed on the CT's / before an update [2]
 #   health_timeout  seconds to wait for every container to be running and
 #                   healthy [180]
@@ -59,3 +65,9 @@ recipe = script
 image = grafana/grafana:latest
 container = grafana
 script = /root/grafana.sh
+
+[204]
+# Atlas itself
+recipe = compose
+dir = /opt/atlas
+auto_rollback = yes

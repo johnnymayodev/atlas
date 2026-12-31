@@ -44,7 +44,7 @@ const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] })
         <div className="min-w-0 flex-1 basis-60">
           <p className="flex flex-wrap items-center gap-x-3">
             <CtLink ct={ct} />
-            <StatusPill status={ctStatus({ ...ct, self: false })} />
+            <StatusPill status={ctStatus(ct)} />
           </p>
           <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, overview.lastCheck).text}</p>
           {isActive(ct.managed?.job) && (

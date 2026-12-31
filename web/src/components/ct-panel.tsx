@@ -10,13 +10,14 @@ import { CtPower } from "@/components/ct/ct-power";
 import { CtUsage } from "@/components/ct/ct-usage";
 import type { PageProps } from "@/components/page";
 import { Section } from "@/components/parts";
+import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { isDialogOpen } from "@/components/ui/dialog";
 import { ctName } from "@/lib/status";
 
 /** One container, over the page it was opened from. On phones it covers the page. */
 export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onClose: () => void }) {
-  const { overview, atlas, now, onAction } = props;
+  const { overview, atlas, now, onAction, onEnableUpdates } = props;
   const ct = overview.cts.find((c) => c.id === id);
 
   useEffect(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), [id]);
@@ -44,7 +45,12 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
   }
   return (
     <Frame key={id} icon={<CtIcon ct={ct} />} title={ctName(ct)} sub={<CtRunning ct={ct} />} onClose={onClose}>
-      <CtCallout ct={ct} atlas={atlas} now={now} onAction={onAction} />
+      {ct.self && (
+        <div className="flex flex-col gap-3 empty:hidden">
+          <SelfNotices overview={overview} atlas={atlas} />
+        </div>
+      )}
+      <CtCallout ct={ct} atlas={atlas} now={now} onAction={onAction} onEnableUpdates={onEnableUpdates} />
       {ct.managed?.job && <CtJob ct={ct} error={atlas.jobErrors[id]} />}
       <Section title="Power">
         <CtPower ct={ct} atlas={atlas} onAction={onAction} />

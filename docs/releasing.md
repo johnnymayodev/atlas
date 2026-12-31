@@ -23,8 +23,12 @@ Pushing a version tag builds the image and publishes it to
 The workflow stops before publishing if the tag isn't on `main`, if the
 typecheck, tests or web build fail, or if the built image doesn't get healthy.
 
-Installs follow the `v0` tag and change only when someone pulls there (see
-"Update Atlas" in `host-setup.md`). After a release, set `VERSION` in
+The tag is also baked into the image as `ATLAS_VERSION`, which the web app shows
+on the Host page and uses to notice that Atlas was updated.
+
+Installs follow the `v0` tag and change only when someone updates there (see
+"Update Atlas" in `host-setup.md`). If a release needs a newer `host/atlas-ctl`,
+say so in its notes: installs don't get that by themselves. After a release, set `VERSION` in
 `host-setup.md` to it.
 
 ## First release only

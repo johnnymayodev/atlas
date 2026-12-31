@@ -4,7 +4,7 @@ import { Section } from "@/components/parts";
 import { Notice } from "@/components/ui/notice";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { api, type CtView, type Job } from "@/lib/api";
+import { api, NOT_ANSWERING, type CtView, type Job } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { isActive } from "@/lib/status";
 import { jobSteps, type StepState } from "@/lib/steps";
@@ -33,11 +33,13 @@ const STEP_TEXT: Record<StepState, string> = {
 /** The running job, or else the last one: its steps and log. Nothing if there never was one. */
 export function CtJob({ ct, error }: { ct: CtView; error?: string }) {
   const job = ct.managed?.job;
-  return job ? <JobPanel key={ct.id} id={ct.id} job={job} error={isActive(job) ? error : undefined} /> : null;
+  return job ? <JobPanel key={ct.id} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
 }
 
-function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) {
+function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Job; error?: string }) {
   const active = isActive(job);
+  // Atlas's own job restarts Atlas. SelfNotices says so, so that isn't a problem to report here.
+  const problem = (e?: string | null) => (self && active && e === NOT_ANSWERING ? null : e);
   const [log, setLog] = useState("");
   const [logError, setLogError] = useState<string | null>(null);
   const now = useNow(active ? 1000 : null);
@@ -58,6 +60,8 @@ function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) 
 
   const end = active ? now / 1000 : job.finished;
   const took = job.started !== null && end !== null ? duration(end - job.started) : null;
+  // The update failed and atlas-ctl undid it, or tried to.
+  const undone = job.kind === "update" && (job.status === "rolled-back" || job.status === "rollback-failed");
   const kind = job.kind === "rollback" ? "Rollback" : "Update";
 
   return (
@@ -71,8 +75,8 @@ function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) 
         </span>
       }
     >
-      {error && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
-      {job.status === "error" && job.message && <Notice tone="bad">{job.message}</Notice>}
+      {problem(error) && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
+      {(job.status === "error" || undone) && job.message && <Notice tone="bad">{job.message}</Notice>}
       <ol className="flex flex-col gap-2 text-sm">
         {jobSteps(job, log).map((s) => (
           <li key={s.name} className="flex items-center gap-2.5">
@@ -99,7 +103,7 @@ function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) 
         <summary className="cursor-pointer rounded-sm text-sm max-split:py-3 text-muted-foreground hover:text-foreground">
           Log
         </summary>
-        {logError ? <Notice tone="warn" className="mt-2">{logError}</Notice> : <LogView text={log} />}
+        {problem(logError) ? <Notice tone="warn" className="mt-2">{logError}</Notice> : <LogView text={log} />}
       </details>
     </Section>
   );

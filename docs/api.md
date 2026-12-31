@@ -19,7 +19,7 @@ actions.
 | `GET /api/pair/setup.sh?token=…` | Serves the one-time Proxmox host setup script (token-authenticated) |
 | `GET /api/pair/atlas-ctl?token=…` | Serves the bundled `host/atlas-ctl` script (token-authenticated) |
 | `POST /api/pair/complete` | Bearer-token callback from the host setup script with `{hostKey, selfCt?}`; saves settings, activates `atlas-ctl`, and consumes the token |
-| `GET /api/overview` | Host, CTs, `dockerUpdatesEnabled`, last check time, the 20 latest events |
+| `GET /api/overview` | Atlas's `version`, host, CTs, `dockerUpdatesEnabled`, last check time, the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |
@@ -42,7 +42,7 @@ CTs in `/etc/atlas/cts.conf` that a Check now has seen. Others get 404.
   the usage of `ATLAS_PVE_STORAGE`.
 - **CTs**: every CT Proxmox lists, plus managed CTs Proxmox didn't return.
   Each has its IP (from `net0` in the CT config, cached 10 min), `self`
-  (`ATLAS_SELF_CT`: no shutdown, stop or reboot) and `outageWarning` (set for
+  (`ATLAS_SELF_CT`: no shutdown, stop or reboot; updates work if it's managed) and `outageWarning` (set for
   the CTs in `ATLAS_CRITICAL_CTS`).
 - **managed**: what atlas-ctl and the registry said at the last check: recipe,
   free disk, restore point, job, and each container's image with its status

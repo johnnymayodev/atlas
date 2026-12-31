@@ -61,7 +61,7 @@ Job statuses:
 | `up-to-date` | No new image | dropped |
 | `error` | Stopped before any container changed (preflight, restore point, pull) | dropped / none |
 | `failed` | Recreate, health check or quiesce restart failed | open |
-| `rolled-back` | Rollback finished | dropped |
+| `rolled-back` | Rollback finished, or an update with `auto_rollback` failed and was undone | dropped |
 | `rollback-failed` | Rollback failed | kept |
 | `interrupted` | Derived by `status`: the record says running (or queued for over 60 s) but no process holds the lock, e.g. after a host reboot | as left |
 
@@ -100,7 +100,10 @@ Job statuses:
 8. **Health**: every 5 s until `health_timeout` (default 180 s), every
    container in scope must be `running` and either have no healthcheck or be
    `healthy`, and the optional `probe` URL must answer 2xx/3xx. Failure ends
-   `failed`; the restore point is kept and the prune skipped.
+   `failed`; the restore point is kept and the prune skipped. With
+   `auto_rollback = yes`, a failed recreate or health check rolls back right
+   away instead, in the same job. It ends `rolled-back` (or `rollback-failed`),
+   with what went wrong as its message.
 9. **Prune**: `docker image prune -f` (dangling images only), only after a
    healthy result. The job ends `healthy`.
 10. **Keep or Roll back** (the user decides in Atlas):
@@ -112,6 +115,27 @@ Job statuses:
       --storage <its root disk's storage>`, `pct start`, then delete the archive. A failed
       restore leaves the CT stopped and the archive in place
       (`rollback-failed`).
+
+## Atlas updates itself
+
+Atlas's own CT can be in `cts.conf` like any other, and is updated by the same
+job. That works because the job runs on the Proxmox host, so it goes on while
+Atlas's container is replaced.
+
+What's different:
+
+- **`auto_rollback = yes`**, so a version that doesn't start is undone without
+  the Roll back button, which would be gone with it. It can't be combined with
+  `quiesce = yes`: the restore point would hold a stopped stack, which Docker
+  doesn't start again after a rollback.
+- **A rollback takes Atlas's database back too.** When Atlas starts, it reads
+  `status` for every managed CT, so it knows about jobs that ran since.
+- **atlas-ctl isn't updated with it.** Atlas can't replace what it's allowed to
+  run as root (see `security.md`). `host-setup.md` says when to do that by hand.
+
+The setup script writes this section when it makes a new `cts.conf` and Atlas
+runs in a CT with Compose and the published image. It never changes an existing
+`cts.conf`; it prints the lines to add.
 
 Atlas never edits `.env` or compose files and never runs `docker system
 prune`, `volume prune` or `image prune -a`. Major version moves stay manual.

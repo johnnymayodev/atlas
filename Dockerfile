@@ -20,6 +20,9 @@ COPY server/src ./server/src
 COPY drizzle ./drizzle
 COPY host/atlas-ctl ./host/atlas-ctl
 COPY --from=build /app/web/dist ./web/dist
+# The release workflow passes the tag.
+ARG ATLAS_VERSION=dev
+ENV ATLAS_VERSION=$ATLAS_VERSION
 RUN mkdir -p /data && chown bun:bun /data
 USER bun
 VOLUME /data

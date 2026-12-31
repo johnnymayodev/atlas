@@ -3,7 +3,7 @@
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { CtDetail, CtStatus, CtView, EventView, History, HistoryRange, Job, Overview } from "./api-types";
-import type { AtlasCtl, ContainerLine, CtLine } from "./atlas-ctl";
+import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "./atlas-ctl";
 import type { Db } from "./db/client";
 import { events, imageChecks, managedCts } from "./db/schema";
 import { outageWarning, type PowerAction, type PowerPolicy, type ProxmoxClient, type TaskStatus } from "./proxmox";
@@ -43,12 +43,16 @@ function resultMessage(job: Job): string {
       return "Update healthy. Restore point waiting: keep or roll back.";
     case "up-to-date":
       return "Update found no new images; restore point dropped.";
+    case "rolled-back":
+      return `Update failed and was rolled back${msg}`;
+    case "rollback-failed":
+      return `Update failed and couldn't be rolled back${msg}`;
     default:
       return `Update ${job.status}${msg}`;
   }
 }
 
-export function createOps(db: Db, services: Services, opts: { now?: () => number } = {}) {
+export function createOps(db: Db, services: Services, opts: { now?: () => number; version?: string } = {}) {
   const now = opts.now ?? Date.now;
   const ipCache = new Map<number, { ip: string | null; at: number }>();
   let checking: Promise<Overview> | null = null;
@@ -204,6 +208,23 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     return status;
   }
 
+  /**
+   * Read the jobs again when Atlas starts. An update of Atlas's own CT ends
+   * while Atlas is down, and a rollback of it puts an older database back,
+   * which is behind on every CT. One at a time, to go easy on sshd.
+   */
+  async function syncJobs() {
+    if (services.atlasCtl instanceof NotConfiguredError) return;
+    for (const { ctId } of db.select({ ctId: managedCts.ctId }).from(managedCts).all()) {
+      try {
+        await jobStatus(ctId);
+      } catch (err) {
+        // The host is away, so the rest would only time out too.
+        if (err instanceof AtlasCtlError && err.kind === "transport") throw err;
+      }
+    }
+  }
+
   async function ips(ids: number[]): Promise<Map<number, string | null>> {
     const px = services.proxmox;
     const out = new Map<number, string | null>();
@@ -318,6 +339,7 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     });
     const last = db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get();
     return {
+      version: opts.version ?? "dev",
       host,
       cts,
       proxmoxError,
@@ -384,6 +406,7 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     check,
     ctDetail,
     jobStatus,
+    syncJobs: () => inBackground(syncJobs()),
     log: (ct: number) => need(services.atlasCtl).log(ct),
     startUpdate,
     rollback,

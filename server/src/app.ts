@@ -27,7 +27,9 @@ export function createApp(
   const built = opts.services ? null : buildServices(config, db);
   const services = opts.services ?? built!;
 
-  installRoutes(app, createOps(db, services, { now: opts.now }));
+  const ops = createOps(db, services, { now: opts.now, version: config.version });
+  installRoutes(app, ops);
+  ops.syncJobs();
   installPairingRoutes(
     app,
     createPairing(config, db, () => built?.reload(), { now: opts.now, atlasCtlPath: opts.atlasCtlPath }),

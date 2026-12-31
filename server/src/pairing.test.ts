@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "./app";
 import { hashPassword, SESSION_COOKIE } from "./auth";
 import { loadConfig } from "./config";
 import { openDb } from "./db/client";
-import { ensureSshKey } from "./pairing";
+import { buildSetupScript, ensureSshKey } from "./pairing";
 import { getSetting } from "./settings";
 
 const PASSWORD = "correct horse battery";
@@ -168,5 +168,64 @@ describe("host pairing flow", () => {
     expect(getSetting(db, "ssh_host_key")).toBe(FINGERPRINT);
     const after = (await (await get("/api/overview")).json()) as { dockerUpdatesEnabled: boolean };
     expect(after.dockerUpdatesEnabled).toBe(true);
+  });
+});
+
+describe("setup script on the host", () => {
+  /** Runs the real script with every host path inside a temp folder, and stubs for the host's commands. */
+  function runSetup(name: string, rows: Record<number, string>, existingConf?: string) {
+    const root = join(dir, name);
+    const bin = join(root, "bin");
+    for (const d of [bin, "usr/local/sbin", "etc/atlas", "etc/pve/priv", "etc/ssh", "root"].map((d) => (d === bin ? d : join(root, d)))) {
+      mkdirSync(d, { recursive: true });
+    }
+    const conf = join(root, "etc/atlas/cts.conf");
+    if (existingConf !== undefined) writeFileSync(conf, existingConf);
+    for (const [id, text] of Object.entries(rows)) writeFileSync(join(root, `rows${id}`), text);
+    const stubs: Record<string, string> = {
+      id: "echo 0",
+      pct: `case $1 in list) echo "VMID Status Lock Name"; ${Object.keys(rows).map((id) => `echo "${id} running x"`).join("; ")} ;; exec) cat "${root}/rows$2" ;; esac`,
+      // The download writes atlas-ctl; the callback to Atlas succeeds.
+      curl: `while (($#)); do if [[ $1 == -o ]]; then printf '#!/bin/bash\\n' >"$2"; fi; shift; done`,
+      install: `if [[ $1 == -d ]]; then exit 0; fi; cp "\${@: -2:1}" "\${@: -1}"; chmod 755 "\${@: -1}"`,
+      "ssh-keygen": `echo "256 ${FINGERPRINT} host (ED25519)"`,
+    };
+    for (const [cmd, body] of Object.entries(stubs)) {
+      writeFileSync(join(bin, cmd), `#!/bin/bash\n${body}\n`);
+      chmodSync(join(bin, cmd), 0o755);
+    }
+    const script = buildSetupScript({ atlasOrigin: ORIGIN, token: "t", publicKey: "ssh-ed25519 AAAA" }).replace(
+      /(?<![\w}.])\/(usr\/local\/sbin|etc|root)(?=\/)/g,
+      `${root}/$1`,
+    );
+    const r = Bun.spawnSync(["bash"], { stdin: Buffer.from(script), env: { PATH: `${bin}:${process.env.PATH}` }, stderr: "pipe" });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), conf: readFileSync(conf, "utf8") };
+  }
+
+  const GITEA = "gitea/gitea:1\t/opt/gitea\n";
+  // Another app in Atlas's CT comes first, so its folder must not be taken.
+  const ATLAS = "redis:7\t/opt/cache\nghcr.io/johnnymayodev/atlas:v0\t/opt/atlas\n";
+  const SECTION = "[211]\nrecipe = compose\ndir = /opt/atlas\nauto_rollback = yes\n";
+
+  test("a new cts.conf lets Atlas update itself, and undo that alone", () => {
+    const r = runSetup("fresh", { 207: GITEA, 211: ATLAS });
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.conf).toContain("[207]\nrecipe = compose\ndir = /opt/gitea\n");
+    expect(r.conf).toEndWith(SECTION);
+    expect(r.out).not.toContain("add this to");
+  });
+
+  test("an existing cts.conf stays as it is, and the script prints what to add", () => {
+    const mine = "[207]\nrecipe = compose\ndir = /srv/mine\n";
+    const r = runSetup("existing", { 207: GITEA, 211: ATLAS }, mine);
+    expect([r.code, r.conf]).toEqual([0, mine]);
+    expect(r.out).toEndWith(SECTION);
+  });
+
+  test("nothing to add when Atlas is already in it, or isn't from the published image", () => {
+    expect(runSetup("done", { 211: ATLAS }, SECTION).out).not.toContain("update itself");
+    const own = runSetup("own", { 211: "atlas:dev\t/opt/atlas\n" });
+    expect(own.code).toBe(0);
+    expect(own.conf).not.toContain("[211]");
   });
 });

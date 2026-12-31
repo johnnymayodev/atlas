@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { CtView, Job } from "../../../server/src/api-types";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { blockedReason, canOfferUpdate, ctStatus, ctSummary, decision, updateLists } from "./status";
-import { jobSteps } from "./steps";
+import { blockedReason, canOfferUpdate, ctStatus, ctSummary, decision, selfJob, updateLists } from "./status";
+import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
 const job = (status: string, kind: Job["kind"] = "update"): Job => ({
@@ -85,6 +85,8 @@ describe("format", () => {
 describe("CT status", () => {
   test.each([
     ["This app", ct(null, { self: true })],
+    ["Update available", ct({ updates: 1 }, { self: true })],
+    ["Updating", ct({ job: job("running") }, { self: true })],
     ["Not managed", ct(null)],
     ["Up to date", ct({})],
     ["No containers seen", ct({ images: [] })],
@@ -138,7 +140,8 @@ describe("CT summary", () => {
     ["warn", "Update blocked", "Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB })],
     ["warn", "Update blocked", "Start it first", ct({ updates: 1 }, { status: "stopped" })],
     ["idle", "This app", "Atlas runs here", ct(null, { self: true })],
-    ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 }, { self: true })],
+    ["warn", "Update available", "It restarts during the update.", ct({ updates: 1 }, { self: true })],
+    ["ok", "Up to date", "No newer images", ct({}, { self: true })],
     ["idle", "Not managed", "isn't in /etc/atlas/cts.conf", ct(null)],
     ["idle", "No containers seen", "found no Docker containers", ct({ images: [] })],
     ["idle", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
@@ -172,6 +175,13 @@ test("the Updates page lists what waits for someone, runs, or couldn't be checke
   expect(unchecked.map((c) => c.id)).toEqual([207]);
 });
 
+test("only a running job of Atlas's own CT explains why Atlas is away", () => {
+  const other = ct({ job: job("running") }, { id: 201 });
+  expect(selfJob([other, ct({ job: job("running") }, { id: 211, self: true })])).toMatchObject({ id: 211, job: { kind: "update" } });
+  expect(selfJob([other, ct({ job: job("healthy") }, { id: 211, self: true })])).toBeNull();
+  expect(selfJob([other, ct(null, { id: 211, self: true })])).toBeNull();
+});
+
 describe("job steps", () => {
   const states = (kind: Job["kind"], status: string, ...lines: string[]) =>
     jobSteps({ kind, status }, lines.map((l) => (l.startsWith(">") ? l.slice(1) : `[2026-12-21 10:00:00] ${l}`)).join("\n")).map(
@@ -197,6 +207,14 @@ describe("job steps", () => {
       "failed",
       "skipped",
     ]);
+  });
+
+  test("an update that rolls itself back", () => {
+    const lines = ["taking snapshot a", "pulling images", "recreating containers", "waiting up to 180s", "update failed: not healthy", "rolling CT 211 back to snapshot a"];
+    const failed: StepState[] = ["done", "done", "done", "done", "failed", "skipped"];
+    expect(states("update", "running", ...lines)).toEqual([...failed, "running"]);
+    expect(states("update", "rolled-back", ...lines)).toEqual([...failed, "done"]);
+    expect(states("update", "rollback-failed", ...lines)).toEqual([...failed, "failed"]);
   });
 
   test("nothing new, healthy, and rollback", () => {

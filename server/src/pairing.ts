@@ -104,17 +104,25 @@ rm -f "$TMP_KEYS"
 
 echo "==> Scanning running LXC containers for Docker Compose apps"
 SELF_CT=""
+SELF_SECTION=""
 DISCOVERED=""
 FOUND=0
+dir_ok() { printf '%s' "$1" | grep -Eq '^/[A-Za-z0-9._/-]+$' && ! printf '%s' "$1" | grep -q '\\.\\.'; }
 for ct in $(pct list | awk 'NR>1 && $2=="running" {print $1}'); do
   ROWS=$(pct exec "$ct" -- sh -c 'command -v docker >/dev/null 2>&1 && docker ps --format "{{.Image}}\\t{{.Label \\"com.docker.compose.project.working_dir\\"}}" 2>/dev/null || true' 2>/dev/null || true)
   [ -n "$ROWS" ] || continue
   if printf '%s\\n' "$ROWS" | grep -Eq '(^|/)johnnymayodev/atlas(:|@|$)|^atlas(:|@|$)'; then
     SELF_CT="$ct"
+    SELF_SECTION=""
+    # So Atlas can update itself. Only the published image can be pulled.
+    DIR=$(printf '%s\\n' "$ROWS" | awk -F'\\t' '$1 ~ /(^|\\/)johnnymayodev\\/atlas(:|@|$)/ && $2 != "" {print $2; exit}')
+    if dir_ok "$DIR"; then
+      SELF_SECTION="# Atlas itself\\n[$ct]\\nrecipe = compose\\ndir = $DIR\\nauto_rollback = yes\\n"
+    fi
     continue
   fi
   DIR=$(printf '%s\\n' "$ROWS" | awk -F'\\t' '$2 != "" {print $2; exit}')
-  if [ -n "$DIR" ] && printf '%s' "$DIR" | grep -Eq '^/[A-Za-z0-9._/-]+$' && ! printf '%s' "$DIR" | grep -q '\\.\\.'; then
+  if dir_ok "$DIR"; then
     DISCOVERED="\${DISCOVERED}[$ct]\\nrecipe = compose\\ndir = $DIR\\n\\n"
     FOUND=$((FOUND + 1))
   fi
@@ -134,8 +142,9 @@ else
       printf '# Add sections like:\\n'
       printf '# [201]\\n'
       printf '# recipe = compose\\n'
-      printf '# dir = /opt/my-app\\n'
+      printf '# dir = /opt/my-app\\n\\n'
     fi
+    printf '%b' "$SELF_SECTION"
   } > /etc/atlas/cts.conf
   chmod 644 /etc/atlas/cts.conf
   echo "==> Wrote /etc/atlas/cts.conf ($FOUND Docker Compose container(s) found)"
@@ -162,6 +171,12 @@ else
   echo "Host setup succeeded, but this host could not reach \${ATLAS_URL} directly."
   echo "Paste this SSH host key fingerprint into Atlas to finish:"
   echo "  \${HOST_KEY}"
+fi
+if [ -n "$SELF_SECTION" ] && ! grep -Eq "^[[:space:]]*\\[$SELF_CT\\]" /etc/atlas/cts.conf; then
+  echo ""
+  echo "Atlas can also update itself. To allow that, add this to /etc/atlas/cts.conf:"
+  echo ""
+  printf '%b' "$SELF_SECTION"
 fi
 `;
 }

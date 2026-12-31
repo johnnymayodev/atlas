@@ -134,6 +134,7 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
                 : "Down while the containers restart."}
             </dd>
           </dl>
+          {ct.self && <Notice tone="info">Atlas runs here. This page loses its connection while Atlas restarts, and reconnects by itself.</Notice>}
           {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
@@ -159,6 +160,11 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
               ? "It stays down while the whole backup is restored, which can take minutes. Mounted host folders aren't changed."
               : "It restarts from the snapshot. The snapshot is deleted afterwards."}
           </p>
+          {ct.self && (
+            <Notice tone="info">
+              Atlas runs here, so its own settings and activity go back too. This page reconnects by itself, but you may have to sign in again.
+            </Notice>
+          )}
           {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),

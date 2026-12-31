@@ -2,6 +2,8 @@ import { join } from "node:path";
 import type { PowerPolicy } from "./proxmox";
 
 export type Config = {
+  /** The release this image was built from, e.g. `v0.5.0`. `dev` outside a release. */
+  version: string;
   /** Port the HTTP server listens on inside the container. */
   port: number;
   /** Folder for the SQLite DB, TLS files, the SSH key and the Proxmox CA. */
@@ -91,6 +93,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (selfCts.length > 1) throw new Error("ATLAS_SELF_CT must be one CT ID");
   const dataDir = env.ATLAS_DATA_DIR ?? join(process.cwd(), ".data");
   return {
+    version: env.ATLAS_VERSION || "dev",
     port,
     dataDir,
     dbPath: join(dataDir, "atlas.db"),

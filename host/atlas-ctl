@@ -160,7 +160,7 @@ check_value() {
   case $key in
     recipe) [[ $val == compose || $val == script ]] ;;
     dir | script) [[ $val =~ $RE_DIR && $val != *..* ]] ;;
-    quiesce) [[ $val == yes || $val == no ]] ;;
+    quiesce | auto_rollback) [[ $val == yes || $val == no ]] ;;
     min_free_gib) [[ $val =~ ^[0-9]{1,4}$ ]] ;;
     health_timeout) [[ $val =~ ^[1-9][0-9]{0,4}$ ]] ;;
     probe) [[ $val =~ $RE_PROBE ]] ;;
@@ -230,6 +230,11 @@ load_conf() {
     [[ -n $recipe ]] || die 3 "$CONF: [$id] has no recipe"
     if [[ $(cfg "$id" quiesce no) == yes && $recipe != compose ]]; then
       die 3 "$CONF: [$id] quiesce = yes needs recipe = compose"
+    fi
+    # The restore point would hold a stopped stack, and docker doesn't start one
+    # that was stopped on purpose. Nobody is there to start it by hand.
+    if [[ $(cfg "$id" quiesce no) == yes && $(cfg "$id" auto_rollback no) == yes ]]; then
+      die 3 "$CONF: [$id] auto_rollback = yes can't be used with quiesce = yes"
     fi
     if [[ $recipe == script ]]; then
       [[ -n $(cfg "$id" image) ]] || die 3 "$CONF: [$id] recipe = script needs image"
@@ -605,6 +610,21 @@ drop_restore_point() {
 # ---------------------------------------------------------------- jobs
 
 QUIESCED=0
+# Why an update rolls itself back, with "; " at the end. Empty in a rollback job.
+UPDATE_WHY=""
+
+# The update broke something. Atlas's own CT can't wait for someone to press
+# Roll back, because the button is in the app that didn't come up.
+update_failed() {
+  local id=$1 why=$2 kept=$3
+  if [[ $(cfg "$id" auto_rollback no) != yes ]]; then
+    finish failed "$why; $kept"
+    return 0
+  fi
+  say "update failed: $why"
+  UPDATE_WHY="$why; "
+  job_rollback "$id"
+}
 
 job_update() {
   local id=$1 recipe ids ts rc timeout
@@ -671,14 +691,14 @@ job_update() {
   say "recreating containers"
   # shellcheck disable=SC2086
   if ! recreate "$id" $ids; then
-    finish failed "recreate failed; restore point kept"
+    update_failed "$id" "recreate failed" "restore point kept"
     return 0
   fi
 
   timeout=$(cfg "$id" health_timeout 180)
   say "waiting up to ${timeout}s for containers to be healthy"
   if ! wait_healthy "$id"; then
-    finish failed "not healthy after ${timeout}s ($HEALTH_NOTE); restore point kept, prune skipped"
+    update_failed "$id" "not healthy after ${timeout}s ($HEALTH_NOTE)" "restore point kept, prune skipped"
     return 0
   fi
 
@@ -697,7 +717,7 @@ job_rollback() {
     snapshot)
       say "rolling CT $id back to snapshot $RP_REF"
       if ! pct rollback "$id" "$RP_REF" --start 1 </dev/null; then
-        finish rollback-failed "pct rollback failed; restore point kept"
+        finish rollback-failed "${UPDATE_WHY}pct rollback failed; restore point kept"
         return 0
       fi
       ;;
@@ -705,12 +725,12 @@ job_rollback() {
       say "restoring CT $id from $RP_REF"
       if [[ $(ct_state "$id") != stopped ]]; then
         if ! pct stop "$id" </dev/null; then
-          finish rollback-failed "pct stop failed; restore point kept"
+          finish rollback-failed "${UPDATE_WHY}pct stop failed; restore point kept"
           return 0
         fi
       fi
       if ! pct restore "$id" "$RP_REF" --force 1 --storage "$RP_STORAGE" </dev/null; then
-        finish rollback-failed "pct restore failed; CT left stopped, archive kept"
+        finish rollback-failed "${UPDATE_WHY}pct restore failed; CT left stopped, archive kept"
         return 0
       fi
       pct start "$id" </dev/null || say "warning: pct start failed"
@@ -718,10 +738,10 @@ job_rollback() {
   esac
   J_RES=rolled-back
   if ! drop_restore_point "$id"; then
-    finish rolled-back "rolled back, but the restore point could not be deleted; finalize to retry"
+    finish rolled-back "${UPDATE_WHY}rolled back, but the restore point could not be deleted; finalize to retry"
     return 0
   fi
-  finish rolled-back ""
+  finish rolled-back "${UPDATE_WHY%; }"
 }
 
 job_exit() {

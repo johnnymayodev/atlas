@@ -1,13 +1,16 @@
 import { StatusPill } from "@/components/status-pill";
+import { Button } from "@/components/ui/button";
 import { ago } from "@/lib/format";
 import { ctSummary, decision } from "@/lib/status";
 import { CtActions, hasActions } from "./ct-actions";
 import type { CtProps } from "./types";
 
 /** The CT's state, why it's in it, and what to do about it. */
-export function CtCallout({ ct, atlas, now, onAction }: CtProps & { now: number }) {
+export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps & { now: number; onEnableUpdates: () => void }) {
   const { tone, title, text } = ctSummary(ct, atlas.overview?.lastCheck ?? null);
   const restore = decision(ct)?.restore;
+  // Before the first check nobody knows whether it's in cts.conf.
+  const canSetUpSelf = ct.self && !ct.managed && atlas.overview?.dockerUpdatesEnabled && atlas.overview.lastCheck !== null;
   return (
     <div>
       <StatusPill status={{ tone, text: title }} className="text-sm font-semibold" />
@@ -22,6 +25,11 @@ export function CtCallout({ ct, atlas, now, onAction }: CtProps & { now: number 
         <div className="mt-3 flex flex-wrap gap-2">
           <CtActions ct={ct} onAction={onAction} />
         </div>
+      )}
+      {canSetUpSelf && (
+        <Button variant="secondary" className="mt-3" onClick={onEnableUpdates}>
+          Set up Atlas updates
+        </Button>
       )}
     </div>
   );

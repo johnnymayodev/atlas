@@ -36,6 +36,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
+| `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
@@ -78,7 +79,7 @@ and highest value.
 
 | Pill | When |
 |---|---|
-| This app | The CT in `ATLAS_SELF_CT`. No power or update buttons |
+| This app | The CT in `ATLAS_SELF_CT`, when it isn't in `cts.conf`. Otherwise it gets the pills below. It never has power buttons |
 | Not managed | Not in `/etc/atlas/cts.conf`, or not checked yet. Power still works |
 | Updating / Rolling back | A job runs. Power buttons are off |
 | Keep or roll back | The update is healthy and its restore point is still on disk |
@@ -114,6 +115,18 @@ if the action is refused. Reboot, shutdown and force stop of a CT in
 `ATLAS_CRITICAL_CTS` need a ticked box. Focus starts on that box, otherwise on
 Cancel.
 
+## When Atlas updates itself
+
+The API is gone while Atlas restarts. As long as the last known job of Atlas's
+own CT was running, the page says that it's restarting instead of showing an
+error, and keeps polling.
+
+The page itself is still the old one after that. When `version` in the overview
+differs from the first one the page saw, a notice offers to reload it.
+
+Atlas's own CT has a "Set up Atlas updates" button while it isn't in `cts.conf`.
+It opens the pairing dialog to run the setup command again.
+
 ## Quick search
 
 Opens from the menu, and with Ctrl K or Cmd K. The shortcut
@@ -121,8 +134,8 @@ does nothing while another dialog is open.
 
 It finds containers by name, ID, address or image, and pages by name. Every word
 has to match. Actions only show once something is typed, and only those the
-container allows right now: none for Atlas's own CT or a busy one, and no
-Update when it's blocked. Picking an action opens the confirm dialog.
+container allows right now: none for a busy one, no power for Atlas's own CT, and
+no Update when it's blocked. Picking an action opens the confirm dialog.
 
 `findCommands` in `lib/commands.ts` builds the list. The rules for power actions
 are in `powerActions` in `lib/status.ts`, which the panel and the table use too.
@@ -146,7 +159,8 @@ tab stays visible.
 
 The steps come from atlas-ctl's own `[YYYY-mm-dd HH:MM:SS] …` log lines, never
 from docker's output. If you change those lines in `host/atlas-ctl`, update
-`lib/steps.ts`; `lib/web.test.ts` fails when they no longer match.
+`lib/steps.ts`; `lib/web.test.ts` fails when they no longer match. An update that
+rolled itself back gets "Roll back" as an extra step.
 
 ## Look
 
@@ -168,6 +182,9 @@ fails when text on any surface drops below 4.5:1.
 - CT 210's update fails its health check, CT 206 is low on disk, CT 205 is
   stopped, CT 209 has an open restore point, force stop fails on CT 204, and
   CT 201 is marked as critical.
+- CT 211 is Atlas. Its update stops the stub server for a few seconds and starts
+  it as a newer version. `ATLAS_STUB=bad-release` makes that update fail and roll
+  back.
 - `ATLAS_STUB=pve-down` makes Proxmox unreachable.
 - `ATLAS_STUB=new` starts before the password is set and the host is paired. To
   finish pairing, paste any `SHA256:` fingerprint of 43 characters.
