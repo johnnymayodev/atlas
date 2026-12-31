@@ -4,6 +4,7 @@ import { AtlasCtlError, type AtlasCtl, type CtStatus, parseInventory } from "./a
 import { hashPassword, SESSION_COOKIE } from "./auth";
 import { loadConfig } from "./config";
 import { openDb } from "./db/client";
+import { events, managedCts } from "./db/schema";
 import { NotConfiguredError, type Services } from "./ops";
 import { checkPowerGuard, type ProxmoxClient, type TaskStatus } from "./proxmox";
 import type { CheckResult, RegistryClient } from "./registry";
@@ -392,6 +393,45 @@ describe("update flow", () => {
     const { post } = await setup();
     const res = await post(path);
     expect([400, 404]).toContain(res.status);
+  });
+});
+
+describe("Atlas starts again", () => {
+  const job = { kind: "update" as const, started: 1797800000, finished: 1797800100, message: "not healthy after 180s", resolution: "rolled-back" as const };
+
+  /** What's in the DB of an Atlas that was stopped after a check, and a new Atlas on it. */
+  async function restart(change: (f: ReturnType<typeof fakes>) => void) {
+    const f = fakes();
+    const db = openDb(":memory:");
+    db.insert(managedCts).values([
+      { ctId: 201, recipe: "script", state: "running", seenAt: new Date(0) },
+      { ctId: 207, recipe: "compose", state: "running", seenAt: new Date(0) },
+    ]).run();
+    change(f);
+    createApp(loadConfig({ ATLAS_VERSION: "v0.6.0" }), db, { services: f.services });
+    for (let i = 0; i < 100 && f.calls.length < 3; i++) await Bun.sleep(1);
+    return { ...f, db };
+  }
+
+  test("it reads how jobs ended while it was away, and logs that", async () => {
+    const { calls, db } = await restart((f) => {
+      f.state.status207 = { ct: 207, job: { ...job, status: "rolled-back" }, restore: null };
+    });
+    expect(calls.slice(0, 2).sort()).toEqual(["status 201", "status 207"]);
+    expect(db.select().from(events).all().map((e) => [e.ctId, e.message])).toEqual([
+      [207, "Update failed and was rolled back: not healthy after 180s"],
+    ]);
+  });
+
+  test("an unreachable host is asked once, not once per CT", async () => {
+    let asked = 0;
+    await restart((f) => {
+      f.services.atlasCtl.status = async () => {
+        asked++;
+        throw new AtlasCtlError("cannot reach 192.0.2.10 over SSH", "transport");
+      };
+    });
+    expect(asked).toBe(1);
   });
 });
 

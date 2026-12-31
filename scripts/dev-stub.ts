@@ -2,6 +2,8 @@
 // without touching the server: `bun run dev:stub`, password "atlas-dev-stub".
 // State is in memory. Updates, rollbacks and power actions play out in a few
 // seconds. CT 210's update fails its health check, CT 206 is low on disk.
+// Atlas updates itself in CT 211: the server goes away and comes back as a newer
+// version. `ATLAS_STUB=bad-release` makes that update fail and roll back.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
 // before the password and the host are set up, `ATLAS_STUB_CTS=40` makes a
 // larger host. Never part of the image.
@@ -21,6 +23,8 @@ const PASSWORD = "atlas-dev-stub";
 const STEP_MS = Number(process.env.ATLAS_STUB_STEP_MS ?? 2500);
 const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;
+const OLD_VERSION = "v0.5.0";
+const NEW_VERSION = "v0.6.0";
 const sec = () => Math.floor(Date.now() / 1000);
 const digest = (text: string) => `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
 const old = (image: string) => digest(`old ${image}`);
@@ -41,6 +45,8 @@ type Fake = {
   vzdump?: boolean;
   quiesce?: boolean;
   fails?: boolean;
+  /** Atlas's own CT. The stub server stops while its containers are recreated. */
+  self?: boolean;
   images: { name: string; image: string; id: string; previous?: string }[];
   job: Job | null;
   restore: RestorePoint | null;
@@ -91,7 +97,10 @@ const cts = [
     jobStart: Date.now() - 5_702_000,
   }),
   ct(210, "backup", { recipe: "compose", vzdump: true, fails: true, use: [22, 512, 1.9, 8], images: [img("backup", "ghcr.io/example/backup:latest", true)] }),
-  ct(211, "atlas", { use: [70, 512, 1.4, 8], bootedAt: Date.now() - 7_300_000 }),
+  ct(211, "atlas", {
+    recipe: "compose", self: true, fails: process.env.ATLAS_STUB === "bad-release", use: [70, 512, 1.4, 8],
+    images: [img("atlas", "ghcr.io/johnnymayodev/atlas:v0", true)], bootedAt: Date.now() - 7_300_000,
+  }),
 ];
 
 // ATLAS_STUB_CTS=40 shows a large host, and 0 an empty one.
@@ -136,6 +145,7 @@ function script(c: Fake): string[][] {
     ["recreating containers", ...c.images.map((i) => `>  Container ${i.name} Started`)],
     ["waiting up to 180s for containers to be healthy"],
   ];
+  if (c.fails && c.self) return [...start, ["update failed: not healthy after 180s", `rolling CT ${c.id} back to snapshot atlas_stub`]];
   return c.fails ? start : [...start, ["removing dangling images", ">Total reclaimed space: 212MB"]];
 }
 
@@ -184,7 +194,12 @@ const atlasCtl: AtlasCtl = {
     if (active(c)) throw new AtlasCtlError(`a job is already running for CT ${id}`, "refused");
     if (c.restore) throw new AtlasCtlError(`CT ${id} has an open restore point: keep or roll back first`, "refused");
     if (free(c) < 2 * GiB) throw new AtlasCtlError(`CT ${id} has ${Math.round(free(c) / MiB)} MiB free, needs 2 GiB`, "refused");
+    if (c.self) restartDuring(3, c.fails ? 6 : 4, c.fails ? OLD_VERSION : NEW_VERSION);
     return startJob(c, "update", () => {
+      if (c.self && c.fails) {
+        c.job!.resolution = "rolled-back";
+        return ["rolled-back", "not healthy after 180s (atlas is unhealthy)"];
+      }
       for (const i of c.images) [i.previous, i.id] = [i.id, i.image.includes("@") ? i.id : latest(i.image)];
       const name = c.vzdump ? `vzdump-lxc-${id}-2026_12_21-10_00_00.tar.zst` : "atlas_20261221100000";
       c.restore = { kind: c.vzdump ? "vzdump" : "snapshot", name, created: sec() };
@@ -196,6 +211,7 @@ const atlasCtl: AtlasCtl = {
   rollback: async (id) => {
     const c = find(id);
     if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");
+    if (c.self) restartDuring(0, 1, OLD_VERSION);
     return startJob(c, "rollback", () => {
       for (const i of c.images) i.id = i.previous ?? i.id;
       c.restore = null;
@@ -329,8 +345,20 @@ const services: Services = {
     return isNew && !getSetting(db, "ssh_host_key") ? new NotConfiguredError("atlas-ctl isn't set up") : atlasCtl;
   },
 };
-const app = createApp(config, db, { services });
-const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.ATLAS_PORT ?? 8080), fetch: app.fetch });
+const serve = (version: string) =>
+  Bun.serve({
+    hostname: "127.0.0.1",
+    port: Number(process.env.ATLAS_PORT ?? 8080),
+    fetch: createApp({ ...config, version }, db, { services }).fetch,
+  });
+let server = serve(OLD_VERSION);
+
+/** Atlas is away from the start of one step of its job to the start of another. */
+function restartDuring(from: number, to: number, version: string) {
+  // A bit later than the step, so the answer to the click still gets out.
+  setTimeout(() => void server.stop(true), from * STEP_MS + 500);
+  setTimeout(() => (server = serve(version)), to * STEP_MS + 500);
+}
 console.log(`Stub API on ${server.url} (password: ${isNew ? "not set yet" : PASSWORD})`);
 
 export {};

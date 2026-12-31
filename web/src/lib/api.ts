@@ -30,12 +30,15 @@ export function setSignedOutHandler(handler: () => void) {
   onSignedOut = handler;
 }
 
+/** Nothing answered at all, unlike an error that Atlas sent. */
+export const NOT_ANSWERING = "Atlas isn't answering. Check that its container is running.";
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(path, init);
   } catch {
-    throw new ApiError("Atlas isn't answering. Check that its container is running.", 0);
+    throw new ApiError(NOT_ANSWERING, 0);
   }
   if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as { error?: string } | null;

@@ -46,6 +46,8 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
   const [savingManual, setSavingManual] = useState(false);
   const [connected, setConnected] = useState(false);
   const triggeredCheck = useRef(false);
+  // Already paired: the command is only run again, for Atlas's own updates.
+  const [again] = useState(atlas.overview?.dockerUpdatesEnabled === true);
 
   useEffect(() => {
     let active = true;
@@ -64,19 +66,19 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
 
   // Poll overview while waiting for the host script to call /api/pair/complete.
   useEffect(() => {
-    if (connected) return;
+    if (connected || again) return;
     const id = setInterval(() => void atlas.refresh(), POLL_MS);
     return () => clearInterval(id);
-  }, [atlas.refresh, connected]);
+  }, [atlas.refresh, connected, again]);
 
   // As soon as pairing succeeds, run an initial check automatically.
   useEffect(() => {
-    if (atlas.overview?.dockerUpdatesEnabled && !triggeredCheck.current) {
+    if (!again && atlas.overview?.dockerUpdatesEnabled && !triggeredCheck.current) {
       triggeredCheck.current = true;
       setConnected(true);
       void atlas.check();
     }
-  }, [atlas.overview?.dockerUpdatesEnabled, atlas.check]);
+  }, [again, atlas.overview?.dockerUpdatesEnabled, atlas.check]);
 
   const copy = async () => {
     if (!pairing) return;
@@ -104,10 +106,11 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
-        <AlertDialogTitle>Enable Docker updates</AlertDialogTitle>
+        <AlertDialogTitle>{again ? "Set up Atlas updates" : "Enable Docker updates"}</AlertDialogTitle>
         <AlertDialogDescription>
-          Run this command once as root on your Proxmox host. It installs a restricted helper, authorizes Atlas's SSH
-          key, and finds your Docker Compose containers automatically.
+          {again
+            ? "Run this command as root on your Proxmox host. It installs the helper that belongs to this version of Atlas, and prints the lines to add to /etc/atlas/cts.conf. Add them, then press Check now."
+            : "Run this command once as root on your Proxmox host. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
         </AlertDialogDescription>
 
         {connected ? (
@@ -129,37 +132,39 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
                 {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
                 {copied ? "Copied" : "Copy command"}
               </Button>
-              <span className="text-sm text-muted-foreground">Waiting for your Proxmox host…</span>
+              {!again && <span className="text-sm text-muted-foreground">Waiting for your Proxmox host…</span>}
             </div>
 
-            <details className="group mt-2 border-t pt-2 text-sm">
-              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground [&::-webkit-details-marker]:hidden">
-                <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
-                Proxmox host can't reach Atlas directly? Enter its SSH fingerprint manually
-              </summary>
-              <form onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
-                <label htmlFor="hostKey" className="font-medium">
-                  SSH host key fingerprint
-                </label>
-                <div className="flex gap-2">
-                  <Input
-                    id="hostKey"
-                    name="hostKey"
-                    placeholder="SHA256:..."
-                    className="font-mono split:text-xs"
-                    required
-                  />
-                  <Button type="submit" variant="secondary" disabled={savingManual}>
-                    {savingManual ? "Saving…" : "Save"}
-                  </Button>
-                </div>
-                {manualError && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {manualError}
-                  </p>
-                )}
-              </form>
-            </details>
+            {!again && (
+              <details className="group mt-2 border-t pt-2 text-sm">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground [&::-webkit-details-marker]:hidden">
+                  <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
+                  Proxmox host can't reach Atlas directly? Enter its SSH fingerprint manually
+                </summary>
+                <form onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
+                  <label htmlFor="hostKey" className="font-medium">
+                    SSH host key fingerprint
+                  </label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="hostKey"
+                      name="hostKey"
+                      placeholder="SHA256:..."
+                      className="font-mono split:text-xs"
+                      required
+                    />
+                    <Button type="submit" variant="secondary" disabled={savingManual}>
+                      {savingManual ? "Saving…" : "Save"}
+                    </Button>
+                  </div>
+                  {manualError && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {manualError}
+                    </p>
+                  )}
+                </form>
+              </details>
+            )}
           </div>
         ) : (
           <p className="mt-4 text-sm text-muted-foreground">Preparing command…</p>
@@ -169,6 +174,16 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
           <Button variant={connected ? "default" : "secondary"} onClick={onClose}>
             {connected ? "Done" : "Close"}
           </Button>
+          {again && (
+            <Button
+              onClick={() => {
+                void atlas.check();
+                onClose();
+              }}
+            >
+              Check now
+            </Button>
+          )}
         </AlertDialogActions>
       </AlertDialogContent>
     </AlertDialog>

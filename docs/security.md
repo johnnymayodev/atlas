@@ -21,6 +21,10 @@ if its own container is breached.
   `update`, `status`, `log`, `rollback`, `finalize`) and only CT IDs listed in
   the root-owned `/etc/atlas/cts.conf` on the host. Atlas can't add CTs or
   change what a recipe runs.
+- **Atlas's own updates** go through the same verbs. An attacker in Atlas's
+  container could start its update or rollback, but not choose the image: that
+  is in the compose file in the CT, which the container can't write. Atlas
+  can't update `atlas-ctl`, because whoever can replace it is root on the host.
 - **Host pairing** (`server/src/pairing.ts`) uses a random 256-bit one-time
   token (valid 15 min, created only by an authenticated admin via
   `POST /api/pair/start`). `POST /api/pair/complete` accepts only a validated

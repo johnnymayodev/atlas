@@ -105,12 +105,37 @@ Atlas is for your LAN only. Don't expose it to the public internet.
 
 ## Update Atlas
 
+If Atlas runs in a CT on this Proxmox host, it can update itself: it shows up on
+the Updates page like any other container. Atlas takes a restore point, replaces
+its own container and comes back after a short while. If the new version doesn't
+get healthy, the Proxmox host puts the old one back by itself.
+
+The command from step 3 sets this up when it creates `/etc/atlas/cts.conf`. If
+you already had that file, open Atlas's container in Atlas and press **Set up
+Atlas updates**. Run the command it shows, add the lines it prints to
+`cts.conf`, and press **Check now**. They look like this:
+
+```ini
+[211]
+recipe = compose
+dir = /opt/atlas
+auto_rollback = yes
+```
+
+`dir` is the folder with Atlas's compose file. Run the command before you add the
+lines: an older `atlas-ctl` doesn't know `auto_rollback` and stops at it.
+
+If Atlas doesn't come back, run `atlas-ctl status 211` and
+`atlas-ctl rollback 211` as root on the Proxmox host.
+
+On another Docker host, or to do it by hand:
+
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-If a release updates `host/atlas-ctl`, re-run the pairing command from Atlas
-(or copy the updated `host/atlas-ctl` to `/usr/local/sbin/atlas-ctl`). Your
+An update doesn't change `atlas-ctl` on the Proxmox host. If a release needs a
+newer one, copy its `host/atlas-ctl` to `/usr/local/sbin/atlas-ctl`. Your
 existing `/etc/atlas/cts.conf` is kept untouched.
 
 ## Remove Atlas

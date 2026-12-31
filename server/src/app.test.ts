@@ -51,6 +51,8 @@ describe("config", () => {
     const c = loadConfig({});
     expect(c.port).toBe(8080);
     expect(c.production).toBe(false);
+    expect(c.version).toBe("dev");
+    expect(loadConfig({ ATLAS_VERSION: "v0.6.0" }).version).toBe("v0.6.0");
   });
 
   test("Proxmox defaults, and an empty secret counts as unset", () => {

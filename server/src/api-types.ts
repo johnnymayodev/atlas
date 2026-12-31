@@ -81,6 +81,8 @@ export type CtView = {
 export type EventView = { id: number; ct: number; kind: string; message: string; at: number };
 
 export type Overview = {
+  /** The running Atlas, e.g. `v0.5.0`, or `dev`. */
+  version: string;
   host: {
     cpu: number;
     cpus: number;

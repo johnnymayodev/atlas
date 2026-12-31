@@ -60,6 +60,7 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 | `ATLAS_DATA_DIR` | `./.data` (image: `/data`) | SQLite DB, later TLS and SSH files |
 | `ATLAS_WEB_DIST` | `web/dist` | Built web assets (production only) |
 | `NODE_ENV` | unset (image: `production`) | `production` serves the web app |
+| `ATLAS_VERSION` | `dev` (image: the release tag) | Shown in the UI. Set by the release build, not by people |
 | `ATLAS_PASSWORD_HASH` | unset | Optional argon2id hash of the admin password (secret; `bun server/src/main.ts hash-password` makes the line). When unset, the admin password is created on first visit in the web UI and stored in SQLite |
 | `ATLAS_TLS_PORT` | `8443` | HTTPS port inside the container |
 | `ATLAS_PUBLIC_HTTPS_PORT` | `443` | Port HTTP requests are redirected to when HTTPS is on |

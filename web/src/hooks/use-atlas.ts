@@ -13,6 +13,9 @@ const RECHECK_MS = 5_000;
 
 export type PowerState = { action: PowerAction; upid: string | null; error: string | null };
 
+/** The Atlas this page was loaded from. The page stays when Atlas updates itself, until it's reloaded. */
+let pageVersion: string | null = null;
+
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function useAtlas() {
@@ -99,8 +102,12 @@ export function useAtlas() {
     }
   });
 
+  if (overview) pageVersion ??= overview.version;
+
   return {
     overview,
+    /** Atlas has changed since this page was loaded. */
+    outdated: overview !== null && overview.version !== pageVersion,
     loadError,
     checking,
     checkError,

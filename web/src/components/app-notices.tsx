@@ -1,8 +1,9 @@
+import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
-import type { Overview, PowerAction } from "@/lib/api";
-import { ctName } from "@/lib/status";
+import { NOT_ANSWERING, type Overview, type PowerAction } from "@/lib/api";
+import { ctName, selfJob } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown", stop: "Force stop", reboot: "Reboot" };
@@ -11,7 +12,13 @@ const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown
  * What went wrong, above every page. A power task can fail after its page was
  * left, so those are here too.
  */
-export function AppNotices({ overview, atlas, className }: { overview: Overview; atlas: Atlas; className?: string }) {
+export function AppNotices({ overview, atlas, selfOpen, className }: {
+  overview: Overview;
+  atlas: Atlas;
+  /** The panel of Atlas's own CT is open. It covers these notices, so it shows the ones about Atlas itself. */
+  selfOpen: boolean;
+  className?: string;
+}) {
   const failed = Object.entries(atlas.power).filter(([, p]) => p.error);
   const dismiss = (onClick: () => void) => (
     <Button variant="secondary" onClick={onClick}>
@@ -20,7 +27,8 @@ export function AppNotices({ overview, atlas, className }: { overview: Overview;
   );
   return (
     <div className={cn("flex flex-col gap-3 empty:hidden", className)}>
-      {atlas.loadError && (
+      {!selfOpen && <SelfNotices overview={overview} atlas={atlas} />}
+      {atlas.loadError && !(atlas.loadError === NOT_ANSWERING && selfJob(overview.cts)) && (
         <Notice tone="bad" role="alert">
           {atlas.loadError} The page shows the last data it got.
         </Notice>

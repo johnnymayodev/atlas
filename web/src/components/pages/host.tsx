@@ -33,6 +33,7 @@ export function HostPage({ overview, now, range, onRange }: PageProps) {
               [host?.storage?.name ?? "Storage", host?.storage && `${bytes(host.storage.used)} of ${bytes(host.storage.total)}`],
               ["Processor", host?.cpuModel],
               ["Proxmox", host?.pveVersion],
+              ["Atlas", overview.version],
               ["Docker updates", overview.dockerUpdatesEnabled ? "Enabled" : "Not enabled"],
               ["Last check", overview.lastCheck === null ? null : ago(overview.lastCheck, now)],
             ]}

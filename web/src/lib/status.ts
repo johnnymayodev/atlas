@@ -18,8 +18,8 @@ export const ctName = (ct: Pick<CtView, "id" | "name">) => ct.name || `CT ${ct.i
 export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) => c.id === id) ?? { id, name: "" });
 
 export function ctStatus(ct: CtView): Status {
-  if (ct.self) return { tone: "idle", text: "This app" };
   const m = ct.managed;
+  if (!m && ct.self) return { tone: "idle", text: "This app" };
   if (!m) return { tone: "idle", text: "Not managed" };
   if (isActive(m.job)) return { tone: "info", text: m.job?.kind === "rollback" ? "Rolling back" : "Updating" };
   if (m.restore) {
@@ -108,8 +108,7 @@ export function decision(ct: CtView): Decision | null {
  */
 export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; title: string; text: string } {
   const m = ct.managed;
-  // What the pill would say if this were any other CT, since Atlas's own can have an update too.
-  const { tone, text: title } = ctStatus({ ...ct, self: false });
+  const { tone, text: title } = ctStatus(ct);
   if (isActive(m?.job)) return { tone, title, text: "Power is locked until this finishes." };
   const d = decision(ct);
   if (d) {
@@ -118,10 +117,10 @@ export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; t
   }
   if (canOfferUpdate(ct)) {
     const restore = m?.restoreMethod === "vzdump" ? "a full backup" : m?.restoreMethod === "snapshot" ? "a snapshot" : "a restore point";
-    return { tone, title, text: blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.` };
+    return { tone, title, text: blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.${ct.self ? " It restarts during the update." : ""}` };
   }
-  if (ct.self) {
-    return { tone: "idle", title: "This app", text: "Atlas runs here, so it can't power off or update this container itself. Use the Proxmox UI." };
+  if (ct.self && !m) {
+    return { tone, title, text: "Atlas runs here. It can update itself once this container is in /etc/atlas/cts.conf on the Proxmox host." };
   }
   if (lastCheck === null && !m?.images.length) {
     return { tone: "idle", title: "Not checked yet", text: "Press Check now to see which containers Atlas manages." };
@@ -147,3 +146,9 @@ export function updateLists(cts: CtView[]) {
   const unchecked = cts.filter((c) => !pending.includes(c) && c.managed?.images.some((i) => i.status === "unknown"));
   return { pending, unchecked };
 }
+
+/** The job that restarts Atlas itself, if one runs. The API goes away for a while then. */
+export const selfJob = (cts: CtView[]): { id: number; job: Job } | null => {
+  const ct = cts.find((c) => c.self);
+  return ct?.managed?.job && isActive(ct.managed.job) ? { id: ct.id, job: ct.managed.job } : null;
+};

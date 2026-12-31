@@ -21,17 +21,26 @@ const ROLLBACK: [name: string, marker: RegExp][] = [
   ["Delete restore point", /^removed restore point /],
 ];
 
+/** An update with auto_rollback that failed goes on with the steps of a rollback. */
+const ROLLED_BACK = "Roll back";
+
 const LINE = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] (.*)$/;
 
 export function jobSteps(job: Pick<Job, "kind" | "status">, log: string): Step[] {
   const defs = job.kind === "rollback" ? ROLLBACK : UPDATE;
   let at = 0;
+  let undoing = false;
   for (const line of log.split("\n")) {
     const text = LINE.exec(line)?.[1];
     if (text === undefined) continue;
+    if (job.kind === "update" && ROLLBACK[0]![1].test(text)) undoing = true;
     defs.forEach(([, marker], i) => {
       if (i > at && marker.test(text)) at = i;
     });
+  }
+  if (undoing) {
+    const state = job.status === "running" ? "running" : job.status === "rolled-back" ? "done" : "failed";
+    return [...defs.map(([name], i) => ({ name, state: stateOf(i, at, "failed") })), { name: ROLLED_BACK, state }];
   }
   return defs.map(([name], i) => ({ name, state: stateOf(i, at, job.status) }));
 }

@@ -231,6 +231,8 @@ describe("command validation", () => {
     ["duplicate CT", "[207]\nrecipe = compose\n[207]\nrecipe = compose\n", "listed twice"],
     ["missing recipe", "[207]\ndir = /root\n", "has no recipe"],
     ["quiesce on script", "[208]\nrecipe = script\nimage = x\nscript = /x.sh\nquiesce = yes\n", "needs recipe = compose"],
+    ["auto_rollback with quiesce", "[207]\nrecipe = compose\nquiesce = yes\nauto_rollback = yes\n", "can't be used with quiesce"],
+    ["auto_rollback = maybe", "[207]\nrecipe = compose\nauto_rollback = maybe\n", "bad value for auto_rollback"],
     ["script without an image", "[208]\nrecipe = script\nscript = /x.sh\n", "needs image"],
     ["script without a script", "[208]\nrecipe = script\nimage = x\n", "needs script"],
     ["script path with a space", "[208]\nrecipe = script\nimage = x\nscript = /x.sh; id\n", "bad value for script"],
@@ -556,6 +558,55 @@ describe("rollback", () => {
   });
 });
 
+describe("auto_rollback", () => {
+  const atlas = { id: "at01", name: "atlas", ref: "ghcr.io/johnnymayodev/atlas:v0", image: "sha256:a1", health: "healthy" };
+
+  beforeEach(async () => {
+    await writeConf("[211]\nrecipe = compose\ndir = WORK\nhealth_timeout = 1\nauto_rollback = yes\n");
+    await ct(211, { containers: [atlas], pull: { [atlas.ref]: "sha256:a2" } });
+  });
+
+  test("a healthy update still waits for Keep or Roll back", async () => {
+    expect(ssh("update 211").code).toBe(0);
+    const s = await status(211);
+    expect(s.job?.status).toBe("healthy");
+    expect(s.restore?.kind).toBe("snapshot");
+    expect((await calls()).some((l) => l.startsWith("pct rollback"))).toBe(false);
+  });
+
+  test("an unhealthy update goes back to the snapshot in the same job, and says why", async () => {
+    await ctFlag(211, "after_health", "unhealthy\n");
+    expect(ssh("update 211").code).toBe(0);
+    const c = await calls();
+    const snap = c.find((l) => l.startsWith("pct snapshot 211 "))!.split(" ")[3];
+    const order = ["compose up", `pct rollback 211 ${snap} --start 1`, `pct delsnapshot 211 ${snap}`].map((s) => c.findIndex((l) => l.includes(s)));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const s = await status(211);
+    expect(s.job).toMatchObject({ kind: "update", status: "rolled-back", resolution: "rolled-back" });
+    expect(s.job?.message).toBe(`not healthy after 1s (${atlas.ref} is unhealthy)`);
+    expect(s.restore).toBeNull();
+    expect(await jobLog(211)).toContain("update failed: not healthy");
+  });
+
+  test("a rollback that fails too keeps the restore point", async () => {
+    await ctFlag(211, "after_health", "unhealthy\n");
+    await flag("fail_rollback");
+    expect(ssh("update 211").code).toBe(0);
+    const s = await status(211);
+    expect(s.job?.status).toBe("rollback-failed");
+    expect(s.job?.message).toMatch(/^not healthy after 1s .*; pct rollback failed; restore point kept$/);
+    expect(s.restore?.kind).toBe("snapshot");
+  });
+
+  test("a failed pull needs no rollback", async () => {
+    await ctFlag(211, "pull_fail");
+    ssh("update 211");
+    expect((await status(211)).job?.status).toBe("error");
+    expect((await calls()).some((l) => l.startsWith("pct rollback"))).toBe(false);
+  });
+});
+
 describe("script recipe", () => {
   const grafana = { id: "kk01", name: "grafana", ref: "grafana/grafana:latest", image: "sha256:k1", health: "healthy" };
   const RUN_GRAFANA = "docker run -d --name grafana grafana/grafana:latest\n";
@@ -698,7 +749,7 @@ describe("inventory, log and housekeeping", () => {
 
   test("cts.conf.example parses", async () => {
     await writeConf(await Bun.file(join(import.meta.dir, "cts.conf.example")).text());
-    for (const id of [201, 202, 203]) await ct(id, { containers: [], status: "stopped" });
+    for (const id of [201, 202, 203, 204]) await ct(id, { containers: [], status: "stopped" });
     const r = ssh("inventory");
     expect(r.stderr).toBe("");
     expect(r.code).toBe(0);
@@ -707,6 +758,7 @@ describe("inventory, log and housekeeping", () => {
       [201, "compose"],
       [202, "compose"],
       [203, "script"],
+      [204, "compose"],
     ]);
   });
 
