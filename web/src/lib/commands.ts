@@ -3,12 +3,10 @@ import type { CtView, PowerAction } from "../../../server/src/api-types";
 import { shortImage } from "./format";
 import { ctPath, PAGE_TITLE, PAGES, type Page, pagePath } from "./route";
 import { type ActionRequest, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "./status";
-import { VIEW_LABEL, type View } from "./view";
 
 export type Command = { id: string; label: string } & (
   | { type: "ct"; ct: CtView; path: string; detail: string }
   | { type: "page"; page: Page; path: string }
-  | { type: "view"; view: View }
   | { type: "action"; action: ActionRequest }
 );
 
@@ -20,10 +18,9 @@ const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "rest
 /**
  * Containers by name, ID, address or image, then pages, then actions. Every word
  * has to match. Without a query there are no actions, because each container has
- * a few. `powering` holds the CTs with a power task running, and `view` is the
- * one that's open.
+ * a few. `powering` holds the CTs with a power task running.
  */
-export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query: string, view: View): CommandGroup[] {
+export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query: string): CommandGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const typed = words.join(" ");
   const matches = (text: string) => words.every((w) => text.toLowerCase().includes(w));
@@ -37,14 +34,12 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
     if (!matches([about, ...images].join(" "))) return [];
     // Say which image it was, when that's why the CT is here.
     const image = matches(about) ? -1 : images.findIndex((i) => words.some((w) => !about.toLowerCase().includes(w) && i.toLowerCase().includes(w)));
-    const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? ` · ${ct.ip}` : ""}`;
+    const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}`;
     return [{ type: "ct", id: `ct-${ct.id}`, label: ctName(ct), ct, path: ctPath(ct.id), detail }];
   });
   const pages: Command[] = PAGES.filter((p) => matches(PAGE_TITLE[p])).map(
     (page): Command => ({ type: "page", id: page, label: PAGE_TITLE[page], page, path: pagePath(page) }),
   );
-  const other = view === "map" ? "console" : "map";
-  if (matches(`${VIEW_LABEL[other]} switch`)) pages.push({ type: "view", id: "view", label: VIEW_LABEL[other], view: other });
   const actions = !words.length
     ? []
     : cts.flatMap((ct) =>
@@ -63,7 +58,7 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
   ].filter((g) => g.items.length > 0);
 }
 
-/** Only what the CT's own page would let you press right now. */
+/** Only what the CT's own panel would let you press right now. */
 function actionsOf(ct: CtView, powering: boolean): { label: string; also?: string; action: ActionRequest }[] {
   if (isActive(ct.managed?.job)) return [];
   const { id } = ct;

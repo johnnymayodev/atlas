@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { Brand } from "@/components/brand";
 import { StartScreen } from "@/components/start-screen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,7 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
 
   return (
     <StartScreen>
-      <h1 className="text-3xl font-semibold tracking-tight">Atlas</h1>
+      <Brand className="text-xl" />
       {!passwordSet && (
         <p className="mt-2 text-sm text-muted-foreground">Create an admin password to finish setting up Atlas.</p>
       )}
@@ -86,7 +87,7 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
             {error}
           </Notice>
         )}
-        <Button type="submit" size="lg" className="mt-2" disabled={pending}>
+        <Button type="submit" className="mt-2" disabled={pending}>
           {passwordSet ? (pending ? "Signing in…" : "Sign in") : pending ? "Saving…" : "Create password"}
         </Button>
       </form>

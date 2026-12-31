@@ -2,7 +2,7 @@
 // registry checker last said (kept in SQLite), and records every action in
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { desc, eq, inArray, notInArray } from "drizzle-orm";
-import type { CtDetail, CtStatus, CtView, EventView, Job, Overview } from "./api-types";
+import type { CtDetail, CtStatus, CtView, EventView, History, HistoryRange, Job, Overview } from "./api-types";
 import type { AtlasCtl, ContainerLine, CtLine } from "./atlas-ctl";
 import type { Db } from "./db/client";
 import { events, imageChecks, managedCts } from "./db/schema";
@@ -373,8 +373,14 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     return need(services.proxmox).taskStatus(upid);
   }
 
+  /** Past CPU and memory use of a CT, or of the host for null. Proxmox keeps it; Atlas stores none. */
+  async function history(ct: number | null, range: HistoryRange): Promise<History> {
+    return { points: await need(services.proxmox).history(ct, range) };
+  }
+
   return {
     overview,
+    history,
     check,
     ctDetail,
     jobStatus,

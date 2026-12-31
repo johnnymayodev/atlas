@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { CT_TABS, ctPath, mapPanel, PAGES, pagePath, parseRoute } from "./route";
+import { ctPath, pageOf, PAGES, pagePath, parseRoute } from "./route";
 
 describe("routes", () => {
-  test("every page and tab survives a round trip", () => {
+  test("every page and container survives a round trip", () => {
     for (const page of PAGES) expect(parseRoute(pagePath(page))).toEqual({ page });
-    for (const tab of CT_TABS) expect(parseRoute(ctPath(207, tab))).toEqual({ page: "ct", id: 207, tab });
+    expect(ctPath(207)).toBe("/ct/207");
+    expect(parseRoute(ctPath(207))).toEqual({ page: "ct", id: 207 });
   });
 
-  test("container links keep their old form", () => {
-    expect(ctPath(207)).toBe("/ct/207");
-    expect(parseRoute("/ct/207/")).toEqual({ page: "ct", id: 207, tab: "overview" });
+  test.each(["/ct/207/", "/ct/207/images", "/ct/207/power/", "/ct/207/nope"])("the old link %p still opens the container", (path) => {
+    expect(parseRoute(path)).toEqual({ page: "ct", id: 207 });
   });
 
   test.each(["/nope", "/ct", "/ct/abc", "/ct/-1", "/ct/2.5", "/ct/207/images/more", "/updates/x", "/constructor", ""])(
@@ -19,18 +19,10 @@ describe("routes", () => {
     },
   );
 
-  test("an unknown tab opens the overview tab", () => {
-    expect(parseRoute("/ct/207/nope")).toEqual({ page: "ct", id: 207, tab: "overview" });
-  });
-
-  test("the map opens a panel for a container or the host", () => {
-    expect(["/", "/updates", "/activity", "/host", "/ct/207", "/ct/207/power"].map((p) => mapPanel(parseRoute(p)))).toEqual([
-      null,
-      null,
-      "host",
-      "host",
-      207,
-      207,
-    ]);
+  test("a container shows over the page it was opened from", () => {
+    expect(pageOf("/ct/207", "updates")).toBe("updates");
+    // A pasted link, or a history entry from something else.
+    for (const under of [undefined, null, "ct", "nope", 3]) expect(pageOf("/ct/207", under)).toBe("containers");
+    expect(pageOf("/host", "updates")).toBe("host");
   });
 });

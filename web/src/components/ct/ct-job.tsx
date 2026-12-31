@@ -66,27 +66,27 @@ function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) 
       aside={
         <span className="tabular-nums">
           {RESULT[job.status] ?? job.status}
-          {took && ` · ${took}`}
-          {job.resolution === "kept" && " · kept"}
+          {took && `, ${took}`}
+          {job.resolution === "kept" && ", kept"}
         </span>
       }
     >
       {error && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
       {job.status === "error" && job.message && <Notice tone="bad">{job.message}</Notice>}
-      <ol className="flex flex-col gap-3 text-sm">
+      <ol className="flex flex-col gap-2 text-sm">
         {jobSteps(job, log).map((s) => (
-          <li key={s.name} className="flex items-center gap-3">
+          <li key={s.name} className="flex items-center gap-2.5">
             <span
               aria-hidden
               className={cn(
-                "grid size-5 shrink-0 place-items-center rounded-full border-2 text-background",
+                "grid size-4 shrink-0 place-items-center rounded-full border-2 text-card",
                 s.state === "done" && "border-success bg-success",
-                s.state === "running" && "border-6 border-info",
+                s.state === "running" && "border-5 border-info",
                 s.state === "failed" && "border-destructive bg-destructive",
               )}
             >
-              {s.state === "done" && <Check className="size-3" strokeWidth={4} />}
-              {s.state === "failed" && <X className="size-3" strokeWidth={4} />}
+              {s.state === "done" && <Check className="size-2.5" strokeWidth={4} />}
+              {s.state === "failed" && <X className="size-2.5" strokeWidth={4} />}
             </span>
             <span className={cn("flex-1", s.state === "running" && "font-medium", (s.state === "waiting" || s.state === "skipped") && "text-muted-foreground")}>
               {s.name}
@@ -96,7 +96,7 @@ function JobPanel({ id, job, error }: { id: number; job: Job; error?: string }) 
         ))}
       </ol>
       <details open={active || undefined} className="group">
-        <summary className="cursor-pointer rounded-sm text-sm max-split:py-3 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="cursor-pointer rounded-sm text-sm max-split:py-3 text-muted-foreground hover:text-foreground">
           Log
         </summary>
         {logError ? <Notice tone="warn" className="mt-2">{logError}</Notice> : <LogView text={log} />}
@@ -121,7 +121,7 @@ function LogView({ text }: { text: string }) {
         const el = e.currentTarget;
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       }}
-      className="mt-2 max-h-80 overflow-auto rounded-lg border bg-card p-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="mt-2 max-h-80 overflow-auto rounded-md border bg-background p-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap focus-visible:-outline-offset-2"
     >
       {text || "The log is empty."}
     </pre>

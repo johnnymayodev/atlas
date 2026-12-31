@@ -3,7 +3,7 @@
 // privilege-separated token (its role allows audit and power only) and verifies
 // the host's certificate against the cluster CA.
 // See docs/proxmox-api.md.
-import type { PowerAction, TaskStatus } from "./api-types";
+import type { HistoryPoint, HistoryRange, PowerAction, TaskStatus } from "./api-types";
 
 /** Which CTs get extra care, from ATLAS_SELF_CT and ATLAS_CRITICAL_CTS. */
 export type PowerPolicy = {
@@ -21,6 +21,7 @@ export function outageWarning(policy: PowerPolicy, vmid: number): string | null 
 }
 
 export const POWER_ACTIONS = ["start", "shutdown", "stop", "reboot"] as const satisfies readonly PowerAction[];
+export const HISTORY_RANGES = ["hour", "day", "week"] as const satisfies readonly HistoryRange[];
 export type { PowerAction };
 
 export type CtSummary = {
@@ -124,6 +125,44 @@ export function checkPowerGuard(policy: PowerPolicy, vmid: number, action: Power
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** How far each range goes back, and the slot its rows are averaged into, in seconds. */
+const HISTORY: Record<HistoryRange, { span: number; slot: number }> = {
+  hour: { span: 3600, slot: 60 },
+  day: { span: 86_400, slot: 300 },
+  week: { span: 604_800, slot: 1800 },
+};
+
+/**
+ * Proxmox's rrddata rows as evenly sized averages, oldest first. A day comes as
+ * 1440 rows, more than a chart can show. Rows without a value stay as gaps, and
+ * rows older than the range (kept from before a Proxmox 9 upgrade) are dropped.
+ */
+export function toHistory(rows: unknown[], range: HistoryRange, memField: "mem" | "memused"): HistoryPoint[] {
+  const { span, slot } = HISTORY[range];
+  const slots = new Map<number, { cpu: number[]; mem: number[] }>();
+  for (const raw of rows) {
+    const r = (raw ?? {}) as Record<string, unknown>;
+    const time = Number(r.time);
+    if (!Number.isFinite(time) || time <= 0) continue;
+    const at = Math.floor(time / slot) * slot;
+    const into = slots.get(at) ?? { cpu: [], mem: [] };
+    slots.set(at, into);
+    if (typeof r.cpu === "number" && Number.isFinite(r.cpu)) into.cpu.push(r.cpu);
+    const mem = r[memField];
+    if (typeof mem === "number" && Number.isFinite(mem)) into.mem.push(mem);
+  }
+  const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+  const times = [...slots.keys()].sort((a, b) => a - b);
+  const from = (times.at(-1) ?? 0) - span;
+  return times
+    .filter((at) => at >= from)
+    .map((at) => {
+      const { cpu, mem } = slots.get(at)!;
+      const bytes = mean(mem);
+      return { at: at * 1000, cpu: mean(cpu), mem: bytes === null ? null : Math.round(bytes) };
+    });
+}
 
 function toCt(raw: unknown): CtSummary | null {
   if (!raw || typeof raw !== "object") return null;
@@ -336,6 +375,16 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return { storage, used: num(r.used), total: num(r.total), avail: num(r.avail), active: r.active === 1 };
   }
 
+  /** Past CPU and memory use of a CT (VM.Audit), or of the host for null (Sys.Audit). */
+  async function history(vmid: number | null, range: HistoryRange): Promise<HistoryPoint[]> {
+    if (!HISTORY_RANGES.includes(range)) throw new Error(`bad history range ${String(range)}`);
+    const of = vmid === null ? "" : `/lxc/${checkVmid(vmid)}`;
+    const node = await resolveNode();
+    const data = await call("GET", `/nodes/${node}${of}/rrddata?timeframe=${range}&cf=AVERAGE`);
+    if (!Array.isArray(data)) throw new ProxmoxError("Proxmox history is not an array", 200);
+    return toHistory(data, range, vmid === null ? "memused" : "mem");
+  }
+
   /** The CT's IPv4 address from its `net0` config, or null (DHCP, or none). */
   async function ctIp(vmid: number): Promise<string | null> {
     const id = checkVmid(vmid);
@@ -345,7 +394,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return m?.[1] ?? null;
   }
 
-  return { listCts, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, ctIp };
+  return { listCts, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, history, ctIp };
 }
 
 export type ProxmoxClient = ReturnType<typeof createProxmoxClient>;

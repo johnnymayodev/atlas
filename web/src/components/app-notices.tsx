@@ -14,7 +14,7 @@ const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown
 export function AppNotices({ overview, atlas, className }: { overview: Overview; atlas: Atlas; className?: string }) {
   const failed = Object.entries(atlas.power).filter(([, p]) => p.error);
   const dismiss = (onClick: () => void) => (
-    <Button size="sm" variant="secondary" onClick={onClick}>
+    <Button variant="secondary" onClick={onClick}>
       Dismiss
     </Button>
   );

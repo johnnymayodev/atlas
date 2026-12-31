@@ -8,6 +8,7 @@ import {
   PowerGuardError,
   ProxmoxError,
   type ProxmoxOptions,
+  toHistory,
 } from "./proxmox";
 import {
   CONFIG_207,
@@ -226,6 +227,58 @@ describe("host and CT details for the overview", () => {
       "GET /nodes/pve/lxc/207/config": data({ ...CONFIG_207, net0: "name=eth0,bridge=vmbr0,ip=dhcp,type=veth" }),
     });
     expect(await c.ctIp(207)).toBeNull();
+  });
+});
+
+describe("history", () => {
+  // Shapes from Proxmox's rrddata: rows without a value leave the field out.
+  test("a CT's hour, with a gap while it was off", async () => {
+    const { c, calls } = client({
+      "GET /nodes/pve/lxc/207/rrddata?timeframe=hour&cf=AVERAGE": data([
+        { time: 1_800_000_000, maxcpu: 2, cpu: 0.25, mem: 1000, maxmem: 4000 },
+        { time: 1_800_000_060, maxcpu: 2, maxmem: 4000 },
+        { time: 1_800_000_120, cpu: 0, mem: 500.4 },
+      ]),
+    });
+    expect(await c.history(207, "hour")).toEqual([
+      { at: 1_800_000_000_000, cpu: 0.25, mem: 1000 },
+      { at: 1_800_000_060_000, cpu: null, mem: null },
+      { at: 1_800_000_120_000, cpu: 0, mem: 500 },
+    ]);
+    expect(calls[0]!.method).toBe("GET");
+  });
+
+  test("the host names its memory differently", async () => {
+    const { c } = client({
+      "GET /nodes/pve/rrddata?timeframe=week&cf=AVERAGE": data([{ time: 1_800_000_000, cpu: 0.1, memused: 7, memtotal: 9 }]),
+    });
+    expect(await c.history(null, "week")).toEqual([{ at: 1_800_000_000_000, cpu: 0.1, mem: 7 }]);
+  });
+
+  test("a day of minutes becomes 5-minute averages", () => {
+    const start = 1_800_000_000;
+    const rows = Array.from({ length: 1440 }, (_, i) => ({ time: start + i * 60, cpu: (i % 5) / 10, mem: 100 }));
+    const points = toHistory(rows, "day", "mem");
+    expect(points).toHaveLength(288);
+    expect(points[0]).toEqual({ at: start * 1000, cpu: expect.closeTo(0.2), mem: 100 });
+  });
+
+  test("drops rows it can't place or that are older than the range", () => {
+    const rows = [null, { cpu: 1 }, { time: "x" }, { time: 1_799_990_000, cpu: 1 }, { time: 1_800_000_000, cpu: "NaN", mem: null }];
+    expect(toHistory(rows, "hour", "mem")).toEqual([{ at: 1_800_000_000_000, cpu: null, mem: null }]);
+    expect(toHistory([], "hour", "mem")).toEqual([]);
+  });
+
+  test("rejects a bad range or CT id before any request", async () => {
+    const { c, calls } = client({});
+    await rejects(() => c.history(207, "year" as "week"));
+    await rejects(() => c.history(99, "day"));
+    expect(calls).toEqual([]);
+  });
+
+  test("an answer that isn't a list is an error", async () => {
+    const { c } = client({ "GET /nodes/pve/rrddata?timeframe=day&cf=AVERAGE": data({}) });
+    expect((await rejects(() => c.history(null, "day"))).message).toBe("Proxmox history is not an array");
   });
 });
 

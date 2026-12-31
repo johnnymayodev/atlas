@@ -1,24 +1,30 @@
-import { UsageBars } from "@/components/usage-bars";
+import { Section, UsageBar } from "@/components/parts";
+import { ChartHead, RangePicker, UsageChart } from "@/components/usage-chart";
+import type { PageProps } from "@/components/page";
+import { useHistory } from "@/hooks/use-history";
 import type { CtView } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
 
-export function CtUsage({ ct }: { ct: CtView }) {
-  if (ct.status !== null && ct.status !== "running") {
-    return <p className="text-sm text-muted-foreground">Nothing to show while it's {ct.status}.</p>;
-  }
-  const amount = (used: number | null, total: number | null) =>
-    used !== null && total ? `${bytes(used)} of ${bytes(total)}` : null;
+const amount = (used: number | null, total: number | null) => (used !== null && total ? `${bytes(used)} of ${bytes(total)}` : null);
+
+/** CPU and memory over time, and how full the disk is. */
+export function CtUsage({ ct, now, range, onRange }: { ct: CtView } & Pick<PageProps, "now" | "range" | "onRange">) {
+  const history = useHistory(ct.id, range);
+  const on = ct.status === "running";
+  const cpu = on ? ct.cpu : null;
+  const mem = on ? ct.mem : null;
+  const chart = { history, range, now, className: "h-28" };
   return (
-    <UsageBars
-      items={[
-        {
-          label: "CPU",
-          text: ct.cpus ? `of ${ct.cpus} core${ct.cpus === 1 ? "" : "s"}` : null,
-          pct: ct.cpu === null ? null : Math.min(100, Math.round(ct.cpu * 100)),
-        },
-        { label: "Memory", text: amount(ct.mem, ct.maxmem), pct: percent(ct.mem, ct.maxmem) },
-        { label: "Root disk", text: amount(ct.disk, ct.maxdisk), pct: percent(ct.disk, ct.maxdisk) },
-      ]}
-    />
+    <Section title="Usage" aside={<RangePicker range={range} onRange={onRange} />}>
+      <div>
+        <ChartHead title="CPU">{cpu === null ? "–" : `${Math.round(cpu * 100)}% of ${ct.cpus} core${ct.cpus === 1 ? "" : "s"}`}</ChartHead>
+        <UsageChart {...chart} metric="cpu" live={cpu} max={1} />
+      </div>
+      <div>
+        <ChartHead title="Memory">{amount(mem, ct.maxmem) ?? "–"}</ChartHead>
+        <UsageChart {...chart} metric="mem" live={mem} max={ct.maxmem} />
+      </div>
+      <UsageBar label="Root disk" text={on ? amount(ct.disk, ct.maxdisk) : null} pct={on ? percent(ct.disk, ct.maxdisk) : null} />
+    </Section>
   );
 }

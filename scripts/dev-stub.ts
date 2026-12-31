@@ -7,7 +7,7 @@
 // larger host. Never part of the image.
 import { join } from "node:path";
 import { createApp } from "../server/src/app";
-import type { Job, RestorePoint, TaskStatus } from "../server/src/api-types";
+import type { HistoryPoint, HistoryRange, Job, RestorePoint, TaskStatus } from "../server/src/api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
 import { hashPassword } from "../server/src/auth";
 import { loadConfig } from "../server/src/config";
@@ -218,6 +218,30 @@ const tasks = new Map<string, number>();
 const reachable = () => {
   if (process.env.ATLAS_STUB === "pve-down") throw new ProxmoxError("cannot reach Proxmox at 192.0.2.10:8006", 0);
 };
+
+/** Made-up use that ends at `now`: a daily rhythm, some noise, and a nightly peak. The same on every load. */
+const SLOTS: Record<HistoryRange, [slot: number, count: number]> = { hour: [60, 60], day: [300, 288], week: [1800, 336] };
+function madeUpHistory(range: HistoryRange, seed: number, now: { cpu: number; mem: number; maxmem: number }, offFor = 0): HistoryPoint[] {
+  const [slot, count] = SLOTS[range];
+  const end = Math.floor(sec() / slot) * slot;
+  const noise = (n: number) => {
+    const x = Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  return Array.from({ length: count + 1 }, (_, i) => {
+    const t = end - (count - i) * slot;
+    if (end - t < offFor) return { at: t * 1000, cpu: null, mem: null };
+    const day = (t % 86_400) / 86_400;
+    // Fades out towards the end, so the line meets the value shown next to it.
+    const away = Math.min((count - i) / 6, 1);
+    const wave = Math.sin((day + seed / 7) * 2 * Math.PI);
+    const peak = Math.exp(-(((day - 0.125) * 40) ** 2));
+    const cpu = now.cpu * (1 + away * (0.35 * wave + 0.7 * (noise(t / slot) - 0.5))) + away * peak * 0.35;
+    const mem = now.mem * (1 + away * (0.07 * wave + 0.03 * (noise(t / slot + 0.5) - 0.5) + 0.06 * peak));
+    return { at: t * 1000, cpu: Math.min(Math.max(cpu, 0), 1), mem: Math.round(Math.min(mem, now.maxmem)) };
+  });
+}
+
 const proxmox: ProxmoxClient = {
   listCts: async () => {
     reachable();
@@ -235,6 +259,15 @@ const proxmox: ProxmoxClient = {
     cpu: 0.11, cpus: 32, cpuModel: "Stub CPU", memUsed: 12.4 * GiB, memTotal: 62.7 * GiB, uptime: 2_210_000, pveVersion: "stub",
   }),
   storageStatus: async (storage) => ({ storage, used: 168 * GiB, total: 816 * GiB, avail: 648 * GiB, active: true }),
+  history: async (id, range) => {
+    reachable();
+    if (id === null) return madeUpHistory(range, 3, { cpu: 0.11, mem: 12.4 * GiB, maxmem: 62.7 * GiB });
+    const c = find(id);
+    if (c.status === "running") return madeUpHistory(range, id, c);
+    // Off for the last third of whatever is shown.
+    const [slot, count] = SLOTS[range];
+    return madeUpHistory(range, id, { cpu: 0.2, mem: c.maxmem * 0.4, maxmem: c.maxmem }, (slot * count) / 3);
+  },
   ctIp: async (id) => {
     reachable();
     return `192.0.2.${id}`;

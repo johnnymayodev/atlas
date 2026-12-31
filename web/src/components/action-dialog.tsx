@@ -63,13 +63,13 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
         {spec.outage && (
-          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg bg-destructive/15 px-5 py-4 text-sm">
+          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-md bg-destructive/10 px-3.5 py-3 text-sm">
             <input
               type="checkbox"
               checked={accepted}
               disabled={pending}
               onChange={(e) => setAccepted(e.target.checked)}
-              className="-my-px size-5.5 shrink-0 cursor-pointer accent-destructive outline-offset-2 outline-ring focus-visible:outline-2"
+              className="mt-0.5 size-4 shrink-0 cursor-pointer accent-destructive"
             />
             <span>{spec.outage} I understand.</span>
           </label>

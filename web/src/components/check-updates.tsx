@@ -1,11 +1,11 @@
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
-import type { ViewProps } from "@/components/view";
+import type { PageProps } from "@/components/page";
 import type { Overview } from "@/lib/api";
 import { ago } from "@/lib/format";
 
 /** Looks for new images, or sets that up first. */
-export function CheckButton({ overview, atlas, onEnableUpdates }: Pick<ViewProps, "overview" | "atlas" | "onEnableUpdates">) {
+export function CheckButton({ overview, atlas, onEnableUpdates }: Pick<PageProps, "overview" | "atlas" | "onEnableUpdates">) {
   if (!overview.dockerUpdatesEnabled) return <Button onClick={onEnableUpdates}>Enable updates</Button>;
   return (
     <Button disabled={atlas.checking} onClick={atlas.check}>

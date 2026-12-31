@@ -20,7 +20,7 @@ export function CtImages({ ct }: { ct: CtView }) {
   return (
     <ul className="divide-y text-sm">
       {ct.managed.images.map((i) => (
-        <li key={i.container} className="flex items-start gap-4 py-3 first:pt-0 last:pb-0">
+        <li key={i.container} className="flex items-start gap-4 py-2.5 first:pt-0 last:pb-0">
           <div className="min-w-0 flex-1">
             <p className="font-medium wrap-anywhere">
               {i.container}

@@ -1,11 +1,11 @@
 import { Meter as Primitive } from "@base-ui/react/meter";
 
-/** A thin usage bar: neutral, amber from 70%, red from 85%. */
-export function Meter({ value, label }: { value: number; label: string }) {
-  const color = value >= 85 ? "bg-destructive" : value >= 70 ? "bg-warning" : "bg-foreground";
+/** A thin bar. Usage turns amber from 80% and red from 90%; `plain` is for shares that can't be too high. */
+export function Meter({ value, label, plain }: { value: number; label: string; plain?: boolean }) {
+  const color = plain || value < 80 ? "bg-series" : value < 90 ? "bg-warning-fill" : "bg-destructive-fill";
   return (
     <Primitive.Root value={value} aria-label={label}>
-      <Primitive.Track className="h-2 overflow-hidden rounded-full bg-fill">
+      <Primitive.Track className="h-1.5 overflow-hidden rounded-full bg-track">
         <Primitive.Indicator className={`rounded-full ${color}`} />
       </Primitive.Track>
     </Primitive.Root>

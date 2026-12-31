@@ -8,7 +8,7 @@ import type { CtProps } from "./types";
 
 export const POWER_ICON: Record<PowerAction, LucideIcon> = { start: Play, reboot: RotateCw, shutdown: Power, stop: PowerOff };
 
-const DOING: Record<PowerAction, string> = {
+export const DOING: Record<PowerAction, string> = {
   start: "Starting…",
   shutdown: "Shutting down…",
   stop: "Stopping…",
@@ -36,8 +36,7 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
         return (
           <Button
             key={action}
-            size="sm"
-            variant={action === "start" ? "default" : action === "stop" ? "destructive" : "secondary"}
+            variant={action === "stop" ? "destructive" : "secondary"}
             disabled={busy}
             onClick={() => onAction({ kind: "power", id: ct.id, action })}
           >

@@ -23,6 +23,8 @@ actions.
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |
+| `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
+| `GET /api/cts/:id/history?range=day` | The same for one CT |
 | `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point |
 | `GET /api/cts/:id/log` | The last job's log, as plain text |
 | `POST /api/cts/:id/update` | Start an update. 202 with `{ct, job, unit}` |
@@ -50,6 +52,22 @@ CTs in `/etc/atlas/cts.conf` that a Check now has seen. Others get 404.
   stops while the restore point is taken).
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
+
+## History
+
+`{"points": [{"at": 1800000000000, "cpu": 0.12, "mem": 536870912}]}`, oldest
+first. `at` is in ms, `cpu` is 0–1 of the cores, `mem` is in bytes. `cpu` and
+`mem` are null where Proxmox recorded nothing, e.g. while a CT was off.
+
+| `range` | One point per |
+|---|---|
+| `hour` | minute |
+| `day` (default) | 5 minutes |
+| `week` | 30 minutes |
+
+Any other range is a 400. The numbers come from Proxmox's own records on every
+request. Atlas stores none, so a container has history from before Atlas was
+installed.
 
 ## Errors
 
