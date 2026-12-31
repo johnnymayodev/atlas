@@ -112,4 +112,18 @@ export type PairingStart = {
   paired: boolean;
 };
 
+export type HistoryRange = "hour" | "day" | "week";
+
+export type HistoryPoint = {
+  /** Unix ms, the start of the slot the values are averaged over. */
+  at: number;
+  /** 0..1 of the cores. Null when Proxmox has nothing for that time, e.g. while a CT is off. */
+  cpu: number | null;
+  /** Bytes in use. */
+  mem: number | null;
+};
+
+/** Oldest first. */
+export type History = { points: HistoryPoint[] };
+
 export type CtDetail = { ct: CtView; events: EventView[]; proxmoxError: string | null };

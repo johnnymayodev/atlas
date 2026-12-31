@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { parseRoute } from "@/lib/route";
+import { pageOf, parseRoute } from "@/lib/route";
 
 const listeners = new Set<() => void>();
 
@@ -12,17 +12,21 @@ function subscribe(fn: () => void) {
   };
 }
 
-/** Opens a page at its top. `keepScroll` is for parts of a page, such as tabs. */
-export function navigate(path: string, { keepScroll = false } = {}) {
+const currentPage = () => pageOf(location.pathname, (history.state as { under?: unknown } | null)?.under);
+
+/** Opens a page at its top. A container opens over the page that's there, which stays where it is. */
+export function navigate(path: string) {
   if (path === location.pathname) return;
-  history.pushState(null, "", path);
+  const under = currentPage();
+  history.pushState({ under }, "", path);
   // Not on Back: the browser returns to the old place itself.
-  if (!keepScroll) window.scrollTo(0, 0);
+  if (currentPage() !== under) window.scrollTo(0, 0);
   for (const fn of listeners) fn();
 }
 
-/** The page in the URL. See lib/route.ts for the paths. */
+/** What the URL asks for, and the page to show: with a container open, the one behind it. */
 export function useRoute() {
   const path = useSyncExternalStore(subscribe, () => location.pathname);
-  return useMemo(() => parseRoute(path), [path]);
+  const page = useSyncExternalStore(subscribe, currentPage);
+  return useMemo(() => ({ route: parseRoute(path), page }), [path, page]);
 }

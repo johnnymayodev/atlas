@@ -1,20 +1,38 @@
-import type { Status } from "@/lib/status";
+import { CircleArrowUp, CircleCheck, CircleDashed, CircleX, Clock, type LucideIcon } from "lucide-react";
+import type { CtView, PowerAction } from "@/lib/api";
+import { DOING } from "@/components/ct/ct-power";
+import type { Status, Tone } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-export const toneDot: Record<Status["tone"], string> = {
-  ok: "bg-success",
-  warn: "bg-warning",
-  bad: "bg-destructive",
-  info: "bg-info",
-  idle: "border-2 border-muted-foreground",
+const TONE: Record<Tone, [LucideIcon, string]> = {
+  ok: [CircleCheck, "text-success"],
+  warn: [CircleArrowUp, "text-warning"],
+  bad: [CircleX, "text-destructive"],
+  info: [Clock, "text-info"],
+  idle: [CircleDashed, "text-muted-foreground"],
 };
 
-/** A colored dot and the state in words. The text keeps the normal color, so it reads on glass too. */
-export function StatusPill({ status }: { status: Status }) {
+/** An icon and the state in words, in the color of the state. */
+export function StatusPill({ status, className }: { status: Status; className?: string }) {
+  const [Icon, color] = TONE[status.tone];
   return (
-    <span className="inline-flex items-center gap-2 text-sm font-medium whitespace-nowrap">
-      <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", toneDot[status.tone])} />
+    <span className={cn("inline-flex items-center gap-1.5 align-middle text-xs font-medium whitespace-nowrap", color, className)}>
+      <Icon aria-hidden className="size-4 shrink-0" />
       {status.text}
+    </span>
+  );
+}
+
+/** Whether a CT runs: a dot, filled when it does. `doing` is the power action that's under way. */
+export function RunState({ ct, doing }: { ct: Pick<CtView, "status">; doing?: PowerAction | null }) {
+  const on = ct.status === "running";
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 align-middle text-xs whitespace-nowrap", (!on || doing) && "text-muted-foreground")}>
+      <span
+        aria-hidden
+        className={cn("size-2 shrink-0 rounded-full", doing ? "bg-info" : on ? "bg-success" : "border-2 border-muted-foreground")}
+      />
+      <span className="first-letter:uppercase">{doing ? DOING[doing] : (ct.status ?? "unknown")}</span>
     </span>
   );
 }

@@ -1,23 +1,25 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
-import { Console } from "@/components/console/console";
+import { AppNotices } from "@/components/app-notices";
+import { CtPanel } from "@/components/ct-panel";
 import { DockerUpdatesDialog } from "@/components/docker-updates-dialog";
 import { Login } from "@/components/login";
 import { QuickSearch } from "@/components/quick-search";
 import { StartError, StartLoading } from "@/components/start-screen";
+import { Nav } from "@/components/nav";
+import type { PageProps } from "@/components/page";
+import { ActivityPage } from "@/components/pages/activity";
+import { ContainersPage } from "@/components/pages/containers";
+import { HostPage } from "@/components/pages/host";
+import { UpdatesPage } from "@/components/pages/updates";
 import { Button } from "@/components/ui/button";
-import { pageFocus, type ViewProps } from "@/components/view";
-import { ViewError } from "@/components/view-error";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
-import { useRoute } from "@/hooks/use-route";
-import { useView, viewSwitched } from "@/hooks/use-view";
-import { api, setSignedOutHandler } from "@/lib/api";
-import { PAGE_TITLE } from "@/lib/route";
-import { type ActionRequest, ctName } from "@/lib/status";
-
-// Its own file, so browsers that show the console don't download it.
-const MapView = lazy(() => import("@/components/map/map"));
+import { navigate, useRoute } from "@/hooks/use-route";
+import { useWide } from "@/hooks/use-wide";
+import { api, type HistoryRange, setSignedOutHandler } from "@/lib/api";
+import { ctPath, PAGE_TITLE, pagePath } from "@/lib/route";
+import { type ActionRequest, ctName, updateLists } from "@/lib/status";
 
 type Session = { authenticated: boolean; passwordSet: boolean };
 
@@ -44,12 +46,13 @@ export function App() {
   return <Shell onSignOut={() => setSession({ ...session, authenticated: false })} />;
 }
 
-/** Loads the data and owns the dialogs. The view shows it. */
+/** Loads the data and owns the dialogs. The pages and the container panel show it. */
 function Shell({ onSignOut }: { onSignOut: () => void }) {
   const atlas = useAtlas();
-  const route = useRoute();
-  const view = useView();
+  const { route, page } = useRoute();
+  const wide = useWide();
   const now = useNow(30_000);
+  const [range, setRange] = useState<HistoryRange>("day");
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -62,6 +65,22 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     document.title = title ? `${title} · Atlas` : "Atlas";
   }, [title]);
 
+  const main = useRef<HTMLElement>(null);
+  const openId = route.page === "ct" ? route.id : undefined;
+  const closePanel = useCallback(() => navigate(pagePath(page)), [page]);
+
+  // When the panel goes, the keyboard goes back to the container it was about.
+  useEffect(() => {
+    if (openId === undefined) return;
+    return () => {
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || document.querySelector("[data-slot=ct-panel]")) return;
+        const link = main.current?.querySelector<HTMLElement>(`a[href="${ctPath(openId)}"]`);
+        (link ?? main.current)?.focus({ preventScroll: true });
+      });
+    };
+  }, [openId]);
+
   const signOut = () => api.logout().then(onSignOut, (err: Error) => setSignOutError(err.message));
 
   if (!overview) {
@@ -72,44 +91,50 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     );
   }
 
-  const props: ViewProps = {
-    route,
+  const props: PageProps = {
     overview,
     atlas,
     now,
+    range,
+    onRange: setRange,
     onAction: setAction,
     onEnableUpdates: () => setPairOpen(true),
-    onSearch: () => setSearchOpen(true),
-    onSignOut: signOut,
-    signOutError,
   };
+  // On phones the panel covers everything else, so nothing behind it takes the keyboard.
+  const covered = openId !== undefined && !wide;
 
   return (
     <>
-      {view === "map" ? (
-        <ViewError>
-          <Suspense fallback={<StartLoading>Loading the map…</StartLoading>}>
-            <MapView {...props} />
-            <FocusPage />
-          </Suspense>
-        </ViewError>
-      ) : (
-        <>
-          <Console {...props} />
-          <FocusPage />
-        </>
-      )}
+      <div inert={covered} className="split:grid split:grid-cols-[12.5rem_minmax(0,1fr)]">
+        <a
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault();
+            main.current?.focus();
+          }}
+          className="sr-only z-40 rounded-md bg-primary px-4 py-2.5 font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        >
+          Skip to content
+        </a>
+        <Nav
+          page={page}
+          waiting={updateLists(overview.cts).pending.length}
+          onSearch={() => setSearchOpen(true)}
+          onSignOut={signOut}
+          signOutError={signOutError}
+        />
+        <main ref={main} id="main" tabIndex={-1} className="min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5">
+          <AppNotices overview={overview} atlas={atlas} className="mb-4" />
+          {page === "containers" && <ContainersPage {...props} open={openId} />}
+          {page === "updates" && <UpdatesPage {...props} />}
+          {page === "activity" && <ActivityPage {...props} />}
+          {page === "host" && <HostPage {...props} />}
+        </main>
+      </div>
+      {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} />}
       <QuickSearch cts={overview.cts} atlas={atlas} open={searchOpen} onOpenChange={setSearchOpen} onAction={setAction} />
       {action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />}
       {pairOpen && <DockerUpdatesDialog atlas={atlas} onClose={() => setPairOpen(false)} />}
     </>
   );
-}
-
-/** The switch goes away with the view it's in, so move the keyboard to the new one. */
-function FocusPage() {
-  useEffect(() => {
-    if (viewSwitched()) pageFocus()?.focus({ preventScroll: true });
-  }, []);
-  return null;
 }

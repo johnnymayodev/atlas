@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /** The `split` breakpoint of index.css. */
-export const WIDE = "(min-width: 51.25rem)";
+const WIDE = "(min-width: 51.25rem)";
 
 const query = matchMedia(WIDE);
 

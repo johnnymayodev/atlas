@@ -1,0 +1,62 @@
+import { CheckButton, checkedText, EnableNotice } from "@/components/check-updates";
+import { CtActions } from "@/components/ct/ct-actions";
+import { CtJob } from "@/components/ct/ct-job";
+import { CtIcon } from "@/components/ct-icon";
+import type { PageProps } from "@/components/page";
+import { boxClass, PageHeader } from "@/components/parts";
+import { CtLink } from "@/components/route-link";
+import { StatusPill } from "@/components/status-pill";
+import type { CtView } from "@/lib/api";
+import { PAGE_TITLE } from "@/lib/route";
+import { ctStatus, ctSummary, isActive, updateLists } from "@/lib/status";
+import { cn } from "@/lib/utils";
+
+export function UpdatesPage(props: PageProps) {
+  const { overview, now } = props;
+  const { pending, unchecked } = updateLists(overview.cts);
+  return (
+    <>
+      <PageHeader title={PAGE_TITLE.updates} sub={checkedText(overview, now)} action={<CheckButton {...props} />} />
+      <EnableNotice overview={overview} className="mb-4" />
+      {pending.length > 0 && <List {...props} cts={pending} />}
+      {!pending.length && overview.dockerUpdatesEnabled && (
+        <p className={cn(boxClass, "p-4 text-muted-foreground")}>
+          {overview.lastCheck === null ? "Press Check now to look for new images." : "The last check found no newer images."}
+        </p>
+      )}
+      {unchecked.length > 0 && (
+        <>
+          <h2 className="mt-6 mb-2 font-semibold">Couldn't check</h2>
+          <List {...props} cts={unchecked} />
+        </>
+      )}
+    </>
+  );
+}
+
+const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] }) => (
+  <ul className={cn(boxClass, "divide-y")}>
+    {cts.map((ct) => (
+      <li key={ct.id} className="flex flex-wrap items-start gap-x-3.5 gap-y-3 p-4">
+        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-track text-muted-foreground">
+          <CtIcon ct={ct} />
+        </span>
+        <div className="min-w-0 flex-1 basis-60">
+          <p className="flex flex-wrap items-center gap-x-3">
+            <CtLink ct={ct} />
+            <StatusPill status={ctStatus({ ...ct, self: false })} />
+          </p>
+          <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, overview.lastCheck).text}</p>
+          {isActive(ct.managed?.job) && (
+            <div className="mt-3 max-w-md">
+              <CtJob ct={ct} error={atlas.jobErrors[ct.id]} />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2 empty:hidden max-split:w-full max-split:*:flex-1">
+          <CtActions ct={ct} onAction={onAction} />
+        </div>
+      </li>
+    ))}
+  </ul>
+);

@@ -1,0 +1,94 @@
+import { X } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
+import { CtIcon } from "@/components/ct-icon";
+import { CtCallout } from "@/components/ct/ct-callout";
+import { CtFacts, CtRunning } from "@/components/ct/ct-facts";
+import { CtHistory } from "@/components/ct/ct-history";
+import { CtImages } from "@/components/ct/ct-images";
+import { CtJob } from "@/components/ct/ct-job";
+import { CtPower } from "@/components/ct/ct-power";
+import { CtUsage } from "@/components/ct/ct-usage";
+import type { PageProps } from "@/components/page";
+import { Section } from "@/components/parts";
+import { Button } from "@/components/ui/button";
+import { isDialogOpen } from "@/components/ui/dialog";
+import { ctName } from "@/lib/status";
+
+/** One container, over the page it was opened from. On phones it covers the page. */
+export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onClose: () => void }) {
+  const { overview, atlas, now, onAction } = props;
+  const ct = overview.cts.find((c) => c.id === id);
+
+  useEffect(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), [id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Escape first closes what is open on top, or leaves a field.
+      if (e.key !== "Escape" || e.defaultPrevented || isDialogOpen() || e.target instanceof HTMLInputElement) return;
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (!ct) {
+    return (
+      <Frame title={`CT ${id}`} onClose={onClose}>
+        <p className="text-muted-foreground">
+          {overview.proxmoxError
+            ? `Atlas can't tell whether there's a container with ID ${id} until it can read Proxmox.`
+            : `There's no container with ID ${id}.`}
+        </p>
+      </Frame>
+    );
+  }
+  return (
+    <Frame key={id} icon={<CtIcon ct={ct} />} title={ctName(ct)} sub={<CtRunning ct={ct} />} onClose={onClose}>
+      <CtCallout ct={ct} atlas={atlas} now={now} onAction={onAction} />
+      {ct.managed?.job && <CtJob ct={ct} error={atlas.jobErrors[id]} />}
+      <Section title="Power">
+        <CtPower ct={ct} atlas={atlas} onAction={onAction} />
+      </Section>
+      <CtUsage ct={ct} now={now} range={props.range} onRange={props.onRange} />
+      <Section title="Images">
+        <CtImages ct={ct} />
+      </Section>
+      <Section title="Details">
+        <CtFacts ct={ct} />
+      </Section>
+      <Section title="Activity">
+        <CtHistory ct={ct} powering={atlas.power[id] !== undefined} now={now} />
+      </Section>
+    </Frame>
+  );
+}
+
+function Frame({ icon, title, sub, onClose, children }: {
+  icon?: ReactNode;
+  title: string;
+  sub?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <aside
+      data-slot="ct-panel"
+      aria-labelledby="panel-title"
+      className="fixed inset-y-0 right-0 z-30 flex w-full flex-col border-input bg-card split:w-110 split:border-l split:shadow-[-12px_0_32px_#0002]"
+    >
+      <header className="flex items-center gap-3 border-b px-5 py-3.5">
+        {icon && <span className="grid size-9 shrink-0 place-items-center rounded-md bg-track text-muted-foreground">{icon}</span>}
+        <div className="min-w-0 flex-1">
+          <h2 id="panel-title" tabIndex={-1} className="text-lg/6 font-semibold wrap-anywhere outline-none">
+            {title}
+          </h2>
+          {sub}
+        </div>
+        <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+          <X aria-hidden className="size-4.5" />
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain *:px-5 *:py-4">{children}</div>
+    </aside>
+  );
+}

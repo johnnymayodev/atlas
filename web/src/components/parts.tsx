@@ -1,28 +1,55 @@
 // Small pieces that several pages use.
 import type { ReactNode } from "react";
-import type { EventView } from "@/lib/api";
+import { CtLink } from "@/components/route-link";
+import { Meter } from "@/components/ui/meter";
+import type { CtView, EventView } from "@/lib/api";
 import { ago } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
-export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+/** The title of a page, what's new, and what to do on it. */
+export function PageHeader({ title, sub, action }: { title: string; sub?: ReactNode; action?: ReactNode }) {
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {aside && <div className="text-xs text-muted-foreground">{aside}</div>}
-      </div>
-      {children}
+    <header className="mb-4 flex min-h-8 flex-wrap items-center gap-x-3.5 gap-y-2">
+      <h1 className="text-xl/7 font-semibold max-split:w-full">{title}</h1>
+      <p className="mr-auto text-xs text-muted-foreground split:ml-auto split:mr-0">{sub}</p>
+      {action}
+    </header>
+  );
+}
+
+export const boxClass = "min-w-0 rounded-lg border bg-card";
+
+/** A titled box on a page. */
+export function Box({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <section className={cn(boxClass, "p-4", className)}>
+      <Section title={title} aside={aside}>
+        {children}
+      </Section>
     </section>
   );
 }
 
-/** Labels and values. Leaves out what isn't known. */
-export function Facts({ items }: { items: [label: string, value: string | null][] }) {
+export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <dl className="flex flex-col gap-3 text-sm tabular-nums">
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {aside && <div className="text-xs text-muted-foreground">{aside}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Labels and values. Leaves out what isn't known. */
+export function Facts({ items }: { items: [label: string, value: string | null | undefined][] }) {
+  return (
+    <dl className="divide-y">
       {items.map(
         ([label, value]) =>
           value && (
-            <div key={label} className="flex justify-between gap-4">
+            <div key={label} className="flex justify-between gap-4 py-1.5 first:pt-0 last:pb-0">
               <dt className="shrink-0 text-muted-foreground">{label}</dt>
               <dd className="text-right wrap-anywhere">{value}</dd>
             </div>
@@ -32,25 +59,42 @@ export function Facts({ items }: { items: [label: string, value: string | null][
   );
 }
 
-export function History({ events, now, name }: { events: EventView[]; now: number; name?: (ct: number) => string }) {
-  if (!events.length) return <p className="text-sm text-muted-foreground">Nothing yet. Checks, updates and power actions show up here.</p>;
+/** A name and an amount with a bar below it. Values Atlas can't read show as "–". */
+export function UsageBar({ label, text, pct, plain }: { label: string; text: string | null; pct: number | null; plain?: boolean }) {
   return (
-    <ul className="divide-y text-sm">
-      {events.map((e) => (
-        <li key={e.id} className="flex flex-col gap-x-4 py-3 first:pt-0 last:pb-0 @md:flex-row">
-          <time
-            dateTime={new Date(e.at).toISOString()}
-            title={new Date(e.at).toLocaleString()}
-            className="w-24 shrink-0 text-muted-foreground tabular-nums"
-          >
-            {ago(e.at, now)}
-          </time>
-          <span className="min-w-0 wrap-anywhere">
-            {name && e.ct !== 0 && <span className="font-medium">{name(e.ct)}: </span>}
-            {e.message}
-          </span>
-        </li>
-      ))}
+    <div>
+      <p className="mb-1.5 flex justify-between gap-2">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="text-right">{text ?? "–"}</span>
+      </p>
+      {pct !== null && <Meter value={pct} label={label} plain={plain} />}
+    </div>
+  );
+}
+
+/** `cts` adds the name of the container each event is about, as a link if it's still there. */
+export function History({ events, now, cts }: { events: EventView[]; now: number; cts?: CtView[] }) {
+  if (!events.length) return <p className="text-muted-foreground">Nothing yet. Checks, updates and power actions show up here.</p>;
+  return (
+    <ul className="divide-y">
+      {events.map((e) => {
+        const ct = cts?.find((c) => c.id === e.ct);
+        return (
+          <li key={e.id} className="flex justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
+            <div className="min-w-0 wrap-anywhere">
+              {cts && e.ct !== 0 && <p>{ct ? <CtLink ct={ct} /> : <span className="font-semibold">CT {e.ct}</span>}</p>}
+              <p className={cn(cts && e.ct !== 0 && "text-muted-foreground")}>{e.message}</p>
+            </div>
+            <time
+              dateTime={new Date(e.at).toISOString()}
+              title={new Date(e.at).toLocaleString()}
+              className="shrink-0 text-xs text-muted-foreground"
+            >
+              {ago(e.at, now)}
+            </time>
+          </li>
+        );
+      })}
     </ul>
   );
 }

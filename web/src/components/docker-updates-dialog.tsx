@@ -121,7 +121,7 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
         ) : pairing ? (
           <div className="mt-4 flex flex-col gap-3">
             {/* Wraps, so people can read all of what they run as root. */}
-            <pre className="rounded-md bg-fill p-4 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
+            <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
               {pairing.command}
             </pre>
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -133,7 +133,7 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
             </div>
 
             <details className="group mt-2 border-t pt-2 text-sm">
-              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground [&::-webkit-details-marker]:hidden">
                 <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
                 Proxmox host can't reach Atlas directly? Enter its SSH fingerprint manually
               </summary>

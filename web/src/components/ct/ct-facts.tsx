@@ -7,7 +7,7 @@ const RESTORE = { snapshot: "Snapshot", vzdump: "Full backup" };
 /** Whether the CT runs, in words. */
 export function CtRunning({ ct }: { ct: CtView }) {
   return (
-    <p className="text-sm text-muted-foreground first-letter:uppercase">
+    <p className="text-xs text-muted-foreground first-letter:uppercase">
       {ct.status ?? "state unknown"}
       {ct.status === "running" && ct.uptime !== null && ` for ${duration(ct.uptime)}`}
     </p>

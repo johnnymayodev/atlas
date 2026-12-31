@@ -3,21 +3,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-full text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent text-sm font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:not-disabled:bg-primary/85",
-        secondary: "bg-fill hover:not-disabled:bg-fill-strong",
-        ghost: "hover:not-disabled:bg-fill",
-        destructive: "bg-fill text-destructive hover:not-disabled:bg-fill-strong",
+        default: "bg-primary text-primary-foreground hover:not-disabled:bg-primary/88",
+        secondary: "border-input bg-card hover:not-disabled:bg-muted",
+        ghost: "hover:not-disabled:bg-muted",
+        destructive: "border-input bg-card text-destructive hover:not-disabled:bg-muted",
       },
       size: {
         // At least 44px on phones.
-        default: "h-11 px-5 split:h-10",
-        sm: "h-11 px-4 split:h-9",
-        lg: "h-12 px-5 split:h-11",
-        icon: "size-11 split:size-10",
+        default: "h-11 px-3 split:h-8",
+        icon: "size-11 split:size-8",
       },
     },
     defaultVariants: { variant: "default", size: "default" },

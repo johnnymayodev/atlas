@@ -3,9 +3,10 @@
 // choosing: atlas-ctl gets a fixed verb and a numeric CT ID, Proxmox gets a
 // fixed power action. See docs/api.md.
 import type { Context, Hono } from "hono";
+import type { HistoryRange } from "./api-types";
 import { AtlasCtlError } from "./atlas-ctl";
 import { NotConfiguredError, type Ops } from "./ops";
-import { POWER_ACTIONS, PowerGuardError, type PowerAction, ProxmoxError } from "./proxmox";
+import { HISTORY_RANGES, POWER_ACTIONS, PowerGuardError, type PowerAction, ProxmoxError } from "./proxmox";
 
 const ID_RE = /^[1-9][0-9]{2,8}$/;
 const UPID_RE = /^UPID:[A-Za-z0-9.:!@_-]+$/;
@@ -27,6 +28,14 @@ function ctId(c: Context): number | null {
   const id = c.req.param("id") ?? "";
   return ID_RE.test(id) ? Number(id) : null;
 }
+
+/** The `range` of a history request, a day by default. Null when it isn't one of the known ones. */
+function historyRange(c: Context): HistoryRange | null {
+  const range = c.req.query("range") ?? "day";
+  return HISTORY_RANGES.find((r) => r === range) ?? null;
+}
+
+const BAD_RANGE = { error: "range must be hour, day or week" };
 
 export function installRoutes(app: Hono, ops: Ops) {
   const guard =
@@ -72,6 +81,24 @@ export function installRoutes(app: Hono, ops: Ops) {
     guard(async (c, id) => {
       const detail = await ops.ctDetail(id);
       return detail ? c.json(detail) : c.json({ error: `no CT ${id}` }, 404);
+    }),
+  );
+
+  app.get("/api/host/history", async (c) => {
+    const range = historyRange(c);
+    if (!range) return c.json(BAD_RANGE, 400);
+    try {
+      return c.json(await ops.history(null, range));
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
+  app.get(
+    "/api/cts/:id/history",
+    guard(async (c, id) => {
+      const range = historyRange(c);
+      return range ? c.json(await ops.history(id, range)) : c.json(BAD_RANGE, 400);
     }),
   );
 

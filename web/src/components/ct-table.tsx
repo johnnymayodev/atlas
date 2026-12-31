@@ -1,0 +1,169 @@
+import { ArrowDown, ArrowUp, Search } from "lucide-react";
+import { type MouseEvent, useState } from "react";
+import { CtRowActions } from "@/components/ct/ct-actions";
+import { CtIcon } from "@/components/ct-icon";
+import type { PageProps } from "@/components/page";
+import { boxClass } from "@/components/parts";
+import { CtLink } from "@/components/route-link";
+import { RunState, StatusPill } from "@/components/status-pill";
+import { Input } from "@/components/ui/input";
+import { Meter } from "@/components/ui/meter";
+import { Segmented } from "@/components/ui/segmented";
+import { navigate } from "@/hooks/use-route";
+import type { CtView } from "@/lib/api";
+import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortCts } from "@/lib/ct-list";
+import { duration, percent } from "@/lib/format";
+import { ctPath } from "@/lib/route";
+import { ctStatus } from "@/lib/status";
+import { cn } from "@/lib/utils";
+
+/** Columns that go away as the table gets narrower. The narrowest shows them under the name. */
+const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
+  { key: "name", label: "Container", className: "pl-4" },
+  { key: "status", label: "Status" },
+  { key: "updates", label: "Updates" },
+  { key: "cpu", label: "CPU" },
+  { key: "mem", label: "Memory" },
+  { key: "disk", label: "Disk", className: "hidden @4xl:table-cell" },
+  { key: "uptime", label: "Uptime", className: "hidden @5xl:table-cell" },
+];
+const WIDE_CELL = "hidden @3xl:table-cell";
+
+type Props = Pick<PageProps, "atlas" | "onAction"> & {
+  cts: CtView[];
+  /** The one with its panel open. */
+  open?: number;
+};
+
+export function CtTable({ cts, open, atlas, onAction }: Props) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<CtFilter>("all");
+  const [sort, setSort] = useState<Sort>(null);
+  const has = CT_FILTERS.find((f) => f.id === filter)!.has;
+  const rows = sortCts(cts.filter((c) => has(c) && matchesCt(c, query)), sort);
+
+  // The whole row opens the container. The name is the link, for the keyboard and new tabs.
+  const openRow = (e: MouseEvent, id: number) => {
+    if ((e.target as Element).closest("a, button, [role=menu]") || !e.currentTarget.contains(e.target as Node)) return;
+    if (!getSelection()?.isCollapsed) return; // copying an address
+    navigate(ctPath(id));
+  };
+
+  return (
+    <section aria-label="Containers" className={cn(boxClass, "@container")}>
+      <div className="flex flex-wrap items-center gap-3 p-3">
+        <label className="relative w-full split:w-65">
+          <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Name, ID, address or image"
+            aria-label="Search containers"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="pl-8.5"
+          />
+        </label>
+        <Segmented
+          label="Filter"
+          value={filter}
+          options={CT_FILTERS.map((f) => ({ id: f.id, label: `${f.label} ${cts.filter(f.has).length}` }))}
+          onChange={setFilter}
+          className="max-split:w-full max-split:*:px-1"
+        />
+        <p role="status" className="ml-auto text-xs text-muted-foreground max-split:sr-only">
+          {rows.length} of {cts.length}
+        </p>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="border-t p-4 text-muted-foreground">No containers match. Clear the search or pick another filter.</p>
+      ) : (
+        <table className="w-full">
+          <thead className="hidden border-y bg-muted text-left text-xs text-muted-foreground @3xl:table-header-group">
+            <tr>
+              {COLUMNS.map((c) => (
+                <th
+                  key={c.key}
+                  scope="col"
+                  aria-sort={sort?.key === c.key ? (sort.desc ? "descending" : "ascending") : undefined}
+                  className={cn("px-2.5 font-medium whitespace-nowrap", c.className)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSort(nextSort(sort, c.key))}
+                    className={cn("flex h-8.5 items-center gap-1 hover:text-foreground", sort?.key === c.key && "font-semibold text-foreground")}
+                  >
+                    {c.label}
+                    {sort?.key === c.key && (sort.desc ? <ArrowDown aria-hidden className="size-3" /> : <ArrowUp aria-hidden className="size-3" />)}
+                  </button>
+                </th>
+              ))}
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y max-split:border-t">
+            {rows.map((ct) => {
+              const power = atlas.power[ct.id];
+              const on = ct.status === "running";
+              const state = <RunState ct={ct} doing={power && !power.error ? power.action : null} />;
+              const updates = <StatusPill status={ctStatus(ct)} />;
+              return (
+                <tr
+                  key={ct.id}
+                  onClick={(e) => openRow(e, ct.id)}
+                  className={cn("h-11.5 cursor-pointer hover:bg-muted", ct.id === open && "bg-selected hover:bg-selected")}
+                >
+                  <td className="py-1.5 pr-2.5 pl-4">
+                    <div className="flex items-center gap-2.5">
+                      <CtIcon ct={ct} className="size-4 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="flex items-baseline gap-2">
+                          <CtLink ct={ct} className="wrap-anywhere" />
+                          <span className="text-xs text-muted-foreground">{ct.id}</span>
+                        </p>
+                        <p className="flex flex-wrap gap-x-3 @3xl:hidden">
+                          {state}
+                          {updates}
+                        </p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className={cn("px-2.5", WIDE_CELL)}>{state}</td>
+                  <td className={cn("px-2.5", WIDE_CELL)}>{updates}</td>
+                  <td className={cn("px-2.5", WIDE_CELL)}>{on && ct.cpu !== null ? `${Math.round(ct.cpu * 100)}%` : <None />}</td>
+                  <td className={cn("px-2.5", WIDE_CELL)}>
+                    <Use label="Memory" pct={on ? percent(ct.mem, ct.maxmem) : null} />
+                  </td>
+                  <td className="hidden px-2.5 @4xl:table-cell">
+                    <Use label="Disk" pct={on ? percent(ct.disk, ct.maxdisk) : null} />
+                  </td>
+                  <td className="hidden px-2.5 whitespace-nowrap @5xl:table-cell">{on && ct.uptime !== null ? duration(ct.uptime) : <None />}</td>
+                  <td className="w-px pr-3 pl-1">
+                    <CtRowActions ct={ct} atlas={atlas} onAction={onAction} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+const None = () => <span className="text-muted-foreground">–</span>;
+
+const Use = ({ label, pct }: { label: string; pct: number | null }) =>
+  pct === null ? (
+    <None />
+  ) : (
+    <div className="grid min-w-23 grid-cols-[minmax(2.5rem,1fr)_2rem] items-center gap-2">
+      <Meter value={pct} label={label} />
+      <span className="text-right text-xs">{pct}%</span>
+    </div>
+  );

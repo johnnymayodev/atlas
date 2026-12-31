@@ -1,5 +1,5 @@
-// Text on glass has to stay readable whatever is behind it, also in browsers
-// that draw no blur. Reads the real tokens from index.css.
+// Text has to stay readable on every surface, in both themes. Reads the real
+// tokens from index.css.
 import { describe, expect, test } from "bun:test";
 
 type Rgb = [number, number, number];
@@ -16,11 +16,6 @@ const over = (top: string, below: Rgb): Rgb => {
   const alpha = top.length === 9 ? channel(top, 3) / 255 : 1;
   return rgb(top).map((c, i) => c * alpha + below[i]! * (1 - alpha)) as Rgb;
 };
-/** CSS `saturate(1.8)`, which the glass applies to its backdrop. */
-const saturate = ([r, g, b]: Rgb): Rgb => {
-  const grey = 0.213 * r + 0.715 * g + 0.072 * b;
-  return [r, g, b].map((c) => Math.min(255, Math.max(0, grey + (c - grey) * 1.8))) as Rgb;
-};
 const luminance = (color: Rgb) => {
   const [r, g, b] = color.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)) as Rgb;
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -30,41 +25,33 @@ const contrast = (a: Rgb, b: Rgb) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-describe.each(Object.entries(themes))("%s contrast is at least 4.5:1", (_, t) => {
-  const check = (text: string, surface: Rgb) => expect(contrast(rgb(t[text]!), surface)).toBeGreaterThanOrEqual(4.5);
-  const page = rgb(t.background!);
-  const onGlass = ["foreground", "glass-muted-foreground"];
+describe.each(Object.entries(themes))("%s theme", (_, t) => {
+  const check = (text: string, surface: Rgb, atLeast = 4.5) =>
+    expect({ text, surface, enough: contrast(rgb(t[text]!), surface) >= atLeast }).toEqual({ text, surface, enough: true });
+  const tones = ["info", "success", "warning", "destructive"];
 
-  test("on the page", () => {
-    for (const surface of [page, rgb(t.card!), rgb(t.muted!)]) {
-      for (const text of ["foreground", "muted-foreground", "info", "success", "warning", "destructive"]) check(text, surface);
+  test("text on the page, in boxes, and on marked rows", () => {
+    for (const surface of ["background", "card", "muted", "selected"]) {
+      for (const text of ["foreground", "muted-foreground", ...tones]) check(text, rgb(t[surface]!));
     }
+  });
+
+  test("text on notices, which are tinted with their tone", () => {
+    for (const below of ["background", "card"]) {
+      // `bg-destructive/10` and so on.
+      for (const tone of tones) check("foreground", over(`${t[tone]}1a`, rgb(t[below]!)));
+    }
+  });
+
+  test("buttons, the sidebar and the count in it", () => {
     check("primary-foreground", rgb(t.primary!));
-    check("destructive", over(t.fill!, page));
+    check("sidebar-foreground", rgb(t.sidebar!));
+    check("sidebar-foreground", rgb(t["sidebar-accent"]!));
+    check("sidebar-accent-foreground", rgb(t["sidebar-accent"]!));
+    check("badge-foreground", rgb(t.badge!));
   });
 
-  test("regular glass, over anything the page can scroll under it", () => {
-    for (const backdrop of ["background", "foreground", "success", "warning", "destructive", "info"]) {
-      for (const text of onGlass) check(text, over(t.glass!, saturate(rgb(t[backdrop]!))));
-    }
-  });
-
-  test("clear glass, over the lights behind the sidebar and the sign-in card", () => {
-    for (const backdrop of ["background", "light-1", "light-2"]) {
-      const surface = over(t["glass-clear"]!, saturate(rgb(t[backdrop]!)));
-      for (const text of onGlass) check(text, surface);
-      // The selected and hovered rows.
-      for (const text of onGlass) check(text, over(t.fill!, surface));
-      // An error on the sign-in card: `bg-destructive/15` with normal text.
-      check("foreground", over(`${t.destructive}26`, surface));
-    }
-  });
-
-  test("thick glass, where dialogs also use color for text", () => {
-    for (const backdrop of ["background", "foreground"]) {
-      const surface = over(t["glass-thick"]!, rgb(t[backdrop]!));
-      for (const text of [...onGlass, "destructive"]) check(text, surface);
-      check("destructive", over(t.fill!, surface));
-    }
+  test("chart lines and bars stand out from their box", () => {
+    for (const fill of ["series", "destructive-fill"]) check(fill, rgb(t.card!), 3);
   });
 });

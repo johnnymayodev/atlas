@@ -1,6 +1,8 @@
 import type {
   CtDetail,
   CtStatus,
+  History,
+  HistoryRange,
   JobStarted,
   Overview,
   PairingStart,
@@ -61,6 +63,9 @@ export const api = {
   pairStart: () => post<PairingStart>("/api/pair/start"),
   pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),
   ct: (id: number) => get<CtDetail>(`/api/cts/${id}`),
+  /** Null is the host. */
+  history: (id: number | null, range: HistoryRange) =>
+    get<History>(`/api/${id === null ? "host" : `cts/${id}`}/history?range=${range}`),
   job: (id: number) => get<CtStatus>(`/api/cts/${id}/job`),
   log: async (id: number) => (await request(`/api/cts/${id}/log`)).text(),
   update: (id: number) => post<JobStarted>(`/api/cts/${id}/update`),

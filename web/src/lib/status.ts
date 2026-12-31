@@ -103,7 +103,7 @@ export function decision(ct: CtView): Decision | null {
 }
 
 /**
- * One title and one sentence on the state of a CT, for the top of its page.
+ * One title and one sentence on the state of a CT, for its panel and the Updates page.
  * `lastCheck` is null until the first Check now.
  */
 export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; title: string; text: string } {
@@ -138,37 +138,12 @@ export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; t
 /** atlas-ctl's messages start in lower case and have no full stop. */
 const sentence = (text: string) => `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 
+/** Something to decide or update, or a job that runs. */
+export const needsAction = (ct: CtView) => canOfferUpdate(ct) || decision(ct) !== null || isActive(ct.managed?.job);
+
 /** What the Updates page lists: CTs with something to do, and CTs a registry didn't answer for. */
 export function updateLists(cts: CtView[]) {
-  const pending = cts.filter((c) => canOfferUpdate(c) || decision(c) || isActive(c.managed?.job));
+  const pending = cts.filter(needsAction);
   const unchecked = cts.filter((c) => !pending.includes(c) && c.managed?.images.some((i) => i.status === "unknown"));
   return { pending, unchecked };
-}
-
-/** Where a CT belongs in a list, in the order the groups are shown. */
-export const CT_GROUPS = [
-  { id: "attention", label: "Needs you" },
-  { id: "updates", label: "Updates ready" },
-  { id: "running", label: "Running" },
-  { id: "off", label: "Off" },
-  { id: "unknown", label: "State unknown" },
-] as const;
-
-export type CtGroup = (typeof CT_GROUPS)[number]["id"];
-
-export function ctGroup(ct: CtView): CtGroup {
-  const job = ct.managed?.job;
-  // A running job stays in one group, although its restore point appears halfway.
-  if (isActive(job)) return job?.kind === "rollback" ? "attention" : "updates";
-  if (decision(ct)) return "attention";
-  // One that is off on purpose doesn't need anyone, also when it has updates.
-  if (ct.status !== null && ct.status !== "running") return "off";
-  if (canOfferUpdate(ct)) return blockedReason(ct) ? "attention" : "updates";
-  // Proxmox couldn't be read, so don't claim that it runs.
-  return ct.status === null ? "unknown" : "running";
-}
-
-/** The groups that have CTs. The CTs keep the order they came in. */
-export function groupCts(cts: CtView[]) {
-  return CT_GROUPS.map((g) => ({ ...g, cts: cts.filter((c) => ctGroup(c) === g.id) })).filter((g) => g.cts.length > 0);
 }
