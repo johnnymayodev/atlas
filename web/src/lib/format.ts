@@ -1,18 +1,20 @@
 const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
 
-export function bytes(n: number): string {
+/** `precise` keeps a decimal below 100 GiB, for amounts that are compared with each other. */
+export function bytes(n: number, precise = false): string {
   let i = 0;
   let v = n;
   while (v >= 1024 && i < UNITS.length - 1) {
     v /= 1024;
     i++;
   }
-  return `${i >= 3 && v < 10 ? v.toFixed(1) : Math.round(v)} ${UNITS[i]}`;
+  return `${i >= 3 && v < (precise ? 100 : 10) ? v.toFixed(1) : Math.round(v)} ${UNITS[i]}`;
 }
 
+/** Rounded down, like the server does, so a bar never says 80% before it counts as 80%. */
 export function percent(used: number | null, total: number | null): number | null {
   if (used === null || !total) return null;
-  return Math.min(100, Math.round((used / total) * 100));
+  return Math.min(100, Math.floor((used * 100) / total));
 }
 
 /** `at` and `now` in ms. */

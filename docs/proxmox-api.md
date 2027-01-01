@@ -23,11 +23,28 @@ go through `atlas-ctl` instead (see `update-flow.md`).
 | Method | Path | Use |
 |---|---|---|
 | `listCts()` | `GET /nodes/<node>/lxc` | Every CT, sorted by ID: name, status, CPU, memory, swap, disk, uptime |
+| `listVms()` | `GET /nodes/<node>/qemu` | Every VM but templates, sorted by ID: name, status and the size of its boot disk |
+| `vmFilesystems(id)` | `GET /nodes/<node>/qemu/<id>/agent/get-fsinfo` | How full a running VM's filesystems are, from its guest agent. Needs `VM.GuestAgent.Audit` |
+| `storageStatus(name)` | `GET /nodes/<node>/storage/<name>/status` | Used and total bytes, and the type |
 | `ctStatus(id)` | `GET /nodes/<node>/lxc/<id>/status/current` | One CT |
 | `history(id, range)` | `GET /nodes/<node>/lxc/<id>/rrddata?timeframe=<hour\|day\|week>&cf=AVERAGE` | Past CPU and memory use, averaged into even slots. With `null` for the ID it reads the host's, `GET /nodes/<node>/rrddata` |
 | `power(id, action)` | `POST /nodes/<node>/lxc/<id>/status/<start\|shutdown\|stop\|reboot>` | Returns the task ID (UPID) |
 | `taskStatus(upid)` | `GET /nodes/<node>/tasks/<upid>/status` | `running` or `stopped`, with `exitstatus` (`OK` or Proxmox's error) |
 | `waitForTask(upid)` | polls `taskStatus` every 1 s | Up to 120 s by default |
+
+## VM disks
+
+`/qemu` always says `disk: 0`, because Proxmox can't look into a VM. Only the
+guest agent knows, and asking it takes `VM.GuestAgent.Audit` (Proxmox VE 9), which
+the role doesn't have by default. Without it Proxmox answers 403.
+
+`/nodes/<node>/storage/<name>/content` is no way around that. It leaves out guest
+disks unless the token has `VM.Config.Disk`, which also allows changing them, and
+for LVM-thin it has the allocated size of a disk but not how much is in use. That
+size is already in `/qemu`.
+
+`toFilesystems` leaves out read-only images (CDs, snaps), which are always full,
+Windows volumes without a drive letter, and repeated mounts of one device.
 
 ## Power guards
 

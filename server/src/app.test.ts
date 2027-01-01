@@ -117,6 +117,17 @@ describe("config", () => {
     expect(() => loadConfig({ ATLAS_CRITICAL_CTS: "201;204" })).toThrow("ATLAS_CRITICAL_CTS");
   });
 
+  test("disk thresholds", () => {
+    const at = (warn?: string, critical?: string) =>
+      loadConfig({ ATLAS_DISK_WARN_PERCENT: warn, ATLAS_DISK_CRITICAL_PERCENT: critical }).disk;
+    expect(at()).toEqual({ warn: 80, critical: 90 });
+    expect(at("70", "85")).toEqual({ warn: 70, critical: 85 });
+    expect(at("", "")).toEqual({ warn: 80, critical: 90 });
+    for (const bad of ["0", "101", "79.5", "80%"]) expect(() => at(bad)).toThrow("ATLAS_DISK_WARN_PERCENT");
+    expect(() => at("95")).toThrow("must be below ATLAS_DISK_CRITICAL_PERCENT (90)");
+    expect(() => at("90", "90")).toThrow("must be below");
+  });
+
   test("rejects a bad port", () => {
     expect(() => loadConfig({ ATLAS_PORT: "http" })).toThrow("ATLAS_PORT");
   });

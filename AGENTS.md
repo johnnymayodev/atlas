@@ -71,6 +71,7 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 | `ATLAS_PVE_TOKEN_SECRET` | unset | API token secret (secret). Required |
 | `ATLAS_PVE_CA` | `<data dir>/pve-root-ca.pem` | Optional Proxmox cluster CA. Used when present; otherwise LAN self-signed certs are accepted |
 | `ATLAS_PVE_STORAGE` | `local-lvm` | Storage whose usage the overview shows |
+| `ATLAS_DISK_WARN_PERCENT` / `ATLAS_DISK_CRITICAL_PERCENT` | `80` / `90` | How full a CT, VM or storage has to be for a warning, and for a critical one. Whole percent, the first below the second |
 | `ATLAS_SELF_CT` | unset | The CT Atlas runs in. Atlas refuses to stop or reboot it (also auto-detected during host pairing) |
 | `ATLAS_CRITICAL_CTS` | unset | CT IDs, comma-separated, whose shutdown, stop and reboot need a second confirm |
 | `ATLAS_SSH_HOST` / `ATLAS_SSH_PORT` / `ATLAS_SSH_USER` | host of `ATLAS_PVE_URL` / `22` / `root` | Where atlas-ctl runs |

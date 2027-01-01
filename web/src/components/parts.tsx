@@ -2,7 +2,8 @@
 import type { ReactNode } from "react";
 import { CtLink } from "@/components/route-link";
 import { Meter } from "@/components/ui/meter";
-import type { CtView, EventView } from "@/lib/api";
+import type { CtView, DiskThresholds, EventView } from "@/lib/api";
+import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { ago } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -59,15 +60,24 @@ export function Facts({ items }: { items: [label: string, value: string | null |
   );
 }
 
-/** A name and an amount with a bar below it. Values Atlas can't read show as "–". */
-export function UsageBar({ label, text, pct, plain }: { label: string; text: string | null; pct: number | null; plain?: boolean }) {
+/** A name and an amount with a bar below it. Values Atlas can't read show as "–". `limits` also marks the amount when it's too high. */
+export function UsageBar({ label, text, pct, plain, limits, note }: {
+  label: string;
+  text: string | null;
+  pct: number | null;
+  plain?: boolean;
+  limits?: DiskThresholds;
+  note?: string | null;
+}) {
+  const level = limits ? usageLevel(pct, limits) : null;
   return (
     <div>
       <p className="mb-1.5 flex justify-between gap-2">
         <span className="text-muted-foreground">{label}</span>
-        <span className="text-right">{text ?? "–"}</span>
+        <span className={cn("text-right", level && ["font-semibold", LEVEL_TEXT[level]])}>{text ?? "–"}</span>
       </p>
-      {pct !== null && <Meter value={pct} label={label} plain={plain} />}
+      {pct !== null && <Meter value={pct} label={label} plain={plain} limits={limits} />}
+      {note && <p className="mt-1.5 text-xs text-muted-foreground">{note}</p>}
     </div>
   );
 }

@@ -7,7 +7,9 @@ if its own container is breached.
 - **Proxmox API token** `atlas@pve!app`, privilege-separated, with a custom
   role `AtlasOps` = `VM.Audit, VM.PowerMgmt, Sys.Audit, Datastore.Audit` on
   `/`. It can read status and start, stop and reboot guests. It can't change
-  config, disks, network, users or storage. By default on LAN, Atlas accepts
+  config, disks, network, users or storage. The optional
+  `VM.GuestAgent.Audit` (`host-setup.md`) adds reading what guest agents report,
+  not running anything in a VM. By default on LAN, Atlas accepts
   Proxmox's self-signed HTTPS certificate; placing the cluster CA at
   `/data/pve-root-ca.pem` (or setting `ATLAS_PVE_CA`) enables strict CA
   verification. Shutdown, stop and reboot of Atlas's own CT

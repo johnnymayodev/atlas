@@ -8,13 +8,16 @@ import {
   PowerGuardError,
   ProxmoxError,
   type ProxmoxOptions,
+  toFilesystems,
   toHistory,
 } from "./proxmox";
 import {
   CONFIG_207,
+  FSINFO,
   STORAGE_STATUS,
   LXC_LIST,
   NODE_STATUS,
+  QEMU_LIST,
   STATUS_207,
   STOPPED_CT,
   TASK_DONE,
@@ -209,6 +212,7 @@ describe("host and CT details for the overview", () => {
     const { c } = client({ "GET /nodes/pve/storage/local-lvm/status": data(STORAGE_STATUS) });
     expect(await c.storageStatus("local-lvm")).toEqual({
       storage: "local-lvm",
+      type: "lvmthin",
       used: 107374182400,
       total: 429496729600,
       avail: 322122547200,
@@ -227,6 +231,50 @@ describe("host and CT details for the overview", () => {
       "GET /nodes/pve/lxc/207/config": data({ ...CONFIG_207, net0: "name=eth0,bridge=vmbr0,ip=dhcp,type=veth" }),
     });
     expect(await c.ctIp(207)).toBeNull();
+  });
+});
+
+describe("VMs", () => {
+  const FS = "GET /nodes/pve/qemu/301/agent/get-fsinfo";
+
+  test("lists VMs by ID with their allocated size, without templates", async () => {
+    const { c } = client({ "GET /nodes/pve/qemu": data(QEMU_LIST) });
+    expect(await c.listVms()).toEqual([
+      { vmid: 301, name: "nas", status: "running", maxdisk: 34359738368 },
+      { vmid: 302, name: "windows", status: "stopped", maxdisk: 274877906944 },
+    ]);
+  });
+
+  test("filesystems from the guest agent: one per device, the fullest first, no read-only images", async () => {
+    const { c } = client({ [FS]: data(FSINFO) });
+    expect(await c.vmFilesystems(301)).toEqual([
+      { mount: "/srv", used: 95, total: 100 },
+      { mount: "/", used: 8589934592, total: 32212254720 },
+      { mount: "/boot/efi", used: 6291456, total: 130023424 },
+    ]);
+  });
+
+  test("Windows volumes without a drive letter are left out", () => {
+    const volume = (name: string, mountpoint: string) => ({ name, mountpoint, type: "NTFS", "used-bytes": 9, "total-bytes": 10 });
+    expect(toFilesystems([volume("a", "C:\\"), volume("b", "System Reserved")]).map((f) => f.mount)).toEqual(["C:\\"]);
+  });
+
+  test("a missing agent and a missing privilege can be told apart", async () => {
+    const off = client({ [FS]: pveError(500, "No QEMU guest agent configured") });
+    expect(((await rejects(() => off.c.vmFilesystems(301))) as ProxmoxError).status).toBe(500);
+    const denied = client({ [FS]: pveError(403, "Permission check failed (/vms/301, VM.GuestAgent.Audit)") });
+    expect(((await rejects(() => denied.c.vmFilesystems(301))) as ProxmoxError).status).toBe(403);
+  });
+
+  test("an agent that doesn't know the command is an error, not an empty disk", async () => {
+    const { c } = client({ [FS]: data({ result: { error: { class: "CommandNotFound", desc: "not found" } } }) });
+    await rejects(() => c.vmFilesystems(301));
+  });
+
+  test("a bad VM id never reaches Proxmox", async () => {
+    const { c, calls } = client({});
+    await rejects(() => c.vmFilesystems(1));
+    expect(calls).toEqual([]);
   });
 });
 

@@ -19,7 +19,7 @@ export function ContainersPage(props: PageProps & { open?: number }) {
       <EnableNotice overview={overview} className="mb-4" />
       <HostStrip overview={overview} />
       {overview.cts.length ? (
-        <CtTable cts={overview.cts} open={props.open} atlas={props.atlas} onAction={props.onAction} />
+        <CtTable cts={overview.cts} limits={overview.disk.thresholds} open={props.open} atlas={props.atlas} onAction={props.onAction} />
       ) : (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
           {overview.proxmoxError ? "Atlas can't list the containers until it can read Proxmox." : "This host has no containers yet. New ones show up here."}
@@ -30,7 +30,7 @@ export function ContainersPage(props: PageProps & { open?: number }) {
 }
 
 /** The host at a glance. CPU and memory show their last day, and lead to the full charts. */
-function HostStrip({ overview: { host, cts } }: { overview: Overview }) {
+function HostStrip({ overview: { host, cts, disk } }: { overview: Overview }) {
   const history = useHistory(null, "day");
   const storage = host?.storage;
   const running = cts.filter((c) => c.status === "running").length;
@@ -46,6 +46,8 @@ function HostStrip({ overview: { host, cts } }: { overview: Overview }) {
         label="Storage"
         text={storage ? `${bytes(storage.used)} of ${bytes(storage.total)}` : null}
         pct={storage ? percent(storage.used, storage.total) : null}
+        limits={disk.thresholds}
+        note={disk.overcommit && `Overcommitted: ${bytes(disk.overcommit.allocated)} allotted`}
       />
       <UsageBar label="Running" text={host ? `${running} of ${cts.length} containers` : null} pct={host ? percent(running, cts.length) : null} plain />
     </section>

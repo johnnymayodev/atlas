@@ -2,13 +2,13 @@ import { Section, UsageBar } from "@/components/parts";
 import { ChartHead, RangePicker, UsageChart } from "@/components/usage-chart";
 import type { PageProps } from "@/components/page";
 import { useHistory } from "@/hooks/use-history";
-import type { CtView } from "@/lib/api";
+import type { CtView, DiskThresholds } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
 
 const amount = (used: number | null, total: number | null) => (used !== null && total ? `${bytes(used)} of ${bytes(total)}` : null);
 
 /** CPU and memory over time, and how full the disk is. */
-export function CtUsage({ ct, now, range, onRange }: { ct: CtView } & Pick<PageProps, "now" | "range" | "onRange">) {
+export function CtUsage({ ct, now, range, onRange, limits }: { ct: CtView; limits: DiskThresholds } & Pick<PageProps, "now" | "range" | "onRange">) {
   const history = useHistory(ct.id, range);
   const on = ct.status === "running";
   const cpu = on ? ct.cpu : null;
@@ -24,7 +24,12 @@ export function CtUsage({ ct, now, range, onRange }: { ct: CtView } & Pick<PageP
         <ChartHead title="Memory">{amount(mem, ct.maxmem) ?? "–"}</ChartHead>
         <UsageChart {...chart} metric="mem" live={mem} max={ct.maxmem} />
       </div>
-      <UsageBar label="Root disk" text={on ? amount(ct.disk, ct.maxdisk) : null} pct={on ? percent(ct.disk, ct.maxdisk) : null} />
+      <UsageBar
+        label="Root disk"
+        text={on ? amount(ct.disk, ct.maxdisk) : null}
+        pct={on ? percent(ct.disk, ct.maxdisk) : null}
+        limits={limits}
+      />
     </Section>
   );
 }

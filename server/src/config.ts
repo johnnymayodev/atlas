@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { DiskThresholds } from "./api-types";
 import type { PowerPolicy } from "./proxmox";
 
 export type Config = {
@@ -49,6 +50,8 @@ export type Config = {
     /** Storage whose usage the overview shows. */
     storage: string;
   };
+  /** When a disk counts as low or as nearly full. */
+  disk: DiskThresholds;
   power: PowerPolicy;
 };
 
@@ -61,6 +64,23 @@ function portVar(env: Record<string, string | undefined>, name: string, fallback
     throw new Error(`${name} must be a port number, got "${env[name]}"`);
   }
   return port;
+}
+
+function percentVar(env: Record<string, string | undefined>, name: string, fallback: number): number {
+  const percent = Number(env[name] || fallback);
+  if (!Number.isInteger(percent) || percent < 1 || percent > 100) {
+    throw new Error(`${name} must be a whole number from 1 to 100, got "${env[name]}"`);
+  }
+  return percent;
+}
+
+function diskThresholds(env: Record<string, string | undefined>): DiskThresholds {
+  const warn = percentVar(env, "ATLAS_DISK_WARN_PERCENT", 80);
+  const critical = percentVar(env, "ATLAS_DISK_CRITICAL_PERCENT", 90);
+  if (warn >= critical) {
+    throw new Error(`ATLAS_DISK_WARN_PERCENT (${warn}) must be below ATLAS_DISK_CRITICAL_PERCENT (${critical})`);
+  }
+  return { warn, critical };
 }
 
 /** A CT ID as Proxmox allows them (100 and up). */
@@ -122,6 +142,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       caPathExplicit: Boolean(env.ATLAS_PVE_CA),
       storage: env.ATLAS_PVE_STORAGE || "local-lvm",
     },
+    disk: diskThresholds(env),
     power: { selfCt: selfCts[0] ?? null, criticalCts: ctIdsVar(env, "ATLAS_CRITICAL_CTS") },
   };
 }

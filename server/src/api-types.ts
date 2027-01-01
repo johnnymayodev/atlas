@@ -78,6 +78,61 @@ export type CtView = {
   } | null;
 };
 
+/**
+ * Where a VM's disk usage comes from. Only its guest agent knows, so without an
+ * answer from it there's just the allocated size.
+ */
+export type VmUsage =
+  /** `filesystems` is what the guest agent said. */
+  | "live"
+  | "stopped"
+  /** Asked, no answer yet. */
+  | "waiting"
+  /** The token lacks VM.GuestAgent.Audit. */
+  | "no-permission"
+  /** The guest agent is off, missing, too old, or failed. */
+  | "no-agent";
+
+export type VmFilesystem = { mount: string; used: number; total: number };
+
+export type VmView = {
+  id: number;
+  name: string;
+  status: string;
+  /** Size of the boot disk. Not how much of it is in use. */
+  maxdisk: number;
+  usage: VmUsage;
+  /** The fullest first. Empty unless `usage` is `live`. */
+  filesystems: VmFilesystem[];
+};
+
+/** Percent from which a disk counts as low or as nearly full. */
+export type DiskThresholds = { warn: number; critical: number };
+export type DiskLevel = "warning" | "critical";
+
+export type DiskWarning = {
+  kind: "ct" | "vm" | "storage";
+  /** The CT or VM. Null for storage. */
+  id: number | null;
+  /** Of the CT, VM or storage. */
+  name: string;
+  /** The filesystem inside a VM, e.g. `/` or `C:\`. */
+  mount: string | null;
+  level: DiskLevel;
+  used: number;
+  total: number;
+  /** Whole percent, rounded down. */
+  percent: number;
+};
+
+export type DiskReport = {
+  thresholds: DiskThresholds;
+  /** Every disk at or above a threshold, the fullest first. */
+  warnings: DiskWarning[];
+  /** Set when the guests' disks add up to more than the storage holds. */
+  overcommit: { allocated: number; total: number } | null;
+};
+
 export type EventView = { id: number; ct: number; kind: string; message: string; at: number };
 
 export type Overview = {
@@ -94,6 +149,11 @@ export type Overview = {
     storage: { name: string; used: number; total: number } | null;
   } | null;
   cts: CtView[];
+  /** QEMU VMs, without templates. Atlas only shows their disks. */
+  vms: VmView[];
+  /** Why the VMs are missing, when only they couldn't be read. */
+  vmsError: string | null;
+  disk: DiskReport;
   /** Why host or CT data from Proxmox is missing, if it is. */
   proxmoxError: string | null;
   /** True when atlas-ctl is paired and ready for Docker update checks/updates. */

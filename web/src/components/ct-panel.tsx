@@ -55,7 +55,7 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
       <Section title="Power">
         <CtPower ct={ct} atlas={atlas} onAction={onAction} />
       </Section>
-      <CtUsage ct={ct} now={now} range={props.range} onRange={props.onRange} />
+      <CtUsage ct={ct} now={now} range={props.range} onRange={props.onRange} limits={overview.disk.thresholds} />
       <Section title="Images">
         <CtImages ct={ct} />
       </Section>

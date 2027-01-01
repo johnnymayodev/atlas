@@ -5,8 +5,9 @@ import { hashPassword, SESSION_COOKIE } from "./auth";
 import { loadConfig } from "./config";
 import { openDb } from "./db/client";
 import { events, managedCts } from "./db/schema";
-import { NotConfiguredError, type Services } from "./ops";
-import { checkPowerGuard, type ProxmoxClient, type TaskStatus } from "./proxmox";
+import { createOps, NotConfiguredError, type Services } from "./ops";
+import { checkPowerGuard, type ProxmoxClient, ProxmoxError, type TaskStatus, type VmSummary } from "./proxmox";
+import type { VmFilesystem } from "./api-types";
 import type { CheckResult, RegistryClient } from "./registry";
 
 const PASSWORD = "correct horse battery";
@@ -40,6 +41,12 @@ function fakes() {
     refuse: null as AtlasCtlError | null,
     remote: { "gitea/gitea:1": GITEA_NEW, "grafana/grafana:latest": "sha256:55c7" } as Record<string, string>,
     proxmoxDown: false,
+    full: {} as Record<number, { disk: number; status?: string }>,
+    vms: [] as VmSummary[],
+    vmsDown: false,
+    /** What each VM's guest agent does. */
+    agents: {} as Record<number, () => Promise<VmFilesystem[]>>,
+    pool: { used: 1, total: 4 },
   };
   const atlasCtl: AtlasCtl = {
     inventory: async () => {
@@ -89,13 +96,22 @@ function fakes() {
   const proxmox = {
     listCts: async () => {
       down();
-      return [ct(201, "grafana"), ct(204, "dns"), ct(207, "gitea"), ct(211, "atlas")];
+      return [ct(201, "grafana"), ct(204, "dns"), ct(207, "gitea"), ct(211, "atlas")].map((c) => ({ ...c, ...state.full[c.vmid] }));
+    },
+    listVms: async () => {
+      down();
+      if (state.vmsDown) throw new ProxmoxError("Proxmox HTTP 403: Permission check failed", 403);
+      return state.vms;
+    },
+    vmFilesystems: async (id: number) => {
+      calls.push(`fsinfo ${id}`);
+      return state.agents[id]!();
     },
     nodeStatus: async () => {
       down();
       return { cpu: 0.05, cpus: 32, cpuModel: "Xeon", memUsed: 1, memTotal: 2, uptime: 3, pveVersion: "pve-manager/9.2.32" };
     },
-    storageStatus: async (s: string) => ({ storage: s, used: 1, total: 4, avail: 3, active: true }),
+    storageStatus: async (s: string) => ({ storage: s, type: "lvmthin", ...state.pool, avail: 3, active: true }),
     history: async (id: number | null, range: string) => {
       down();
       calls.push(`history ${id ?? "host"} ${range}`);
@@ -129,7 +145,8 @@ function fakes() {
     },
     remoteDigest: async () => "",
   });
-  return { calls, state, services: { power, storage: "local-lvm", proxmox, atlasCtl, registry } satisfies Services };
+  const disk = { warn: 80, critical: 90 };
+  return { calls, state, services: { power, storage: "local-lvm", disk, proxmox, atlasCtl, registry } satisfies Services };
 }
 
 async function setup(services?: Services) {
@@ -291,6 +308,99 @@ describe("overview and Check now", () => {
     for (const path of ["/api/overview", "/api/cts/207", "/api/cts/207/log", "/api/cts/207/history", "/api/host/history", "/api/events"]) {
       expect((await app.request(path, {}, IP)).status).toBe(401);
     }
+  });
+});
+
+describe("disk warnings in the overview", () => {
+  const vm = (vmid: number, status = "running"): VmSummary => ({ vmid, name: `vm${vmid}`, status, maxdisk: 50 });
+  const overview = async (s: Awaited<ReturnType<typeof setup>>) => (await (await s.get("/api/overview")).json()) as Json;
+
+  test("CTs, storage and VM filesystems, with the thresholds and overcommit", async () => {
+    const s = await setup();
+    s.state.full = { 204: { disk: 80 }, 207: { disk: 90 }, 211: { disk: 95, status: "stopped" } };
+    s.state.pool = { used: 85, total: 100 };
+    s.state.vms = [vm(301)];
+    s.state.agents[301] = async () => [{ mount: "/", used: 99, total: 100 }];
+    const o = await overview(s);
+    expect(o.disk.warnings.map((w: Json) => [w.kind, w.id, w.name, w.mount, w.level, w.percent])).toEqual([
+      ["vm", 301, "vm301", "/", "critical", 99],
+      ["ct", 207, "gitea", null, "critical", 90],
+      ["storage", null, "local-lvm", null, "warning", 85],
+      ["ct", 204, "dns", null, "warning", 80],
+    ]);
+    expect(o.disk.thresholds).toEqual({ warn: 80, critical: 90 });
+    expect(o.disk.overcommit).toEqual({ allocated: 450, total: 100 });
+  });
+
+  test("a VM without an agent or the privilege says so, and a stopped one is never asked", async () => {
+    const s = await setup();
+    s.state.vms = [vm(301), vm(302), vm(303), vm(304, "stopped")];
+    s.state.agents = {
+      301: async () => Promise.reject(new ProxmoxError("Proxmox HTTP 500: No QEMU guest agent configured", 500)),
+      302: async () => Promise.reject(new ProxmoxError("Proxmox HTTP 403: Permission check failed", 403)),
+      303: async () => [], // an old agent that doesn't say sizes
+    };
+    const o = await overview(s);
+    expect(o.vms.map((v: Json) => [v.id, v.usage, v.maxdisk, v.filesystems])).toEqual([
+      [301, "no-agent", 50, []],
+      [302, "no-permission", 50, []],
+      [303, "no-agent", 50, []],
+      [304, "stopped", 50, []],
+    ]);
+    expect(o.disk.warnings).toEqual([]);
+    expect(s.calls).not.toContain("fsinfo 304");
+  });
+
+  test("guest agents are asked once a minute, and again when a VM is back", async () => {
+    const s = await setup();
+    s.state.vms = [vm(301)];
+    s.state.agents[301] = async () => [{ mount: "/", used: 85, total: 100 }];
+    const asked = () => s.calls.filter((c) => c === "fsinfo 301").length;
+    await overview(s);
+    s.advance(59_000);
+    expect((await overview(s)).disk.warnings).toHaveLength(1);
+    expect(asked()).toBe(1);
+    s.advance(1000);
+    await overview(s);
+    expect(asked()).toBe(2);
+
+    s.state.vms = [vm(301, "stopped")];
+    expect((await overview(s)).disk.warnings).toEqual([]);
+    s.state.vms = [vm(301)];
+    await overview(s);
+    expect(asked()).toBe(3);
+  });
+
+  test("a hung guest agent doesn't hold up the overview, and its late answer still counts", async () => {
+    const f = fakes();
+    f.state.vms = [vm(301)];
+    const late = Promise.withResolvers<VmFilesystem[]>();
+    f.state.agents[301] = () => late.promise;
+    const ops = createOps(openDb(":memory:"), f.services, { vmDisksWaitMs: 1 });
+    expect((await ops.overview()).vms[0]!.usage).toBe("waiting");
+    expect((await ops.overview()).vms[0]!.usage).toBe("waiting");
+    expect(f.calls.filter((c) => c === "fsinfo 301")).toHaveLength(1);
+    late.resolve([{ mount: "/", used: 91, total: 100 }]);
+    await Bun.sleep(1);
+    expect((await ops.overview()).disk.warnings).toHaveLength(1);
+  });
+
+  test("VMs that can't be read don't take the containers with them", async () => {
+    const s = await setup();
+    s.state.vmsDown = true;
+    s.state.full = { 207: { disk: 90 } };
+    const o = await overview(s);
+    expect([o.proxmoxError, o.vmsError, o.vms]).toEqual([null, "Proxmox HTTP 403: Permission check failed", []]);
+    expect(o.disk.warnings).toHaveLength(1);
+  });
+
+  test("nothing is flagged while Proxmox is away, and the reason is given once", async () => {
+    const s = await setup();
+    s.state.proxmoxDown = true;
+    s.state.pool = { used: 99, total: 100 };
+    const o = await overview(s);
+    expect(o.proxmoxError).toContain("cannot reach Proxmox");
+    expect([o.vmsError, o.vms, o.disk.warnings, o.disk.overcommit]).toEqual([null, [], [], null]);
   });
 });
 
