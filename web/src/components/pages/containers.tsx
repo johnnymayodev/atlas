@@ -9,6 +9,7 @@ import { useHistory } from "@/hooks/use-history";
 import type { Overview } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
+import { checksOf } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function ContainersPage(props: PageProps & { open?: number }) {
@@ -16,10 +17,10 @@ export function ContainersPage(props: PageProps & { open?: number }) {
   return (
     <>
       <PageHeader title={PAGE_TITLE.containers} sub={checkedText(overview, now)} action={<CheckButton {...props} />} />
-      <EnableNotice overview={overview} className="mb-4" />
+      <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
       <HostStrip overview={overview} />
       {overview.cts.length ? (
-        <CtTable cts={overview.cts} limits={overview.disk.thresholds} open={props.open} atlas={props.atlas} onAction={props.onAction} />
+        <CtTable cts={overview.cts} limits={overview.disk.thresholds} checks={checksOf(overview)} open={props.open} atlas={props.atlas} onAction={props.onAction} />
       ) : (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
           {overview.proxmoxError ? "Atlas can't list the containers until it can read Proxmox." : "This host has no containers yet. New ones show up here."}

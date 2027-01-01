@@ -1,15 +1,17 @@
 // Which containers the table shows, and in what order. No DOM here, so it can be tested.
-import type { CtView } from "../../../server/src/api-types";
-import { ctName, ctStatus, needsAction, type Tone } from "./status";
+import type { CtView, DiskThresholds } from "../../../server/src/api-types";
+import { ctName, ctStatus, needsAttention, type Tone } from "./status";
 
-export const CT_FILTERS = [
+export type CtFilter = "all" | "running" | "stopped" | "attention";
+
+/** `limits` say when a disk counts as almost full. */
+export const CT_FILTERS: readonly { id: CtFilter; label: string; has: (ct: CtView, limits: DiskThresholds) => boolean }[] = [
   { id: "all", label: "All", has: () => true },
-  { id: "running", label: "Running", has: (ct: CtView) => ct.status === "running" },
-  { id: "stopped", label: "Stopped", has: (ct: CtView) => ct.status !== null && ct.status !== "running" },
-  { id: "action", label: "Needs action", has: needsAction },
-] as const;
+  { id: "running", label: "Running", has: (ct) => ct.status === "running" },
+  { id: "stopped", label: "Stopped", has: (ct) => ct.status !== null && ct.status !== "running" },
+  { id: "attention", label: "Needs attention", has: needsAttention },
+];
 
-export type CtFilter = (typeof CT_FILTERS)[number]["id"];
 
 /** Name, ID, address and images. Every word has to match. */
 export function matchesCt(ct: CtView, query: string): boolean {

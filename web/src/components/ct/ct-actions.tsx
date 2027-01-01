@@ -10,16 +10,16 @@ import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
 
 /** Whether `CtActions` has anything to show. */
-export const hasActions = (ct: CtView) => decision(ct) !== null || canOfferUpdate(ct);
+export const hasActions = (ct: CtView) => decision(ct) !== null || (canOfferUpdate(ct) && blockedReason(ct) === null);
 
-/** What a CT waits for: an update, or a decision about its restore point. */
+/** What a CT waits for: an update, or a decision about its restore point. Nothing for a blocked update: the text next to it says why. */
 export function CtActions({ ct, onAction }: Pick<CtProps, "ct" | "onAction">) {
   const d = decision(ct);
   if (!d) {
     const n = ct.managed?.updates ?? 0;
     return (
-      canOfferUpdate(ct) && (
-        <Button disabled={blockedReason(ct) !== null} onClick={() => onAction({ kind: "update", id: ct.id })}>
+      hasActions(ct) && (
+        <Button onClick={() => onAction({ kind: "update", id: ct.id })}>
           Update {n} image{n === 1 ? "" : "s"}
         </Button>
       )
@@ -51,11 +51,15 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
         <RouteLink to={ctPath(ct.id)} aria-label={`Review ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
           Review
         </RouteLink>
+      ) : hasActions(ct) ? (
+        <Button aria-label={`Update ${name}`} onClick={() => onAction({ kind: "update", id: ct.id })}>
+          Update
+        </Button>
       ) : (
         canOfferUpdate(ct) && (
-          <Button aria-label={`Update ${name}`} disabled={blockedReason(ct) !== null} onClick={() => onAction({ kind: "update", id: ct.id })}>
-            Update
-          </Button>
+          <RouteLink to={ctPath(ct.id)} aria-label={`See why the update of ${name} is blocked`} className={cn(buttonVariants({ variant: "secondary" }))}>
+            See why
+          </RouteLink>
         )
       )}
       {powers.length > 0 ? (

@@ -25,9 +25,10 @@ describe("filters", () => {
     ["running", [203, 201]],
     // Unknown isn't stopped.
     ["stopped", [204]],
-    ["action", [201]],
+    ["attention", [201]],
   ] as [CtFilter, number[]][])("%s", (id, want) => {
-    expect(ids(cts.filter(CT_FILTERS.find((f) => f.id === id)!.has))).toEqual(want);
+    const { has } = CT_FILTERS.find((f) => f.id === id)!;
+    expect(ids(cts.filter((c) => has(c, { warn: 80, critical: 90 })))).toEqual(want);
   });
 
   test.each([

@@ -208,7 +208,7 @@ export function createPairing(
     const flags = cleanOrigin.startsWith("https://") ? "-fsSLk" : "-fsSL";
     const command = `curl ${flags} '${cleanOrigin}/api/pair/setup.sh?token=${token}' | bash`;
     const paired = Boolean(config.ssh.hostKey || getSetting(db, "ssh_host_key"));
-    return { command, publicKey, expiresAt, paired };
+    return { command, publicKey, expiresAt, expiresIn: PAIR_TTL_MS, paired };
   }
 
   function setupScript(origin: string, token: string): string | null {

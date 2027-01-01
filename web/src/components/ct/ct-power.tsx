@@ -1,6 +1,7 @@
 import { type LucideIcon, Play, Power, PowerOff, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import type { PowerAction } from "@/lib/api";
 import { isActive, POWER_LABEL, powerActions } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,20 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
   const busy = isActive(ct.job);
   return (
     <div className="flex flex-wrap gap-2">
+      {power?.error && (
+        <Notice
+          tone="bad"
+          role="alert"
+          className="w-full"
+          actions={
+            <Button variant="secondary" onClick={() => atlas.dismissPowerError(ct.id)}>
+              Dismiss
+            </Button>
+          }
+        >
+          {POWER_LABEL[power.action]} failed: {power.error}
+        </Notice>
+      )}
       {busy && <Hint className="w-full">Power is locked until the {ct.job?.kind} finishes.</Hint>}
       {powerActions(ct).map((action) => {
         const Icon = POWER_ICON[action];

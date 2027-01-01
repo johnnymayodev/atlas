@@ -8,7 +8,8 @@ import { CtLink } from "@/components/route-link";
 import { StatusPill } from "@/components/status-pill";
 import type { CtView } from "@/lib/api";
 import { PAGE_TITLE } from "@/lib/route";
-import { ctStatus, ctSummary, isActive, updateLists } from "@/lib/status";
+import { shortImage } from "@/lib/format";
+import { blockedReason, canOfferUpdate, checksOf, ctStatus, ctSummary, isActive, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function UpdatesPage(props: PageProps) {
@@ -17,7 +18,7 @@ export function UpdatesPage(props: PageProps) {
   return (
     <>
       <PageHeader title={PAGE_TITLE.updates} sub={checkedText(overview, now)} action={<CheckButton {...props} />} />
-      <EnableNotice overview={overview} className="mb-4" />
+      <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
       {pending.length > 0 && <List {...props} cts={pending} />}
       {!pending.length && overview.dockerUpdatesEnabled && (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
@@ -34,6 +35,15 @@ export function UpdatesPage(props: PageProps) {
   );
 }
 
+/** The images an update would pull, each once, with how many Docker containers use it when that's more than one. */
+function newImages(ct: CtView): string[] {
+  const names = (ct.managed?.images ?? []).filter((i) => i.status === "update").map((i) => shortImage(i.image));
+  return [...new Set(names)].map((name) => {
+    const n = names.filter((x) => x === name).length;
+    return n > 1 ? `${name} (${n} containers)` : name;
+  });
+}
+
 const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] }) => (
   <ul className={cn(boxClass, "divide-y")}>
     {cts.map((ct) => (
@@ -44,9 +54,10 @@ const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] })
         <div className="min-w-0 flex-1 basis-60">
           <p className="flex flex-wrap items-center gap-x-3">
             <CtLink ct={ct} />
-            <StatusPill status={ctStatus(ct)} />
+            <StatusPill status={ctStatus(ct, checksOf(overview))} />
           </p>
-          <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, overview.lastCheck).text}</p>
+          {canOfferUpdate(ct) && !blockedReason(ct) && <p className="font-mono text-xs wrap-anywhere">{newImages(ct).join(", ")}</p>}
+          <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, checksOf(overview)).text}</p>
           {isActive(ct.job) && (
             <div className="mt-3 max-w-md">
               <CtJob ct={ct} error={atlas.jobErrors[ct.id]} />

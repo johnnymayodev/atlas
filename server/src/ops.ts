@@ -585,9 +585,10 @@ export function createOps(db: Db, services: Services, opts: {
   }
 
   async function finalize(ct: number) {
-    const kind = record(ct)?.jobKind;
+    const { jobKind: kind, jobStatus: status } = record(ct) ?? {};
     await need(services.atlasCtl).finalize(ct);
-    logEvent(ct, "finalize", KEPT[isJobKind(kind) ? kind : "update"]);
+    // After a job that didn't end well, nothing was kept but the state it left.
+    logEvent(ct, "finalize", KEPT[status === "healthy" && isJobKind(kind) ? kind : "rollback"]);
     await jobStatus(ct).catch(() => undefined);
   }
 

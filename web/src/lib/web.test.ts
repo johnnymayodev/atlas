@@ -3,7 +3,7 @@ import type { CtView, Job, ShrinkPlan } from "../../../server/src/api-types";
 import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, fullAfter } from "./shrink";
-import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, selfJob, updateLists } from "./status";
+import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, needsAttention, selfJob, undoneJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -88,6 +88,8 @@ describe("format", () => {
   });
 });
 
+const image = ct({}).managed!.images[0]!;
+
 describe("CT status", () => {
   test.each([
     ["This app", ct(null, { self: true })],
@@ -111,8 +113,19 @@ describe("CT status", () => {
     ["Shrinking disk", ct(null, { job: job("queued", "shrink") })],
     ["Keep or roll back", ct(null, { restore, job: job("healthy", "shrink") })],
     ["Not managed", ct(null, { job: job("healthy", "shrink") })],
+    ["App unhealthy", ct({ updates: 1, images: [{ ...image, health: "unhealthy" }] })],
+    // One that exited, or a CT that's off, isn't called unhealthy.
+    ["Up to date", ct({ images: [{ ...image, state: "exited", health: "unhealthy" }] })],
+    ["Up to date", ct({ images: [{ ...image, health: "unhealthy" }] }, { status: "stopped" })],
   ])("%s", (text, view) => {
     expect(ctStatus(view).text).toBe(text);
+  });
+
+  test("before there was a check, no CT is called not managed", () => {
+    expect(ctStatus(ct(null), "unpaired").text).toBe("Updates not set up");
+    expect(ctStatus(ct(null), "unchecked").text).toBe("Not checked yet");
+    expect(ctStatus(ct(null, { self: true }), "unchecked").text).toBe("This app");
+    expect(ctStatus(ct({ updates: 1 }), "unchecked").text).toBe("Update available");
   });
 
   test("an update is blocked by low disk or a stopped CT, not by missing numbers", () => {
@@ -199,8 +212,9 @@ describe("shrink", () => {
 
 describe("CT summary", () => {
   const failed = { ...job("failed"), message: "not healthy after 180s; restore point kept" };
-  const image = ct({}).managed!.images[0]!;
   test.each([
+    ["bad", "App unhealthy", "gitea was unhealthy at the last check.", ct({ images: [{ ...image, health: "unhealthy" }] })],
+    ["bad", "App unhealthy", "its update is blocked. Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB, images: [{ ...image, health: "unhealthy" }] })],
     ["info", "Updating", "Power is locked", ct({ updates: 1, job: job("running") })],
     ["info", "Keep or roll back", "gitea was updated and is healthy.", ct({ restore, job: job("healthy") })],
     ["bad", "Update failed", "didn't update cleanly. Not healthy after 180s; restore point kept.", ct({ restore, job: failed })],
@@ -216,14 +230,15 @@ describe("CT summary", () => {
     ["idle", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
     ["ok", "Up to date", "No newer images", ct({})],
   ])("%s: %s, %s", (tone, title, text, view) => {
-    const summary = ctSummary(view, 1);
+    const summary = ctSummary(view, "checked");
     expect([summary.tone as string, summary.title]).toEqual([tone, title]);
     expect(summary.text).toContain(text);
   });
 
   test("before the first check it doesn't claim a container isn't managed", () => {
-    expect(ctSummary(ct(null), null)).toMatchObject({ title: "Not checked yet" });
-    expect(ctSummary(ct(null, { self: true }), null).title).toBe("This app");
+    expect(ctSummary(ct(null), "unchecked")).toMatchObject({ title: "Not checked yet", text: expect.stringContaining("Check now") });
+    expect(ctSummary(ct(null), "unpaired")).toMatchObject({ title: "Updates not set up", text: expect.stringContaining("Enable updates") });
+    expect(ctSummary(ct(null, { self: true }), "unchecked").title).toBe("This app");
   });
 });
 
@@ -238,10 +253,31 @@ test("the Updates page lists what waits for someone, runs, or couldn't be checke
     ct({ job: job("running") }, { id: 206 }),
     ct({ images: [unknown] }, { id: 207 }),
     ct({ updates: 1, images: [unknown] }, { id: 208 }),
+    ct({ restore, job: job("failed") }, { id: 209 }),
   ];
   const { pending, unchecked } = updateLists(cts);
-  expect(pending.map((c) => c.id)).toEqual([203, 204, 205, 206, 208]);
+  // What failed, then what runs or waits for a decision, then the updates.
+  expect(pending.map((c) => c.id)).toEqual([209, 205, 206, 203, 204, 208]);
   expect(unchecked.map((c) => c.id)).toEqual([207]);
+});
+
+test("a job that failed and left nothing to decide is still reported, for a day", () => {
+  const ended = (status: string, kind: Job["kind"] = "update"): Job => ({ ...job(status, kind), finished: 100, message: "pull failed" });
+  const now = 100_000 + 3600_000;
+  expect(undoneJob(ct({ updates: 1, job: ended("rolled-back") }), now)).toBe("Update of gitea failed and was rolled back. Pull failed.");
+  expect(undoneJob(ct(null, { job: ended("error", "shrink") }), now)).toBe("Shrink of gitea stopped before any change. Pull failed.");
+  // A rollback that ended, a job with a restore point to decide about, one that went well, and an old one.
+  expect(undoneJob(ct({ job: ended("rolled-back", "rollback") }), now)).toBeNull();
+  expect(undoneJob(ct({ restore, job: ended("failed") }), now)).toBeNull();
+  expect(undoneJob(ct({ job: ended("healthy") }), now)).toBeNull();
+  expect(undoneJob(ct({ job: ended("rolled-back") }), now + 24 * 3600_000)).toBeNull();
+});
+
+test("needs attention: updates, decisions, unhealthy apps and disks that are almost full, but no running job", () => {
+  const limits = { warn: 80, critical: 90 };
+  const sick = ct({ images: [{ ...image, health: "unhealthy" }] });
+  expect([ct({ updates: 1 }), ct({ restore, job: job("healthy") }), sick, ct({}, { disk: 19, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([true, true, true, true]);
+  expect([ct({}), ct({ job: job("running") }), ct({}, { disk: 17, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([false, false, false]);
 });
 
 test("only a running job of Atlas's own CT explains why Atlas is away", () => {

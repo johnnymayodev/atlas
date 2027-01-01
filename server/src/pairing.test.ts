@@ -87,6 +87,7 @@ describe("host pairing flow", () => {
     expect(startRes.status).toBe(200);
     const start = (await startRes.json()) as { command: string; publicKey: string; expiresAt: number; paired: boolean };
     expect(start.paired).toBe(false);
+    expect(start).toMatchObject({ expiresIn: 15 * 60_000 });
     expect(start.command).toContain(`${ORIGIN}/api/pair/setup.sh?token=`);
     const token = start.command.match(/token=([A-Za-z0-9_-]+)/)![1]!;
 

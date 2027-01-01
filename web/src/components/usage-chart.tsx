@@ -26,6 +26,10 @@ const METRIC = {
 const time = (at: number, range: HistoryRange) =>
   new Date(at).toLocaleString([], { ...(range === "week" && { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
 
+/** Under the chart. A week has the day only: with the time as well, the labels run into each other. */
+const tick = (at: number, range: HistoryRange) =>
+  range === "week" ? new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric" }) : time(at, range);
+
 const valuesOf = (points: HistoryPoint[], metric: Metric): Point[] => points.map((p) => ({ at: p.at, value: p[metric] }));
 
 type ChartProps = {
@@ -59,17 +63,20 @@ export function UsageChart({ metric, history, range, live, now, max, className }
       top={axisTop(points, max ?? Infinity, tops)}
       format={format}
       time={(at) => time(at, range)}
+      tick={(at) => tick(at, range)}
       label={`${title}, ${RANGE_TEXT[range]}. ${live === null ? "" : `Now ${format(live)}, `}highest ${format(highest)}.`}
       className={className}
     />
   );
 }
 
-function Plot({ points, top, format, time, label, className }: {
+function Plot({ points, top, format, time, tick, label, className }: {
   points: Point[];
   top: number;
   format: (v: number) => string;
   time: (at: number) => string;
+  /** The shorter time under the chart. */
+  tick: (at: number) => string;
   label: string;
   className: string;
 }) {
@@ -119,7 +126,7 @@ function Plot({ points, top, format, time, label, className }: {
             const at = first + (span * i) / 3;
             return (
               <text key={i} x={s.x(at)} y={size.h - 4} textAnchor={i === 0 ? "start" : i === 3 ? "end" : "middle"} className="fill-muted-foreground text-[12px]">
-                {i === 3 ? "Now" : time(at)}
+                {i === 3 ? "Now" : tick(at)}
               </text>
             );
           })}

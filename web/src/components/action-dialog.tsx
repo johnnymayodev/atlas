@@ -12,9 +12,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
+import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
-import { shortDigest } from "@/lib/format";
-import { type ConfirmRequest, ctName, decision, POWER_LABEL } from "@/lib/status";
+import { shortDigest, shortImage } from "@/lib/format";
+import { ctPath } from "@/lib/route";
+import { type ConfirmRequest, ctName, decision, POWER_LABEL, sentence } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -38,7 +40,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
   const ct = cts.find((c) => c.id === request.id);
-  // Frozen while the action runs, so the text can't change under the user.
+  // Frozen once the action is sent, so the text can't change under the user, also when it's refused.
   const [frozen, setFrozen] = useState<Spec | null>(null);
   const spec = frozen ?? (ct ? specFor(request, ct, atlas, accepted) : null);
   if (!spec) return null;
@@ -50,10 +52,14 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
     try {
       await spec.run();
       onClose();
+      // A job's steps are in the panel. The button that started it is gone, so the keyboard goes there too.
+      if (request.kind === "update" || request.kind === "rollback") {
+        navigate(ctPath(request.id));
+        setTimeout(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), 50);
+      }
     } catch (err) {
-      setError((err as Error).message);
+      setError(sentence((err as Error).message));
       setPending(false);
-      setFrozen(null);
     }
   };
 
@@ -127,6 +133,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
             {images.map((i) => (
               <li key={i.container}>
                 <p className="wrap-anywhere">{i.container}</p>
+                <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{shortImage(i.image)}</p>
                 {i.remoteDigest && (
                   <p className="font-mono text-xs text-muted-foreground">
                     {shortDigest(i.imageId)} → {shortDigest(i.remoteDigest)}
@@ -187,7 +194,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
   const failed = d?.tone === "bad";
   return {
     title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : ct.job?.kind === "shrink" ? `Keep the smaller disk of ${name}?` : `Keep the update of ${name}?`,
-    description: `This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
+    description: `${failed ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. ` : ""}This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
     destructive: failed,

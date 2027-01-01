@@ -62,10 +62,13 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
           autoFocus
           required
           aria-invalid={error !== null}
-          aria-describedby={error ? "login-error" : undefined}
+          aria-describedby={[!passwordSet && "password-rule", error && "login-error"].filter(Boolean).join(" ") || undefined}
         />
         {!passwordSet && (
           <>
+            <p id="password-rule" className="-mt-1 text-xs text-muted-foreground">
+              At least {MIN_PASSWORD_LENGTH} characters.
+            </p>
             <label htmlFor="confirm" className="text-sm font-medium">
               Confirm password
             </label>
@@ -79,7 +82,6 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
               aria-invalid={error !== null}
               aria-describedby={error ? "login-error" : undefined}
             />
-            <p className="text-xs text-muted-foreground">At least {MIN_PASSWORD_LENGTH} characters.</p>
           </>
         )}
         {error && (

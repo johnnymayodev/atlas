@@ -93,7 +93,8 @@ export function History({ events, now, cts }: { events: EventView[]; now: number
           <li key={e.id} className="flex justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
             <div className="min-w-0 wrap-anywhere">
               {cts && e.ct !== 0 && <p>{ct ? <CtLink ct={ct} /> : <span className="font-semibold">CT {e.ct}</span>}</p>}
-              <p className={cn(cts && e.ct !== 0 && "text-muted-foreground")}>{e.message}</p>
+              {/* The server writes events as sentences, and those about something that went wrong say "failed". */}
+              <p className={cn(/\bfailed\b/i.test(e.message) ? "text-destructive" : cts && e.ct !== 0 && "text-muted-foreground")}>{e.message}</p>
             </div>
             <time
               dateTime={new Date(e.at).toISOString()}
