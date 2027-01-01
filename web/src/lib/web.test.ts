@@ -240,7 +240,7 @@ describe("CT summary", () => {
   test.each([
     ["bad", "App unhealthy", "gitea was unhealthy at the last check.", ct({ images: [{ ...image, health: "unhealthy" }] })],
     ["bad", "App unhealthy", "its update is blocked. Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB, images: [{ ...image, health: "unhealthy" }] })],
-    ["info", "Updating", "Power is locked", ct({ updates: 1, job: job("running") })],
+    ["info", "Updating", "The update keeps running on your Proxmox host", ct({ updates: 1, job: job("running") })],
     ["info", "Keep or roll back", "gitea was updated and passed its health check. Try the app, then keep", ct({ restore, job: job("healthy") })],
     [
       "bad",

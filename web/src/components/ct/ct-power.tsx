@@ -4,7 +4,7 @@ import { CheckButton } from "@/components/check-updates";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { PowerAction } from "@/lib/api";
-import { checksOf, ctSummary, isActive, POWER_LABEL, powerActions, recheckPending, startingApps } from "@/lib/status";
+import { checksOf, ctSummary, isActive, POWER_LABEL, powerActions, sentence, startingApps } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import type { CtProps } from "./types";
 
@@ -34,7 +34,8 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
   const busy = isActive(ct.job);
   const done = atlas.powered[ct.id];
   // The server says whether it has looked since the boot, so no clock of the browser is involved.
-  const rechecked = !recheckPending(ct);
+  // Not recheckPending: a job that ended later says nothing about this reboot.
+  const rechecked = ct.managed?.checkedSinceBoot !== false;
   const starting = startingApps(ct);
   // Atlas looks at the apps again by itself after a start or a reboot. The button is for those who don't want to wait.
   const recheck = (done === "start" || done === "reboot") && !!ct.managed && ct.status === "running" && !!atlas.overview?.dockerUpdatesEnabled;
@@ -60,7 +61,7 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
             </Button>
           }
         >
-          {POWER_LABEL[power.action]} failed: {power.error} The full log is in Proxmox, under this container's Task History.
+          {POWER_LABEL[power.action]} failed: {sentence(power.error)} The full log is in Proxmox, under this container's Task History.
         </Notice>
       )}
       {busy && <Hint className="w-full">Power is locked until the {ct.job?.kind} finishes.</Hint>}

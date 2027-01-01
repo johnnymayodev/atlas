@@ -46,6 +46,8 @@ export function useAtlas() {
 
   const check = async () => {
     setChecking(true);
+    // Everything that reads the overview says so at once, not at the next poll.
+    setOverview((o) => o && { ...o, checking: true });
     setCheckError(null);
     try {
       const next = await api.check();
@@ -55,6 +57,7 @@ export function useAtlas() {
       setPowered({});
     } catch (err) {
       setCheckError(message(err));
+      setOverview((o) => o && { ...o, checking: false });
     } finally {
       setChecking(false);
     }

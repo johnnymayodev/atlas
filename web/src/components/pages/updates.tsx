@@ -8,7 +8,8 @@ import { CtLink } from "@/components/route-link";
 import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
 import type { CtView } from "@/lib/api";
-import { PAGE_TITLE } from "@/lib/route";
+import { navigate } from "@/hooks/use-route";
+import { ctPath, PAGE_TITLE } from "@/lib/route";
 import { shortImage } from "@/lib/format";
 import { blockedReason, canOfferUpdate, checksOf, criticalOff, ctName, ctStatus, isBroken, ctSummary, isActive, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,9 @@ export function UpdatesPage(props: PageProps & { open?: number }) {
       )}
       {!pending.length && overview.dockerUpdatesEnabled && (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
-          {overview.lastCheck === null
+          {overview.lastCheck === null && overview.checking
+            ? "Checking your containers for updates…"
+            : overview.lastCheck === null
             ? "Press Check now to look for new images."
             : unchecked.length
               ? "No updates found, but some images couldn't be checked."
@@ -57,7 +60,19 @@ function newImages(ct: CtView): string[] {
 const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtView[]; open?: number }) => (
   <ul data-slot="ct-list" className={cn(boxClass, "divide-y overflow-hidden")}>
     {cts.map((ct) => (
-      <li key={ct.id} className={cn("flex flex-wrap items-start gap-x-3.5 gap-y-3 p-4", isBroken(ct) && "shadow-[inset_3px_0_0_var(--destructive-fill)]", ct.id === open && "bg-selected")}>
+      <li
+        key={ct.id}
+        // The whole row opens the container, as in the table. The name is the link, for the keyboard and new tabs.
+        onClick={(e) => {
+          if ((e.target as Element).closest("a, button, summary, pre") || !getSelection()?.isCollapsed) return;
+          navigate(ctPath(ct.id));
+        }}
+        className={cn(
+          "flex cursor-pointer flex-wrap items-start gap-x-3.5 gap-y-3 p-4",
+          isBroken(ct) && "shadow-[inset_3px_0_0_var(--destructive-fill)]",
+          ct.id === open ? "bg-selected" : "hover:bg-muted",
+        )}
+      >
         <span className="grid size-9 shrink-0 place-items-center rounded-md bg-track text-muted-foreground">
           <CtIcon ct={ct} />
         </span>

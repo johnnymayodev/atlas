@@ -16,7 +16,7 @@ import { isDialogOpen } from "@/components/ui/dialog";
 import { canOfferShrink, ctName, isActive } from "@/lib/status";
 
 /** One container, over the page it was opened from. On phones it covers the page. */
-export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onClose: () => void }) {
+export function CtPanel({ id, onClose, notice, ...props }: PageProps & { id: number; onClose: () => void; notice?: ReactNode }) {
   const { overview, atlas, now, onAction, onEnableUpdates } = props;
   const ct = overview.cts.find((c) => c.id === id);
 
@@ -65,6 +65,7 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
           <SelfNotices overview={overview} atlas={atlas} />
         </div>
       )}
+      {notice && <div className="*:mb-0">{notice}</div>}
       <CtCallout ct={ct} atlas={atlas} now={now} onAction={onAction} onEnableUpdates={onEnableUpdates} />
       {ct.job && <CtJob ct={ct} error={atlas.jobErrors[id]} />}
       <Section title="Power">

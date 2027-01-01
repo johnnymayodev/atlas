@@ -76,7 +76,10 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
       )}
       {idle && !problem && status.text === "App stopped" && (
         <details className="mt-3 text-sm">
-          <summary className="cursor-pointer rounded-xs text-muted-foreground">Command to see its logs</summary>
+          <summary className="cursor-pointer rounded-xs text-muted-foreground hover:text-foreground max-split:py-3">
+            {stoppedApps(ct).length === 1 ? "Command to see its logs" : "Commands to see their logs"}
+          </summary>
+          <p className="mt-2 text-muted-foreground">Run {stoppedApps(ct).length === 1 ? "this" : "these"} on your Proxmox host:</p>
           {stoppedApps(ct).map((name) => (
             <CopyBlock key={name} label={`Command that shows the logs of ${name}`} text={`pct exec ${ct.id} -- docker logs --tail 50 ${name}`} />
           ))}

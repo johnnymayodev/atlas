@@ -57,6 +57,8 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   // The command makes Atlas ask the host again. For "updates" it also prints lines to add, so the text has to stay.
   const ctl = atlas.overview?.atlasCtl;
   const [askedBefore] = useState(ctl?.checkedAt ?? null);
+  // As it was when the dialog opened, so the title doesn't change when the command has run.
+  const [wasOutdated] = useState(ctl?.state === "outdated");
   const updated = again && reason !== "updates" && ctl?.state === "current" && ctl.checkedAt !== askedBefore;
 
   // Only the answer to the last request counts: each one makes the command before it useless.
@@ -161,7 +163,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
-        <AlertDialogTitle>{!again ? "Enable updates" : reason === "ctl" && atlas.overview?.atlasCtl.state !== "outdated" ? "Host setup command" : AGAIN[reason].title}</AlertDialogTitle>
+        <AlertDialogTitle>{!again ? "Enable updates" : reason === "ctl" && !wasOutdated ? "Host setup command" : AGAIN[reason].title}</AlertDialogTitle>
         {!updated && !connected && (
           <AlertDialogDescription>
             {again

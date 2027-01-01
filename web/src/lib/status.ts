@@ -318,7 +318,16 @@ export function decision(ct: CtView): Decision | null {
 export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: string; text: string } {
   const m = ct.managed;
   const { tone, text: title } = ctStatus(ct, checks);
-  if (isActive(ct.job)) return { tone, title, text: "Power is locked until this finishes." };
+  if (isActive(ct.job)) {
+    const what = ct.job!.kind;
+    return {
+      tone,
+      title,
+      text: `You can close this page. The ${what} keeps running on your Proxmox host. ${
+        ct.self ? "Atlas restarts during it, and this page reconnects by itself." : "The app may be down for a moment."
+      }`,
+    };
+  }
   const d = decision(ct);
   if (d) {
     const why = d.tone === "bad" && ct.job?.status !== "healthy" && ct.job?.message ? ` ${jobWhy(ct.job.message)}` : "";

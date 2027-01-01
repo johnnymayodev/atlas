@@ -108,7 +108,7 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
         </RouteLink>
       ) : (
         full && (
-          <RouteLink to={ctPath(ct.id)} aria-label={`See what to do about the disk of ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
+          <RouteLink to={ctPath(ct.id)} aria-label={`See why the disk of ${name} needs attention`} className={cn(buttonVariants({ variant: "secondary" }))}>
             See why
           </RouteLink>
         )

@@ -16,6 +16,9 @@ export function CheckButton({ overview, atlas, variant }: Pick<PageProps, "overv
     // It keeps the keyboard's focus while it's off, so the next Tab doesn't start at the top of the page.
     <Button variant={variant ?? (fresh ? "secondary" : "default")} disabled={atlas.checking || overview.checking} focusableWhenDisabled onClick={atlas.check}>
       {atlas.checking || overview.checking ? "Checking…" : "Check now"}
+      <span role="status" className="sr-only">
+        {atlas.checking || overview.checking ? "Checking apps and updates…" : ""}
+      </span>
     </Button>
   );
 }

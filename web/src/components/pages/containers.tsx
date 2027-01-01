@@ -10,6 +10,7 @@ import { ChartHead, Sparkline } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
 import type { Overview } from "@/lib/api";
 import { ago, bytes, percent } from "@/lib/format";
+import { diskAmount, diskName } from "@/lib/disk";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
 import type { CtFilter } from "@/lib/ct-list";
 import { checksOf, ctStatus, hasNote, isActive, isProblem, isStale, needsAttention, noContainersSeen, stillChecking } from "@/lib/status";
@@ -109,9 +110,12 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
       {!problems && <CircleX aria-hidden className="size-4 shrink-0" />}
       <span>
         {problems ? "Also almost full: " : "Almost full: "}
-        <DiskLink warning={others[0]!} cts={overview.cts}>
-          {others.length > 1 ? `${others.length} disks outside the containers` : undefined}
-        </DiskLink>
+        {others.map((w, i) => (
+          <span key={`${w.kind} ${w.id} ${w.mount}`} title={[diskName(w).detail, diskAmount(w)].filter(Boolean).join(": ")}>
+            {i > 0 && ", "}
+            <DiskLink warning={w} cts={overview.cts} /> {w.percent}%
+          </span>
+        ))}
       </span>
     </p>
   );
@@ -202,14 +206,15 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
       </>
     );
   }
-  if (fresh && otherDisks) return otherDisks;
   if (fresh) {
     return (
       <>
-      <p className={cn(VERDICT, "text-success")}>
+      {otherDisks}
+      <p className={cn(VERDICT, otherDisks ? "mt-1 font-normal [&>svg]:text-success" : "text-success")}>
         <CircleCheck aria-hidden className="size-4 shrink-0" />
         <span>
-          Nothing needs attention
+          {/* Not "nothing" under a disk that's almost full. */}
+          {otherDisks ? "The containers are fine" : "Nothing needs attention"}
           {/* App health is only as new as the last check. */}
           {now - overview.lastCheck! > 3600_000 && <span className="font-normal text-muted-foreground">, as of {ago(overview.lastCheck!, now)}</span>}
         </span>
@@ -223,7 +228,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     {otherDisks}
     <p className={cn(VERDICT, "font-normal text-muted-foreground", otherDisks && "mt-1")}>
       <CircleDashed aria-hidden className="size-4 shrink-0" />
-      {overview.proxmoxError ? "Can't read Proxmox" : checks === "unpaired" ? "Apps aren't checked yet" : checks === "unchecked" ? "Not checked yet" : "The last check is old"}
+      {overview.proxmoxError ? "Can't read Proxmox" : checks === "unpaired" ? "Apps aren't checked yet" : checks === "unchecked" ? (overview.checking ? "Checking apps and updates…" : "Not checked yet") : "The last check is old"}
     </p>
     </>
   );

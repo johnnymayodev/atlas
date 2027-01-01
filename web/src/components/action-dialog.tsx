@@ -32,12 +32,14 @@ type Spec = {
   done?: string;
 };
 
-export function ActionDialog({ request, cts, atlas, onClose, onDone }: {
+export function ActionDialog({ request, cts, atlas, onClose, onDone, openPanel }: {
   request: ConfirmRequest;
   cts: CtView[];
   atlas: Atlas;
   onClose: () => void;
   onDone?: (text: string) => void;
+  /** Also open the panel after a power action: the container may be nowhere on the page, and its Power section says how it goes. */
+  openPanel?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export function ActionDialog({ request, cts, atlas, onClose, onDone }: {
       onClose();
       if (spec.done) onDone?.(spec.done);
       // A job's steps are in the panel. The button that started it is gone, so the keyboard goes there too.
-      const job = request.kind === "update" || request.kind === "rollback";
+      const job = request.kind === "update" || request.kind === "rollback" || (request.kind === "power" && openPanel === true);
       if (job) navigate(ctPath(request.id));
       focusPanel(job);
     } catch (err) {

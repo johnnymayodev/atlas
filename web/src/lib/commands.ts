@@ -34,7 +34,7 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
     if (!matches([about, ...images].join(" "))) return [];
     // Say which image it was, when that's why the CT is here.
     const image = matches(about) ? -1 : images.findIndex((i) => words.some((w) => !about.toLowerCase().includes(w) && i.toLowerCase().includes(w)));
-    const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}`;
+    const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}${ct.status === "stopped" ? ", stopped" : ""}`;
     return [{ type: "ct", id: `ct-${ct.id}`, label: ctName(ct), ct, path: ctPath(ct.id), detail }];
   });
   const pages: Command[] = PAGES.filter((p) => matches(PAGE_TITLE[p])).map(

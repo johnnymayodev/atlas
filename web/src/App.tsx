@@ -58,9 +58,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [range, setRange] = useState<HistoryRange>("day");
   const [action, setAction] = useState<ActionRequest | null>(null);
   // What the last action did, when its row went away with it.
-  const [done, setDone] = useState<string | null>(null);
-  // It's about the page it happened on.
-  useEffect(() => setDone(null), [page]);
+  const [done, setDone] = useState<{ id: number; text: string } | null>(null);
+  // Quick search can act on a container that's nowhere on the page, so its power actions open the panel.
+  const [fromSearch, setFromSearch] = useState(false);
   const [setup, setSetup] = useState<SetupReason | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -116,11 +116,18 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     onRange: setRange,
     onAction: (a) => {
       setDone(null);
+      setFromSearch(false);
       setAction(a);
     },
     onEnableUpdates: () => setSetup("updates"),
     onUpdateCtl: () => setSetup("ctl"),
   };
+  // Where the container is: in its panel when that's open, which covers the page on a phone.
+  const doneNotice = done && (
+    <Notice tone="ok" role="status" className="mb-4" actions={<Button variant="secondary" onClick={() => setDone(null)}>Dismiss</Button>}>
+      {done.text}
+    </Notice>
+  );
   // On phones the panel covers everything else, so nothing behind it takes the keyboard.
   const covered = openId !== undefined && !wide;
 
@@ -144,21 +151,27 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           onSignOut={signOut}
           signOutError={signOutError}
         />
-        <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[86rem]:pr-[29rem]")}>
+        <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[80rem]:pr-[29rem]")}>
           <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} page={page} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
-          {done && (
-            <Notice tone="ok" role="status" className="mb-4" actions={<Button variant="secondary" onClick={() => setDone(null)}>Dismiss</Button>}>
-              {done}
-            </Notice>
-          )}
+          {done && done.id !== openId && doneNotice}
           {page === "containers" && <ContainersPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} open={openId} />}
           {page === "activity" && <ActivityPage {...props} />}
           {page === "host" && <HostPage {...props} />}
         </main>
       </div>
-      {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} />}
-      <QuickSearch cts={overview.cts} atlas={atlas} open={searchOpen} onOpenChange={setSearchOpen} onAction={setAction} />
+      {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} notice={done?.id === openId && doneNotice} />}
+      <QuickSearch
+        cts={overview.cts}
+        atlas={atlas}
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        onAction={(a) => {
+          setDone(null);
+          setFromSearch(true);
+          setAction(a);
+        }}
+      />
       {action?.kind === "shrink" ? (
         <ShrinkDialog
           ct={overview.cts.find((c) => c.id === action.id)}
@@ -170,7 +183,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           }}
         />
       ) : (
-        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} onDone={setDone} />
+        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} onDone={(text) => setDone({ id: action.id, text })} openPanel={fromSearch} />
       )}
       {setup && <DockerUpdatesDialog atlas={atlas} reason={setup} onClose={() => setSetup(null)} />}
     </>
