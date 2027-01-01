@@ -125,6 +125,26 @@ export const STORAGE_STATUS: Record<string, unknown> = {
   used: 107374182400,
 };
 
+/** GET /nodes/pve/qemu. `disk` is always 0: Proxmox can't look into a VM. */
+export const QEMU_LIST: Record<string, unknown>[] = [
+  { vmid: 302, name: "windows", status: "stopped", cpus: 4, cpu: 0, mem: 0, maxmem: 8589934592, disk: 0, maxdisk: 274877906944, uptime: 0 },
+  { vmid: 399, name: "debian-template", status: "stopped", template: 1, cpus: 1, disk: 0, maxdisk: 3221225472, maxmem: 1073741824, uptime: 0 },
+  { vmid: 301, name: "nas", status: "running", pid: 1301, cpus: 2, cpu: 0.02, mem: 2147483648, maxmem: 4294967296, disk: 0, maxdisk: 34359738368, uptime: 864000 },
+];
+
+/** GET /nodes/pve/qemu/301/agent/get-fsinfo: root, EFI, a data disk mounted twice, a snap, a CD, and one without sizes. */
+export const FSINFO: Record<string, unknown> = {
+  result: [
+    { name: "sda1", mountpoint: "/", type: "ext4", "used-bytes": 8589934592, "total-bytes": 32212254720, disk: [] },
+    { name: "sda15", mountpoint: "/boot/efi", type: "vfat", "used-bytes": 6291456, "total-bytes": 130023424, disk: [] },
+    { name: "sdb1", mountpoint: "/var/lib/data", type: "btrfs", "used-bytes": 95, "total-bytes": 100, disk: [] },
+    { name: "sdb1", mountpoint: "/srv", type: "btrfs", "used-bytes": 95, "total-bytes": 100, disk: [] },
+    { name: "loop0", mountpoint: "/snap/core22/1", type: "squashfs", "used-bytes": 77594624, "total-bytes": 77594624, disk: [] },
+    { name: "sr0", mountpoint: "/media/cdrom", type: "iso9660", "used-bytes": 655360000, "total-bytes": 655360000, disk: [] },
+    { name: "sdc1", mountpoint: "/mnt/old", type: "xfs", disk: [] },
+  ],
+};
+
 /** GET /nodes/pve/lxc/207/config. */
 export const CONFIG_207: Record<string, unknown> = {
   arch: "amd64",

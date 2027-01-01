@@ -1,3 +1,4 @@
+import { DiskNotices } from "@/components/disk-notices";
 import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -9,7 +10,7 @@ import { cn } from "@/lib/utils";
 const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown", stop: "Force stop", reboot: "Reboot" };
 
 /**
- * What went wrong, above every page. A power task can fail after its page was
+ * What went wrong and which disks are getting full, above every page. A power task can fail after its page was
  * left, so those are here too.
  */
 export function AppNotices({ overview, atlas, selfOpen, className }: {
@@ -34,6 +35,7 @@ export function AppNotices({ overview, atlas, selfOpen, className }: {
         </Notice>
       )}
       {overview.proxmoxError && <Notice tone="warn">Can't read live status from Proxmox: {overview.proxmoxError}</Notice>}
+      <DiskNotices overview={overview} />
       {atlas.checkError && (
         <Notice tone="bad" role="alert" actions={dismiss(atlas.dismissCheckError)}>
           The check for updates failed: {atlas.checkError}

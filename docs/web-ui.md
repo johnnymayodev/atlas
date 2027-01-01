@@ -13,7 +13,7 @@ panel over the page it was opened from.
 | `/` | The host's usage, and a table of all containers |
 | `/updates` | Containers with something to do, and those that couldn't be checked |
 | `/activity` | The latest events |
-| `/host` | CPU and memory over time, the containers that use the most, and details |
+| `/host` | CPU and memory over time, the containers that use the most, details, and the disks of VMs |
 | `/ct/:id` | One container, in the panel. The page behind it is the container list when the link is opened directly |
 
 Links from older versions with `/images`, `/updates` or `/power` after the ID
@@ -36,6 +36,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
+| `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
 | `components/action-dialog.tsx` | The confirm dialog of every action |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
@@ -61,7 +62,21 @@ Search looks at the name, ID, address and images. Every word has to match.
 
 A click anywhere on a row opens the panel. Its button is Update, or Review when
 the panel has a choice to make. The menu next to it has the power actions. Usage
-bars turn amber from 80% and red from 90%.
+bars turn amber from 80% and red from 90%. For disks, those limits are
+`ATLAS_DISK_WARN_PERCENT` and `ATLAS_DISK_CRITICAL_PERCENT`, and such a row also
+has a colored edge. Where the table is too narrow for the disk column, the percent
+is below the name.
+
+## Disk warnings
+
+Above every page there is a red box for disks that are almost full and an amber one
+for those getting low. Each lists the containers, VM filesystems and storage with
+their percent, used and total size. They can't be dismissed: they go when there is
+space again. `api.md` says what counts.
+
+The storage bar on the Containers page also says when the guests are allotted more
+than the storage holds. VMs are only on the Host page: how full they are when their
+guest agent says so, otherwise their allocated size and why there's no usage.
 
 ## Charts
 
@@ -179,7 +194,8 @@ fails when text on any surface drops below 4.5:1.
 `bun run dev:stub` runs the real API with a made-up server in memory
 (`scripts/dev-stub.ts`). Password: `atlas-dev-stub`.
 
-- CT 210's update fails its health check, CT 206 is low on disk, CT 205 is
+- CT 210's update fails its health check, CT 204, CT 206, VM 303 and
+  the storage are low on disk, VM 302 has no guest agent, CT 205 is
   stopped, CT 209 has an open restore point, force stop fails on CT 204, and
   CT 201 is marked as critical.
 - CT 211 is Atlas. Its update stops the stub server for a few seconds and starts

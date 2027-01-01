@@ -95,6 +95,8 @@ Everything below is optional — Atlas works out of the box without any of it.
 |---|---|
 | `ATLAS_PVE_NODE` | Required only if your Proxmox cluster has more than one node (auto-detected for single-node hosts). |
 | `ATLAS_PVE_STORAGE` | Storage pool shown in the overview. Default: `local-lvm`. |
+| `ATLAS_DISK_WARN_PERCENT` / `ATLAS_DISK_CRITICAL_PERCENT` | How full a disk has to be for an amber and for a red warning. Default: `80` and `90`. |
+| **VM disk usage** | See [below](#see-how-full-vm-disks-are). |
 | `ATLAS_SELF_CT` | CT ID Atlas runs in (refuses to stop/reboot itself; auto-detected during step 3 if Atlas runs in an LXC). |
 | `ATLAS_CRITICAL_CTS` | Comma-separated CT IDs whose stop, shutdown, or reboot requires a second confirm (e.g. `201,204`). |
 | `ATLAS_PASSWORD_HASH` | Pre-set the admin password hash via env var (`docker run --rm -it ghcr.io/johnnymayodev/atlas:v0 bun server/src/main.ts hash-password`). |
@@ -102,6 +104,24 @@ Everything below is optional — Atlas works out of the box without any of it.
 | **Built-in HTTPS** | Mount `cert.pem` and `key.pem` at `/data/tls/` and expose `"443:8443"` (and `"80:8080"` for redirects). Atlas serves HTTPS automatically when both files exist. |
 
 Atlas is for your LAN only. Don't expose it to the public internet.
+
+### See how full VM disks are
+
+Proxmox can't look inside a VM, so without this Atlas only shows the size of its
+disk and can't warn about it. Containers and storage need nothing extra.
+
+On **Proxmox VE 9 or later**, add one read-only privilege to Atlas's role:
+
+```bash
+pveum role modify AtlasOps --append 1 --privs VM.GuestAgent.Audit
+```
+
+Then, for each VM, install `qemu-guest-agent` in it and turn on **Options → QEMU
+Guest Agent** in Proxmox. The VM has to be shut down and started once after that.
+
+The privilege lets Atlas ask guest agents for information. It can't run commands
+or read files in a VM. Proxmox VE 8 has no such read-only privilege (only
+`VM.Monitor`, which allows far more), so leave it out there.
 
 ## Update Atlas
 

@@ -9,6 +9,7 @@ import type {
   PowerAction,
   TaskStatus,
 } from "../../../server/src/api-types";
+import { NO_DISK_REPORT } from "./disk";
 
 export type * from "../../../server/src/api-types";
 
@@ -61,7 +62,13 @@ export const api = {
   setupPassword: (password: string) => post<{ ok: true }>("/api/setup-password", { password }),
   login: (password: string) => post<{ ok: true }>("/api/login", { password }),
   logout: () => post<{ ok: true }>("/api/logout"),
-  overview: () => get<Overview>("/api/overview"),
+  /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
+  overview: async (): Promise<Overview> => ({
+    vms: [],
+    vmsError: null,
+    disk: NO_DISK_REPORT,
+    ...(await get<Omit<Overview, "vms" | "vmsError" | "disk"> & Partial<Overview>>("/api/overview")),
+  }),
   check: () => post<Overview>("/api/check"),
   pairStart: () => post<PairingStart>("/api/pair/start"),
   pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),

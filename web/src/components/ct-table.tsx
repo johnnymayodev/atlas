@@ -10,8 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Meter } from "@/components/ui/meter";
 import { Segmented } from "@/components/ui/segmented";
 import { navigate } from "@/hooks/use-route";
-import type { CtView } from "@/lib/api";
+import type { CtView, DiskThresholds } from "@/lib/api";
 import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortCts } from "@/lib/ct-list";
+import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
 import { ctPath } from "@/lib/route";
 import { ctStatus } from "@/lib/status";
@@ -29,13 +30,21 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
 ];
 const WIDE_CELL = "hidden @3xl:table-cell";
 
+/** The edge of a row whose disk is getting full. */
+const ROW_MARK = {
+  warning: "shadow-[inset_3px_0_0_var(--warning-fill)]",
+  critical: "shadow-[inset_3px_0_0_var(--destructive-fill)]",
+};
+
 type Props = Pick<PageProps, "atlas" | "onAction"> & {
   cts: CtView[];
+  /** When a disk counts as low. */
+  limits: DiskThresholds;
   /** The one with its panel open. */
   open?: number;
 };
 
-export function CtTable({ cts, open, atlas, onAction }: Props) {
+export function CtTable({ cts, limits, open, atlas, onAction }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CtFilter>("all");
   const [sort, setSort] = useState<Sort>(null);
@@ -110,6 +119,8 @@ export function CtTable({ cts, open, atlas, onAction }: Props) {
             {rows.map((ct) => {
               const power = atlas.power[ct.id];
               const on = ct.status === "running";
+              const disk = on ? percent(ct.disk, ct.maxdisk) : null;
+              const low = usageLevel(disk, limits);
               const state = <RunState ct={ct} doing={power && !power.error ? power.action : null} />;
               const updates = <StatusPill status={ctStatus(ct)} />;
               return (
@@ -118,7 +129,7 @@ export function CtTable({ cts, open, atlas, onAction }: Props) {
                   onClick={(e) => openRow(e, ct.id)}
                   className={cn("h-11.5 cursor-pointer hover:bg-muted", ct.id === open && "bg-selected hover:bg-selected")}
                 >
-                  <td className="py-1.5 pr-2.5 pl-4">
+                  <td className={cn("py-1.5 pr-2.5 pl-4", low && ROW_MARK[low])}>
                     <div className="flex items-center gap-2.5">
                       <CtIcon ct={ct} className="size-4 text-muted-foreground" />
                       <div className="min-w-0">
@@ -130,6 +141,7 @@ export function CtTable({ cts, open, atlas, onAction }: Props) {
                           {state}
                           {updates}
                         </p>
+                        {low && <p className={cn("font-semibold @4xl:hidden", LEVEL_TEXT[low])}>Disk {disk}% full</p>}
                       </div>
                     </div>
                   </td>
@@ -140,7 +152,7 @@ export function CtTable({ cts, open, atlas, onAction }: Props) {
                     <Use label="Memory" pct={on ? percent(ct.mem, ct.maxmem) : null} />
                   </td>
                   <td className="hidden px-2.5 @4xl:table-cell">
-                    <Use label="Disk" pct={on ? percent(ct.disk, ct.maxdisk) : null} />
+                    <Use label="Disk" pct={disk} limits={limits} />
                   </td>
                   <td className="hidden px-2.5 whitespace-nowrap @5xl:table-cell">{on && ct.uptime !== null ? duration(ct.uptime) : <None />}</td>
                   <td className="w-px pr-3 pl-1">
@@ -158,12 +170,14 @@ export function CtTable({ cts, open, atlas, onAction }: Props) {
 
 const None = () => <span className="text-muted-foreground">–</span>;
 
-const Use = ({ label, pct }: { label: string; pct: number | null }) =>
-  pct === null ? (
-    <None />
-  ) : (
+/** With `limits`, the number is marked too when it's too high. */
+function Use({ label, pct, limits }: { label: string; pct: number | null; limits?: DiskThresholds }) {
+  if (pct === null) return <None />;
+  const level = limits ? usageLevel(pct, limits) : null;
+  return (
     <div className="grid min-w-23 grid-cols-[minmax(2.5rem,1fr)_2rem] items-center gap-2">
-      <Meter value={pct} label={label} />
-      <span className="text-right text-xs">{pct}%</span>
+      <Meter value={pct} label={label} limits={limits} />
+      <span className={cn("text-right text-xs", level && ["font-semibold", LEVEL_TEXT[level]])}>{pct}%</span>
     </div>
   );
+}

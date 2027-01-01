@@ -1,9 +1,9 @@
-// Proxmox VE API client: list CTs, read their status, power them on and off,
+// Proxmox VE API client: list CTs and VMs, read their status, power them on and off,
 // and follow the task a power action starts. Authenticates with the
 // privilege-separated token (its role allows audit and power only) and verifies
 // the host's certificate against the cluster CA.
 // See docs/proxmox-api.md.
-import type { HistoryPoint, HistoryRange, PowerAction, TaskStatus } from "./api-types";
+import type { HistoryPoint, HistoryRange, PowerAction, TaskStatus, VmFilesystem } from "./api-types";
 
 /** Which CTs get extra care, from ATLAS_SELF_CT and ATLAS_CRITICAL_CTS. */
 export type PowerPolicy = {
@@ -42,6 +42,14 @@ export type CtSummary = {
   uptime: number;
 };
 
+export type VmSummary = {
+  vmid: number;
+  name: string;
+  status: string;
+  /** Size of the boot disk. Proxmox can't see how much of it is in use. */
+  maxdisk: number;
+};
+
 export type { TaskStatus };
 
 export type NodeStatus = {
@@ -55,7 +63,15 @@ export type NodeStatus = {
   pveVersion: string;
 };
 
-export type StorageStatus = { storage: string; used: number; total: number; avail: number; active: boolean };
+export type StorageStatus = {
+  storage: string;
+  /** e.g. `lvmthin`, `zfspool` or `dir`. */
+  type: string;
+  used: number;
+  total: number;
+  avail: number;
+  active: boolean;
+};
 
 export type ProxmoxOptions = {
   /** e.g. `https://192.0.2.10:8006`. Must be https. */
@@ -185,6 +201,26 @@ function toCt(raw: unknown): CtSummary | null {
   };
 }
 
+/** Read-only images, which are always 100% full: CDs and Ubuntu's snaps. */
+const IMAGE_FS = new Set(["iso9660", "udf", "cdfs", "squashfs", "erofs", "cramfs"]);
+
+/** What `get-fsinfo` of a VM's guest agent says, the fullest filesystem first. */
+export function toFilesystems(raw: unknown): VmFilesystem[] {
+  const byDevice = new Map<string, VmFilesystem>();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const r = (item ?? {}) as Record<string, unknown>;
+    const mount = str(r.mountpoint);
+    const [used, total] = [num(r["used-bytes"]), num(r["total-bytes"])];
+    // "System Reserved" is a Windows volume without a drive letter. Nobody can free space there.
+    if (!mount || !total || mount === "System Reserved" || IMAGE_FS.has(str(r.type).toLowerCase())) continue;
+    // Bind mounts and btrfs subvolumes repeat their device. The shortest path is the main one.
+    const device = str(r.name) || mount;
+    const seen = byDevice.get(device);
+    if (!seen || mount.length < seen.mount.length) byDevice.set(device, { mount, used, total });
+  }
+  return [...byDevice.values()].sort((a, b) => b.used / b.total - a.used / a.total);
+}
+
 export function createProxmoxClient(options: ProxmoxOptions) {
   const base = new URL(options.baseUrl);
   if (base.protocol !== "https:") throw new Error("Proxmox URL must be https");
@@ -292,6 +328,34 @@ export function createProxmoxClient(options: ProxmoxOptions) {
       .sort((a, b) => a.vmid - b.vmid);
   }
 
+  /** Every QEMU VM on the node, sorted by ID (VM.Audit). Templates never run, so they're left out. */
+  async function listVms(): Promise<VmSummary[]> {
+    const node = await resolveNode();
+    const data = await call("GET", `/nodes/${node}/qemu`);
+    if (!Array.isArray(data)) throw new ProxmoxError("Proxmox VM list is not an array", 200);
+    return data
+      .filter((raw) => (raw as Record<string, unknown> | null)?.template !== 1)
+      .map(toCt)
+      .filter((v): v is CtSummary => v !== null)
+      .map(({ vmid, name, status, maxdisk }) => ({ vmid, name, status, maxdisk }))
+      .sort((a, b) => a.vmid - b.vmid);
+  }
+
+  /**
+   * Filesystem usage inside a running VM, from its guest agent. Needs
+   * VM.GuestAgent.Audit, which is read-only: a ProxmoxError with status 403
+   * means the token doesn't have it, any other that the agent didn't answer.
+   */
+  async function vmFilesystems(vmid: number): Promise<VmFilesystem[]> {
+    const id = checkVmid(vmid);
+    const node = await resolveNode();
+    const data = await call("GET", `/nodes/${node}/qemu/${id}/agent/get-fsinfo`);
+    const result = ((data ?? {}) as Record<string, unknown>).result;
+    // An agent that doesn't know the command answers with an object that holds its error.
+    if (!Array.isArray(result)) throw new ProxmoxError(`The guest agent of VM ${vmid} sent no filesystems`, 200);
+    return toFilesystems(result);
+  }
+
   async function ctStatus(vmid: number): Promise<CtSummary> {
     const id = checkVmid(vmid);
     const node = await resolveNode();
@@ -372,7 +436,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     if (!STORAGE_RE.test(storage)) throw new Error("bad storage name");
     const node = await resolveNode();
     const r = ((await call("GET", `/nodes/${node}/storage/${storage}/status`)) ?? {}) as Record<string, unknown>;
-    return { storage, used: num(r.used), total: num(r.total), avail: num(r.avail), active: r.active === 1 };
+    return { storage, type: str(r.type), used: num(r.used), total: num(r.total), avail: num(r.avail), active: r.active === 1 };
   }
 
   /** Past CPU and memory use of a CT (VM.Audit), or of the host for null (Sys.Audit). */
@@ -394,7 +458,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return m?.[1] ?? null;
   }
 
-  return { listCts, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, history, ctIp };
+  return { listCts, listVms, vmFilesystems, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, history, ctIp };
 }
 
 export type ProxmoxClient = ReturnType<typeof createProxmoxClient>;

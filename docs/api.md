@@ -19,7 +19,7 @@ actions.
 | `GET /api/pair/setup.sh?token=…` | Serves the one-time Proxmox host setup script (token-authenticated) |
 | `GET /api/pair/atlas-ctl?token=…` | Serves the bundled `host/atlas-ctl` script (token-authenticated) |
 | `POST /api/pair/complete` | Bearer-token callback from the host setup script with `{hostKey, selfCt?}`; saves settings, activates `atlas-ctl`, and consumes the token |
-| `GET /api/overview` | Atlas's `version`, host, CTs, `dockerUpdatesEnabled`, last check time, the 20 latest events |
+| `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), `dockerUpdatesEnabled`, last check time, the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed, and its 50 latest events |
@@ -50,8 +50,40 @@ CTs in `/etc/atlas/cts.conf` that a Check now has seen. Others get 404.
   what an update would do, for the confirm dialog: `minFreeGib` (free disk it
   needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
   stops while the restore point is taken).
+- **vms**: every VM but templates, with `maxdisk` (the size of its boot disk),
+  `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
+  `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
+  minute, and the overview waits 1.5 s for them at most. `vmsError` is set when
+  only the VMs couldn't be read.
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
+
+### Disk warnings
+
+`disk` in the overview. The rules are in `server/src/disk.ts`.
+
+```json
+{
+  "thresholds": {"warn": 80, "critical": 90},
+  "warnings": [
+    {"kind": "vm", "id": 303, "name": "nas", "mount": "/srv", "level": "critical",
+     "used": 484257562624, "total": 515396075520, "percent": 93}
+  ],
+  "overcommit": {"allocated": 1069446856704, "total": 876173328384}
+}
+```
+
+- **warnings**: everything at or above a threshold (`ATLAS_DISK_WARN_PERCENT`,
+  `ATLAS_DISK_CRITICAL_PERCENT`), the fullest first. `percent` is rounded down.
+  - `ct`: the root disk of a running CT. Proxmox doesn't report other mount points.
+  - `vm`: one filesystem of a VM whose `usage` is `live`. Without that only the
+    allocated size is known, which says nothing about how full it is.
+  - `storage`: `ATLAS_PVE_STORAGE`. `id` is null.
+- **overcommit**: set when the disks of all guests, also stopped ones, add up to
+  more than the storage holds. It counts the `maxdisk` Proxmox lists: one root or
+  boot disk per guest, whichever storage it's on. So it's a hint, not a warning:
+  extra disks are missing, and disks on another storage are counted. Plain LVM,
+  which can't be overcommitted, never has it.
 
 ## History
 

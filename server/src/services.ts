@@ -28,6 +28,7 @@ export function buildServices(config: Config, db?: Db): ReloadableServices {
   const services: ReloadableServices = {
     power,
     storage: config.proxmox.storage,
+    disk: config.disk,
     proxmox: proxmoxFrom(config, power),
     atlasCtl: atlasCtlFrom(config, db),
     registry: () => createRegistryClient(),

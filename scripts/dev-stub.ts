@@ -1,7 +1,8 @@
 // The real Atlas API with a made-up homelab behind it, for working on the UI
 // without touching the server: `bun run dev:stub`, password "atlas-dev-stub".
 // State is in memory. Updates, rollbacks and power actions play out in a few
-// seconds. CT 210's update fails its health check, CT 206 is low on disk.
+// seconds. CT 210's update fails its health check. CT 204, CT 206,
+// VM 303 and the storage are low on disk, and VM 302 has no guest agent.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
 // version. `ATLAS_STUB=bad-release` makes that update fail and roll back.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
@@ -9,13 +10,13 @@
 // larger host. Never part of the image.
 import { join } from "node:path";
 import { createApp } from "../server/src/app";
-import type { HistoryPoint, HistoryRange, Job, RestorePoint, TaskStatus } from "../server/src/api-types";
+import type { HistoryPoint, HistoryRange, Job, RestorePoint, TaskStatus, VmFilesystem } from "../server/src/api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
 import { hashPassword } from "../server/src/auth";
 import { loadConfig } from "../server/src/config";
 import { openDb } from "../server/src/db/client";
 import { NotConfiguredError, type Services } from "../server/src/ops";
-import { checkPowerGuard, type ProxmoxClient, ProxmoxError } from "../server/src/proxmox";
+import { checkPowerGuard, type ProxmoxClient, ProxmoxError, type VmSummary } from "../server/src/proxmox";
 import type { RegistryClient } from "../server/src/registry";
 import { getSetting } from "../server/src/settings";
 
@@ -77,7 +78,7 @@ const cts = [
     ],
   }),
   ct(203, "vaultwarden", { recipe: "compose", use: [210, 1024, 4.6, 8], images: [img("vaultwarden", "vaultwarden/server:latest", true)] }),
-  ct(204, "dns", { cores: 2, cpu: 0.06, use: [2210, 4096, 6.8, 20] }),
+  ct(204, "dns", { cores: 2, cpu: 0.06, use: [2210, 4096, 18.7, 20] }),
   ct(205, "jellyfin", { status: "stopped", cores: 4, use: [0, 4096, 0, 16] }),
   ct(206, "paperless", {
     recipe: "compose", quiesce: true, cores: 2, cpu: 0.31, use: [1320, 1536, 6.6, 8],
@@ -112,6 +113,19 @@ while (cts.length < count) {
   const [name, image] = EXTRA[id % EXTRA.length]!;
   cts.push(ct(id, `${name}-${id}`, { recipe: "compose", images: [img(name, image, id % 5 === 0)], ...(id % 9 === 0 && { status: "stopped" }) }));
 }
+
+const vms: (VmSummary & { filesystems?: VmFilesystem[] })[] = [
+  {
+    vmid: 301, name: "home-assistant", status: "running", maxdisk: 32 * GiB,
+    filesystems: [{ mount: "/mnt/data", used: 19 * GiB, total: 31 * GiB }, { mount: "/mnt/boot", used: 9 * MiB, total: 64 * MiB }],
+  },
+  { vmid: 302, name: "windows", status: "running", maxdisk: 256 * GiB },
+  {
+    vmid: 303, name: "nas", status: "running", maxdisk: 512 * GiB,
+    filesystems: [{ mount: "/srv", used: 451 * GiB, total: 480 * GiB }, { mount: "/", used: 11 * GiB, total: 24 * GiB }],
+  },
+  { vmid: 304, name: "build-box", status: "stopped", maxdisk: 64 * GiB },
+];
 
 const find = (id: number) => {
   const c = cts.find((x) => x.id === id);
@@ -274,7 +288,15 @@ const proxmox: ProxmoxClient = {
   nodeStatus: async () => ({
     cpu: 0.11, cpus: 32, cpuModel: "Stub CPU", memUsed: 12.4 * GiB, memTotal: 62.7 * GiB, uptime: 2_210_000, pveVersion: "stub",
   }),
-  storageStatus: async (storage) => ({ storage, used: 168 * GiB, total: 816 * GiB, avail: 648 * GiB, active: true }),
+  listVms: async () => vms.map(({ vmid, name, status, maxdisk }) => ({ vmid, name, status, maxdisk })),
+  vmFilesystems: async (id) => {
+    const found = vms.find((v) => v.vmid === id)?.filesystems;
+    if (!found) throw new ProxmoxError("Proxmox HTTP 500: No QEMU guest agent configured", 500);
+    return found;
+  },
+  storageStatus: async (storage) => ({
+    storage, type: "lvmthin", used: 702 * GiB, total: 816 * GiB, avail: 114 * GiB, active: true,
+  }),
   history: async (id, range) => {
     reachable();
     if (id === null) return madeUpHistory(range, 3, { cpu: 0.11, mem: 12.4 * GiB, maxmem: 62.7 * GiB });
@@ -331,6 +353,8 @@ const isNew = process.env.ATLAS_STUB === "new";
 const config = loadConfig({
   // "production" serves the built web app from web/dist.
   NODE_ENV: process.env.NODE_ENV,
+  ATLAS_DISK_WARN_PERCENT: process.env.ATLAS_DISK_WARN_PERCENT,
+  ATLAS_DISK_CRITICAL_PERCENT: process.env.ATLAS_DISK_CRITICAL_PERCENT,
   ...(isNew
     ? { ATLAS_DATA_DIR: join(process.cwd(), ".data", "stub") }
     : { ATLAS_PASSWORD_HASH: await hashPassword(PASSWORD) }),
@@ -339,6 +363,7 @@ const db = openDb(":memory:");
 const services: Services = {
   power,
   storage: "local-lvm",
+  disk: config.disk,
   proxmox,
   registry,
   get atlasCtl() {

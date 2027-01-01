@@ -1,15 +1,16 @@
 import type { PageProps } from "@/components/page";
-import { Box, Facts, PageHeader } from "@/components/parts";
+import { Box, Facts, PageHeader, UsageBar } from "@/components/parts";
 import { CtLink } from "@/components/route-link";
 import { Meter } from "@/components/ui/meter";
 import { RangePicker, UsageChart } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
-import type { CtView } from "@/lib/api";
+import type { CtView, DiskThresholds, Overview } from "@/lib/api";
+import { NO_USAGE } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
 
 export function HostPage({ overview, now, range, onRange }: PageProps) {
-  const { host, cts } = overview;
+  const { host, cts, disk } = overview;
   const history = useHistory(null, range);
   const running = cts.filter((c) => c.status === "running");
   const chart = { history, range, now, className: "h-50" };
@@ -24,13 +25,14 @@ export function HostPage({ overview, now, range, onRange }: PageProps) {
           <UsageChart {...chart} metric="mem" live={host?.memUsed ?? null} max={host?.memTotal ?? null} />
         </Box>
         <Ranking title="Memory by container" aside="In use" cts={running} value={(c) => c.mem} text={bytes} />
-        <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} />
+        <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} limits={disk.thresholds} />
         <Box title="Details" className="lg:col-span-2">
           <Facts
             items={[
               ["Uptime", host && duration(host.uptime)],
               ["Containers", host && `${running.length} of ${cts.length} running`],
               [host?.storage?.name ?? "Storage", host?.storage && `${bytes(host.storage.used)} of ${bytes(host.storage.total)}`],
+              ["Allotted to guests", disk.overcommit && `${bytes(disk.overcommit.allocated)}, more than the storage holds`],
               ["Processor", host?.cpuModel],
               ["Proxmox", host?.pveVersion],
               ["Atlas", overview.version],
@@ -39,21 +41,59 @@ export function HostPage({ overview, now, range, onRange }: PageProps) {
             ]}
           />
         </Box>
+        {(overview.vms.length > 0 || overview.vmsError) && <VmDisks overview={overview} />}
       </div>
     </>
+  );
+}
+
+/** VMs only have their disks here. How full they are is known when the guest agent answers, otherwise just their size. */
+function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) {
+  return (
+    <Box title="Virtual machine disks" className="md:col-span-2 lg:col-span-6">
+      {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
+      <ul className="grid gap-x-8 gap-y-5 md:grid-cols-2 lg:grid-cols-3">
+        {vms.map((vm) => (
+          <li key={vm.id} className="flex min-w-0 flex-col gap-2">
+            <p className="flex items-baseline gap-2">
+              <span className="font-semibold wrap-anywhere">{vm.name || `VM ${vm.id}`}</span>
+              <span className="text-xs text-muted-foreground">{vm.id}</span>
+              <span className="ml-auto shrink-0 text-xs text-muted-foreground">{vm.maxdisk ? `${bytes(vm.maxdisk)} allocated` : "No boot disk"}</span>
+            </p>
+            {vm.usage === "live" ? (
+              vm.filesystems.map((fs) => {
+                const pct = percent(fs.used, fs.total);
+                return (
+                  <UsageBar
+                    key={fs.mount}
+                    label={fs.mount}
+                    text={`${pct}%, ${bytes(fs.used)} of ${bytes(fs.total)}`}
+                    pct={pct}
+                    limits={disk.thresholds}
+                  />
+                );
+              })
+            ) : (
+              <p className="text-muted-foreground">{NO_USAGE[vm.usage]}</p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Box>
   );
 }
 
 const TOP = 6;
 
 /** The containers that use most. Bars are relative to the first, or to `max`, where they also show what's nearly full. */
-function Ranking({ title, aside, cts, value, text, max }: {
+function Ranking({ title, aside, cts, value, text, max, limits }: {
   title: string;
   aside: string;
   cts: CtView[];
   value: (ct: CtView) => number | null;
   text: (v: number) => string;
   max?: number;
+  limits?: DiskThresholds;
 }) {
   const rows = cts
     .map((ct) => ({ ct, v: value(ct) ?? 0 }))
@@ -67,7 +107,7 @@ function Ranking({ title, aside, cts, value, text, max }: {
           {rows.map(({ ct, v }) => (
             <li key={ct.id} className="grid min-h-7 grid-cols-[6rem_minmax(0,1fr)_4rem] items-center gap-2.5 max-split:min-h-11">
               <CtLink ct={ct} className="truncate font-normal" />
-              <Meter value={(v / most) * 100} label={title} plain={max === undefined} />
+              <Meter value={(v / most) * 100} label={title} plain={max === undefined} limits={limits} />
               <span className="text-right text-xs">{text(v)}</span>
             </li>
           ))}

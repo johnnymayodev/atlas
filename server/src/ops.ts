@@ -2,11 +2,34 @@
 // registry checker last said (kept in SQLite), and records every action in
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { desc, eq, inArray, notInArray } from "drizzle-orm";
-import type { CtDetail, CtStatus, CtView, EventView, History, HistoryRange, Job, Overview } from "./api-types";
+import type {
+  CtDetail,
+  CtStatus,
+  CtView,
+  DiskThresholds,
+  EventView,
+  History,
+  HistoryRange,
+  Job,
+  Overview,
+  VmFilesystem,
+  VmUsage,
+  VmView,
+} from "./api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "./atlas-ctl";
 import type { Db } from "./db/client";
 import { events, imageChecks, managedCts } from "./db/schema";
-import { outageWarning, type PowerAction, type PowerPolicy, type ProxmoxClient, type TaskStatus } from "./proxmox";
+import { diskReport } from "./disk";
+import {
+  outageWarning,
+  type PowerAction,
+  type PowerPolicy,
+  type ProxmoxClient,
+  ProxmoxError,
+  type StorageStatus,
+  type TaskStatus,
+  type VmSummary,
+} from "./proxmox";
 import type { CheckStatus, RegistryClient } from "./registry";
 
 /** A service isn't set up yet (missing secret or file). Routes answer 503. */
@@ -18,6 +41,8 @@ export type Services = {
   power: PowerPolicy;
   /** Storage whose usage the overview shows. */
   storage: string;
+  /** When a disk counts as low or as nearly full. */
+  disk: DiskThresholds;
   proxmox: ProxmoxClient | NotConfiguredError;
   atlasCtl: AtlasCtl | NotConfiguredError;
   /** A fresh registry client per check run (it caches per run). */
@@ -27,6 +52,10 @@ export type Services = {
 /** Job statuses after which the job is over (see docs/update-flow.md). */
 const DONE = new Set(["healthy", "failed", "up-to-date", "error", "rolled-back", "rollback-failed", "interrupted"]);
 const IP_TTL_MS = 10 * 60 * 1000;
+/** How long a guest agent's answer, or its silence, counts. */
+const VM_DISKS_TTL_MS = 60 * 1000;
+/** How long the overview waits for guest agents. Proxmox gives a hung one far longer. */
+const VM_DISKS_WAIT_MS = 1500;
 
 function need<T>(service: T | NotConfiguredError): T {
   if (service instanceof NotConfiguredError) throw service;
@@ -52,9 +81,11 @@ function resultMessage(job: Job): string {
   }
 }
 
-export function createOps(db: Db, services: Services, opts: { now?: () => number; version?: string } = {}) {
+export function createOps(db: Db, services: Services, opts: { now?: () => number; version?: string; vmDisksWaitMs?: number } = {}) {
   const now = opts.now ?? Date.now;
   const ipCache = new Map<number, { ip: string | null; at: number }>();
+  const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
+  const vmReads = new Map<number, Promise<void>>();
   let checking: Promise<Overview> | null = null;
   const background = new Set<Promise<unknown>>();
 
@@ -245,6 +276,47 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     return out;
   }
 
+  /** Ask one VM's guest agent how full its filesystems are. One question at a time. */
+  function readVmDisks(px: ProxmoxClient, id: number): Promise<void> {
+    const running = vmReads.get(id);
+    if (running) return running;
+    const read = (async () => {
+      let usage: VmUsage = "live";
+      let filesystems: VmFilesystem[] = [];
+      try {
+        filesystems = await px.vmFilesystems(id);
+        // Agents before 3.0 list filesystems without their sizes.
+        if (!filesystems.length) usage = "no-agent";
+      } catch (err) {
+        usage = err instanceof ProxmoxError && err.status === 403 ? "no-permission" : "no-agent";
+      }
+      vmDisks.set(id, { usage, filesystems, at: now() });
+    })().finally(() => vmReads.delete(id));
+    vmReads.set(id, read);
+    return read;
+  }
+
+  async function vmViews(px: ProxmoxClient, vms: VmSummary[]): Promise<VmView[]> {
+    const on = vms.filter((v) => v.status === "running").map((v) => v.vmid);
+    // What a VM said before it was stopped or deleted is out of date when it's back.
+    for (const id of vmDisks.keys()) if (!on.includes(id)) vmDisks.delete(id);
+    const reads = on
+      .filter((id) => now() - (vmDisks.get(id)?.at ?? Number.NEGATIVE_INFINITY) >= VM_DISKS_TTL_MS)
+      .map((id) => readVmDisks(px, id));
+    if (reads.length) await Promise.race([Promise.all(reads), Bun.sleep(opts.vmDisksWaitMs ?? VM_DISKS_WAIT_MS)]);
+    return vms.map((v) => {
+      const known = vmDisks.get(v.vmid);
+      return {
+        id: v.vmid,
+        name: v.name,
+        status: v.status,
+        maxdisk: v.maxdisk,
+        usage: v.status === "running" ? (known?.usage ?? "waiting") : "stopped",
+        filesystems: v.status === "running" ? (known?.filesystems ?? []) : [],
+      };
+    });
+  }
+
   function managedViews(ids?: number[]) {
     const rows = ids
       ? db.select().from(managedCts).where(inArray(managedCts.ctId, ids)).all()
@@ -299,17 +371,29 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     let proxmoxError: string | null = px instanceof NotConfiguredError ? px.message : null;
     let list: Awaited<ReturnType<ProxmoxClient["listCts"]>> = [];
     let host: Overview["host"] = null;
+    let storage: StorageStatus | null = null;
+    let vms: VmView[] = [];
+    let vmsError: string | null = null;
     if (!(px instanceof NotConfiguredError)) {
       try {
-        const [cts, node, storage] = await Promise.all([
+        const [cts, node, pool, guests] = await Promise.all([
           px.listCts(),
           px.nodeStatus(),
           px.storageStatus(services.storage).catch(() => null),
+          px
+            .listVms()
+            .then((found) => vmViews(px, found))
+            .catch((err: Error) => {
+              vmsError = err.message;
+              return [];
+            }),
         ]);
         list = cts;
+        storage = pool;
+        vms = guests;
         host = {
           ...node,
-          storage: storage ? { name: storage.storage, used: storage.used, total: storage.total } : null,
+          storage: pool ? { name: pool.storage, used: pool.used, total: pool.total } : null,
         };
       } catch (err) {
         proxmoxError = (err as Error).message;
@@ -342,6 +426,10 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
       version: opts.version ?? "dev",
       host,
       cts,
+      vms,
+      // Nothing could be read then, for the reason in proxmoxError.
+      vmsError: proxmoxError ? null : vmsError,
+      disk: diskReport({ cts: list, vms, storage }, services.disk),
       proxmoxError,
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
       lastCheck: last?.at.getTime() ?? null,
