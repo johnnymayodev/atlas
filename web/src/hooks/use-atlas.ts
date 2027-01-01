@@ -23,6 +23,8 @@ export function useAtlas() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [checkingCtl, setCheckingCtl] = useState(false);
+  const [ctlError, setCtlError] = useState<string | null>(null);
   const [jobErrors, setJobErrors] = useState<Record<number, string>>({});
   const [power, setPower] = useState<Record<number, PowerState>>({});
   const requests = useRef(0);
@@ -53,6 +55,19 @@ export function useAtlas() {
       setCheckError(message(err));
     } finally {
       setChecking(false);
+    }
+  };
+
+  const checkCtl = async () => {
+    setCheckingCtl(true);
+    setCtlError(null);
+    try {
+      await api.checkAtlasCtl();
+      await refresh();
+    } catch (err) {
+      setCtlError(message(err));
+    } finally {
+      setCheckingCtl(false);
     }
   };
 
@@ -107,6 +122,10 @@ export function useAtlas() {
     loadError,
     checking,
     checkError,
+    /** Asking the host which atlas-ctl it has, and why Atlas couldn't be asked to. */
+    checkingCtl,
+    ctlError,
+    checkCtl,
     jobErrors,
     power,
     refresh,

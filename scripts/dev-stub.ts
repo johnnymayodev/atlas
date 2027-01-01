@@ -4,12 +4,14 @@
 // seconds. CT 210's update fails its health check. CT 204, CT 206,
 // VM 303 and the storage are low on disk, and VM 302 has no guest agent.
 // CT 202 and CT 205 can be shrunk, CT 208 doesn't start after that, and the
-// rest is too small. `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking.
+// rest is too small. `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking,
+// until the setup command reports back.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
 // version. `ATLAS_STUB=bad-release` makes that update fail and roll back.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
 // before the password and the host are set up, `ATLAS_STUB_CTS=40` makes a
 // larger host. Never part of the image.
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../server/src/app";
 import type { HistoryPoint, HistoryRange, Job, RestorePoint, ShrinkPlan, TaskStatus, VmFilesystem } from "../server/src/api-types";
@@ -18,6 +20,7 @@ import { hashPassword } from "../server/src/auth";
 import { loadConfig } from "../server/src/config";
 import { openDb } from "../server/src/db/client";
 import { NotConfiguredError, type Services } from "../server/src/ops";
+import { ATLAS_CTL_PATH } from "../server/src/pairing";
 import { checkPowerGuard, type ProxmoxClient, ProxmoxError, type VmSummary } from "../server/src/proxmox";
 import type { RegistryClient } from "../server/src/registry";
 import { getSetting } from "../server/src/settings";
@@ -223,13 +226,18 @@ function startJob(c: Fake, kind: Job["kind"], finish: () => [status: string, mes
   return { ct: c.id, job: kind, unit: `atlas-${kind}-${c.id}` };
 }
 
+const oldCtl = () => process.env.ATLAS_STUB === "old-ctl" && !getSetting(db, "ssh_host_key");
 const refuseOldCtl = () => {
-  if (process.env.ATLAS_STUB === "old-ctl") {
+  if (oldCtl()) {
     throw new AtlasCtlError("The atlas-ctl on the Proxmox host is too old to shrink disks. Run Atlas's setup command there again to update it.", "outdated");
   }
 };
 
 const atlasCtl: AtlasCtl = {
+  version: async () => {
+    await Bun.sleep(300);
+    return oldCtl() ? null : new Bun.CryptoHasher("sha256").update(readFileSync(ATLAS_CTL_PATH)).digest("hex");
+  },
   inventory: async () => {
     await Bun.sleep(1200);
     const managed = cts.filter((c) => c.recipe);

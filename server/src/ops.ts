@@ -3,6 +3,7 @@
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { and, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import type {
+  AtlasCtlView,
   CtDetail,
   CtStatus,
   CtView,
@@ -115,12 +116,24 @@ const UNLISTED = "";
 
 const active = (status: string | null | undefined) => status === "queued" || status === "running";
 
-export function createOps(db: Db, services: Services, opts: { now?: () => number; version?: string; vmDisksWaitMs?: number } = {}) {
+export function createOps(db: Db, services: Services, opts: {
+  now?: () => number;
+  version?: string;
+  /** Checksum of the atlas-ctl that belongs to this Atlas. */
+  atlasCtlSha256?: string;
+  vmDisksWaitMs?: number;
+} = {}) {
   const now = opts.now ?? Date.now;
   const ipCache = new Map<number, { ip: string | null; at: number }>();
   const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
   const vmReads = new Map<number, Promise<void>>();
   let checking: Promise<Overview> | null = null;
+  let ctlView: Pick<AtlasCtlView, "reason" | "checkedAt"> & { state: Exclude<AtlasCtlView["state"], "not-set-up"> } = {
+    state: "checking",
+    reason: null,
+    checkedAt: null,
+  };
+  let ctlChecks = 0;
   const background = new Set<Promise<unknown>>();
 
   function logEvent(ct: number, kind: string, message: string) {
@@ -239,12 +252,33 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     return results;
   }
 
+  /** Ask the host which atlas-ctl it has. Never rejects: what goes wrong is part of the answer. */
+  async function checkAtlasCtl(): Promise<AtlasCtlView> {
+    const ctl = services.atlasCtl;
+    if (ctl instanceof NotConfiguredError) return atlasCtlView();
+    const mine = ++ctlChecks;
+    let next: Pick<typeof ctlView, "state" | "reason">;
+    try {
+      next = { state: (await ctl.version()) === opts.atlasCtlSha256 ? "current" : "outdated", reason: null };
+    } catch (err) {
+      next = { state: "unreachable", reason: (err as Error).message };
+    }
+    // An older answer can arrive last, from before the script was replaced.
+    if (mine === ctlChecks) ctlView = { ...next, checkedAt: now() };
+    return atlasCtlView();
+  }
+
+  function atlasCtlView(): AtlasCtlView {
+    const ctl = services.atlasCtl;
+    return ctl instanceof NotConfiguredError ? { state: "not-set-up", reason: ctl.message, checkedAt: null } : ctlView;
+  }
+
   /** Check now: inventory over SSH, then the registry for every image. One run at a time. */
   function check(): Promise<Overview> {
     if (!checking) {
       checking = (async () => {
         const ctl = need(services.atlasCtl);
-        const inv = await ctl.inventory();
+        const [inv] = await Promise.all([ctl.inventory(), checkAtlasCtl()]);
         const results = await storeChecks(inv.cts, inv.containers, { others: inv.others });
         // Inventory lists open restore points but not the job behind them. The
         // user has to decide about those, so find out how the job ended.
@@ -494,6 +528,7 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
       disk: diskReport({ cts: list, vms, storage }, services.disk),
       proxmoxError,
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
+      atlasCtl: atlasCtlView(),
       lastCheck: last?.at.getTime() ?? null,
       events: recentEvents(20),
     };
@@ -577,6 +612,7 @@ export function createOps(db: Db, services: Services, opts: { now?: () => number
     check,
     ctDetail,
     jobStatus,
+    checkAtlasCtl,
     syncJobs: () => inBackground(syncJobs()),
     log: (ct: number) => need(services.atlasCtl).log(ct),
     startUpdate,

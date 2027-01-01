@@ -13,6 +13,8 @@
 #   log <id>           the last job's log (secrets redacted)
 #   rollback <id>      start a detached job that restores the restore point
 #   finalize <id>      keep the change: delete the restore point
+#   version            JSON: this script's checksum, so Atlas can tell when it's
+#                      not the one that belongs to it
 #
 # update only takes a CT with a [section] in /etc/atlas/cts.conf. shrink takes
 # any CT on this host without auto_rollback = yes, which is the mark of Atlas's
@@ -28,7 +30,7 @@ set -f
 export LC_ALL=C
 umask 077
 
-readonly PUBLIC_VERBS='inventory|update|shrink-plan|status|log|rollback|finalize'
+readonly PUBLIC_VERBS='inventory|version|update|shrink-plan|status|log|rollback|finalize'
 readonly GIB_RE='[1-9][0-9]{0,3}'
 readonly SSH_CMD_RE="^((${PUBLIC_VERBS})( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} ${GIB_RE})$"
 readonly SNAP_PREFIX=atlas_
@@ -90,7 +92,7 @@ die() {
 }
 
 usage() {
-  die 2 "usage: inventory | update <id> | shrink-plan <id> | shrink <id> <gib> | status <id> | log <id> | rollback <id> | finalize <id>"
+  die 2 "usage: inventory | version | update <id> | shrink-plan <id> | shrink <id> <gib> | status <id> | log <id> | rollback <id> | finalize <id>"
 }
 
 say() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -1510,6 +1512,13 @@ cmd_log() {
   if [[ -f $J_LOG ]]; then cat -- "$J_LOG"; fi
 }
 
+cmd_version() {
+  local sum
+  # macOS, where the tests also run, may only have shasum.
+  sum=$(sha256sum <"$SELF" 2>/dev/null || shasum -a 256 <"$SELF" 2>/dev/null) || die 3 "can't read the checksum of $SELF"
+  printf '{"sha256":%s}\n' "$(json_str "${sum%% *}")"
+}
+
 # ---------------------------------------------------------------- main
 
 main() {
@@ -1524,7 +1533,7 @@ main() {
   (($#)) || usage
 
   case $1 in
-    inventory) (($# == 1)) || usage ;;
+    inventory | version) (($# == 1)) || usage ;;
     update | shrink-plan | status | log | rollback | finalize) (($# == 2)) || usage ;;
     shrink) (($# == 3)) && [[ $3 =~ ^${GIB_RE}$ ]] || usage ;;
     job)
@@ -1536,6 +1545,12 @@ main() {
       ;;
     *) usage ;;
   esac
+
+  # Before cts.conf is read, so a mistake in that doesn't hide the answer.
+  if [[ $1 == version ]]; then
+    cmd_version
+    return
+  fi
 
   load_conf
   prune_logs

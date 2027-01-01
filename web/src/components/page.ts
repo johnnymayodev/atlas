@@ -13,6 +13,8 @@ export type PageProps = {
   /** Opens the confirm dialog. */
   onAction: (a: ActionRequest) => void;
   onEnableUpdates: () => void;
+  /** Shows the command that updates atlas-ctl. */
+  onUpdateCtl: () => void;
 };
 
 /** Where the keyboard goes on after opening something: the container panel, or the page itself. */

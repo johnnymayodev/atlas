@@ -154,6 +154,16 @@ export type DiskReport = {
   overcommit: { allocated: number; total: number } | null;
 };
 
+/** The atlas-ctl on the Proxmox host, next to the one that belongs to this Atlas. */
+export type AtlasCtlView = {
+  /** `outdated`: not the same script. Nearly always older, but newer after Atlas was rolled back. */
+  state: "not-set-up" | "checking" | "current" | "outdated" | "unreachable";
+  /** Why it's `not-set-up` or `unreachable`. */
+  reason: string | null;
+  /** When the host was last asked, ms. */
+  checkedAt: number | null;
+};
+
 export type EventView = { id: number; ct: number; kind: string; message: string; at: number };
 
 export type Overview = {
@@ -179,6 +189,7 @@ export type Overview = {
   proxmoxError: string | null;
   /** True when atlas-ctl is paired and ready for Docker update checks/updates. */
   dockerUpdatesEnabled: boolean;
+  atlasCtl: AtlasCtlView;
   /** Last Check now, ms. */
   lastCheck: number | null;
   events: EventView[];

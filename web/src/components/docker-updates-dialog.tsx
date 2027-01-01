@@ -38,8 +38,8 @@ async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-/** Why the command is shown: for updates, or because atlas-ctl is too old to shrink disks. */
-export type SetupReason = "updates" | "shrink";
+/** Why the command is shown: for updates, because atlas-ctl is too old to shrink disks, or to update it for its own sake. */
+export type SetupReason = "updates" | "shrink" | "ctl";
 
 const AGAIN: Record<SetupReason, { title: string; text: string }> = {
   updates: {
@@ -49,6 +49,10 @@ const AGAIN: Record<SetupReason, { title: string; text: string }> = {
   shrink: {
     title: "Update atlas-ctl",
     text: "Run this command as root on your Proxmox host. It installs the atlas-ctl that belongs to this version of Atlas and leaves your /etc/atlas/cts.conf as it is. Then you can shrink disks.",
+  },
+  ctl: {
+    title: "Update atlas-ctl",
+    text: "Run this command as root on your Proxmox host. It installs the atlas-ctl that belongs to this version of Atlas and leaves your /etc/atlas/cts.conf as it is.",
   },
 };
 
@@ -62,6 +66,10 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   const triggeredCheck = useRef(false);
   // Already paired: the command is only run again, for a newer atlas-ctl.
   const [again] = useState(atlas.overview?.dockerUpdatesEnabled === true);
+  // The command makes Atlas ask the host again. For "updates" it also prints lines to add, so the text has to stay.
+  const ctl = atlas.overview?.atlasCtl;
+  const [askedBefore] = useState(ctl?.checkedAt ?? null);
+  const updated = again && reason !== "updates" && ctl?.state === "current" && ctl.checkedAt !== askedBefore;
 
   useEffect(() => {
     let active = true;
@@ -80,10 +88,10 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
 
   // Poll overview while waiting for the host script to call /api/pair/complete.
   useEffect(() => {
-    if (connected || again) return;
+    if (connected || updated || (again && reason === "updates")) return;
     const id = setInterval(() => void atlas.refresh(), POLL_MS);
     return () => clearInterval(id);
-  }, [atlas.refresh, connected, again]);
+  }, [atlas.refresh, connected, updated, again, reason]);
 
   // As soon as pairing succeeds, run an initial check automatically.
   useEffect(() => {
@@ -121,13 +129,19 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
         <AlertDialogTitle>{again ? AGAIN[reason].title : "Enable Docker updates"}</AlertDialogTitle>
-        <AlertDialogDescription>
-          {again
-            ? AGAIN[reason].text
-            : "Run this command once as root on your Proxmox host. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
-        </AlertDialogDescription>
+        {!updated && (
+          <AlertDialogDescription>
+            {again
+              ? AGAIN[reason].text
+              : "Run this command once as root on your Proxmox host. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
+          </AlertDialogDescription>
+        )}
 
-        {connected ? (
+        {updated ? (
+          <Notice tone="ok" role="status" className="mt-4">
+            Done. atlas-ctl on your Proxmox host now matches this version of Atlas.
+          </Notice>
+        ) : connected ? (
           <Notice tone="ok" className="mt-4">
             Connected to your Proxmox host. Atlas is checking your containers for updates now.
           </Notice>
@@ -146,7 +160,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
                 {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
                 {copied ? "Copied" : "Copy command"}
               </Button>
-              {!again && <span className="text-sm text-muted-foreground">Waiting for your Proxmox host…</span>}
+              {(!again || reason !== "updates") && <span className="text-sm text-muted-foreground">Waiting for your Proxmox host…</span>}
             </div>
 
             {!again && (
@@ -185,8 +199,8 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
         )}
 
         <AlertDialogActions>
-          <Button variant={connected ? "default" : "secondary"} onClick={onClose}>
-            {connected ? "Done" : "Close"}
+          <Button variant={connected || updated ? "default" : "secondary"} onClick={onClose}>
+            {connected || updated ? "Done" : "Close"}
           </Button>
           {again && reason === "updates" && (
             <Button

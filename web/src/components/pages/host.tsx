@@ -1,15 +1,16 @@
 import type { PageProps } from "@/components/page";
 import { Box, Facts, PageHeader, UsageBar } from "@/components/parts";
 import { CtLink } from "@/components/route-link";
+import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
 import { RangePicker, UsageChart } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
-import type { CtView, DiskThresholds, Overview } from "@/lib/api";
+import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
 import { NO_USAGE } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
 
-export function HostPage({ overview, now, range, onRange }: PageProps) {
+export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
   const { host, cts, disk } = overview;
   const history = useHistory(null, range);
   const running = cts.filter((c) => c.status === "running");
@@ -41,9 +42,55 @@ export function HostPage({ overview, now, range, onRange }: PageProps) {
             ]}
           />
         </Box>
+        <AtlasCtl overview={overview} atlas={atlas} now={now} onEnableUpdates={onEnableUpdates} onUpdateCtl={onUpdateCtl} />
         {(overview.vms.length > 0 || overview.vmsError) && <VmDisks overview={overview} />}
       </div>
     </>
+  );
+}
+
+const CTL_STATE: Record<AtlasCtlView["state"], string> = {
+  "not-set-up": "Not set up",
+  checking: "Checking…",
+  current: "Up to date",
+  outdated: "Doesn't match this version of Atlas",
+  unreachable: "Can't be reached",
+};
+
+/** The helper on the Proxmox host. Atlas only shows the command that updates it: whoever can replace it is root there. */
+function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<PageProps, "overview" | "atlas" | "now" | "onEnableUpdates" | "onUpdateCtl">) {
+  const { state, reason, checkedAt } = overview.atlasCtl;
+  const managed = overview.cts.filter((c) => c.managed).length;
+  return (
+    <Box title="atlas-ctl" aside="The helper on your Proxmox host" className="md:col-span-2 lg:col-span-6">
+      <Facts
+        items={[
+          ["Status", CTL_STATE[state]],
+          ["Problem", state === "unreachable" ? reason : null],
+          ["Last asked", checkedAt === null ? null : ago(checkedAt, now)],
+          ["Containers it can update", overview.lastCheck === null ? null : `${managed}, from /etc/atlas/cts.conf`],
+        ]}
+      />
+      {atlas.ctlError && (
+        <p role="alert" className="text-destructive">
+          {atlas.ctlError}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {state === "not-set-up" ? (
+          <Button onClick={onEnableUpdates}>Enable updates</Button>
+        ) : (
+          <>
+            <Button variant={state === "outdated" ? "default" : "secondary"} onClick={onUpdateCtl}>
+              {state === "outdated" ? "Update atlas-ctl" : "Show setup command"}
+            </Button>
+            <Button variant="secondary" disabled={atlas.checkingCtl} onClick={atlas.checkCtl}>
+              {atlas.checkingCtl ? "Checking…" : "Check again"}
+            </Button>
+          </>
+        )}
+      </div>
+    </Box>
   );
 }
 

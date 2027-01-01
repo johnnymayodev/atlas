@@ -72,6 +72,8 @@ export function installRoutes(app: Hono, ops: Ops) {
     }
   });
 
+  app.post("/api/atlas-ctl/check", async (c) => c.json(await ops.checkAtlasCtl()));
+
   app.get("/api/events", (c) => {
     const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 500);
     const ct = c.req.query("ct");

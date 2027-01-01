@@ -187,6 +187,15 @@ describe("atlas-ctl over SSH", () => {
     expect(commands).toEqual(["shrink-plan 204", "shrink-plan 205", "shrink 204 16", "status 204"]);
   });
 
+  test("version is a checksum, or null from an atlas-ctl that doesn't know the verb", async () => {
+    replies = { version: { stdout: '{"sha256":"ab12"}\n' } };
+    expect(await ctl().version()).toBe("ab12");
+    replies = {};
+    expect(await ctl().version()).toBeNull();
+    replies = { version: { stdout: "{}\n" } };
+    expect((await failure(ctl().version())).kind).toBe("transport");
+  });
+
   test("an atlas-ctl from before shrinking says so, instead of its usage", async () => {
     replies = {}; // everything gets the usage line
     for (const call of [() => ctl().shrinkPlan(204), () => ctl().shrink(204, 16)]) {

@@ -13,11 +13,12 @@ const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown
  * What went wrong and which disks are getting full, above every page. A power task can fail after its page was
  * left, so those are here too.
  */
-export function AppNotices({ overview, atlas, selfOpen, className }: {
+export function AppNotices({ overview, atlas, selfOpen, onUpdateCtl, className }: {
   overview: Overview;
   atlas: Atlas;
   /** The panel of Atlas's own CT is open. It covers these notices, so it shows the ones about Atlas itself. */
   selfOpen: boolean;
+  onUpdateCtl: () => void;
   className?: string;
 }) {
   const failed = Object.entries(atlas.power).filter(([, p]) => p.error);
@@ -36,6 +37,11 @@ export function AppNotices({ overview, atlas, selfOpen, className }: {
       )}
       {overview.proxmoxError && <Notice tone="warn">Can't read live status from Proxmox: {overview.proxmoxError}</Notice>}
       <DiskNotices overview={overview} />
+      {overview.atlasCtl.state === "outdated" && (
+        <Notice tone="warn" role="status" actions={<Button onClick={onUpdateCtl}>Show the command</Button>}>
+          The atlas-ctl on your Proxmox host doesn't match this version of Atlas. Some features may not work until you update it there.
+        </Notice>
+      )}
       {atlas.checkError && (
         <Notice tone="bad" role="alert" actions={dismiss(atlas.dismissCheckError)}>
           The check for updates failed: {atlas.checkError}

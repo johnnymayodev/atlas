@@ -20,7 +20,7 @@ built to limit the damage even if its own container is breached.
   `restrict,command="/usr/local/sbin/atlas-ctl"`. Atlas auto-generates an
   ed25519 keypair in `/data/ssh/id_ed25519` (mode 600) on first pairing. The
   key can run only `atlas-ctl`, which accepts fixed verbs (`inventory`,
-  `update`, `shrink-plan`, `shrink`, `status`, `log`, `rollback`, `finalize`).
+  `version`, `update`, `shrink-plan`, `shrink`, `status`, `log`, `rollback`, `finalize`).
   Which CTs they take:
   - `update` only takes CT IDs listed in the root-owned `/etc/atlas/cts.conf` on
     the host. It's the only verb that runs something a recipe names. Atlas can't
@@ -40,6 +40,8 @@ built to limit the damage even if its own container is breached.
   container could start its update or rollback, but not choose the image: that
   is in the compose file in the CT, which the container can't write. Atlas
   can't update `atlas-ctl`, because whoever can replace it is root on the host.
+  It only compares checksums (`version`) and shows the command to run there.
+  That's a reminder, not an integrity check: the script reports on itself.
 - **Host pairing** (`server/src/pairing.ts`) uses a random 256-bit one-time
   token (valid 15 min, created only by an authenticated admin via
   `POST /api/pair/start`). `POST /api/pair/complete` accepts only a validated
@@ -56,7 +58,7 @@ built to limit the damage even if its own container is breached.
   and never logged or put in an error message.
 - **What `atlas-ctl` accepts.** Over SSH it reads only
   `SSH_ORIGINAL_COMMAND`, which must match
-  `^((inventory|update|shrink-plan|status|log|rollback|finalize)( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} [1-9][0-9]{0,3})$`.
+  `^((inventory|version|update|shrink-plan|status|log|rollback|finalize)( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} [1-9][0-9]{0,3})$`.
   Anything else, including an interactive login, gets a usage message. The
   internal `job` verb that systemd-run uses to start the detached work is
   only accepted from argv with no SSH session. The `ATLAS_CTL_*` path
