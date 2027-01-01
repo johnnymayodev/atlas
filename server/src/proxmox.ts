@@ -135,6 +135,16 @@ export function checkPowerGuard(policy: PowerPolicy, vmid: number, action: Power
   if (vmid === policy.selfCt) {
     throw new PowerGuardError(`Atlas runs in CT ${vmid} and won't ${action} it. Use the Proxmox UI.`, "self");
   }
+  checkOutage(policy, vmid, confirmOutage);
+}
+
+/** A shrink turns the CT off for minutes, and Atlas couldn't follow one of its own CT. */
+export function checkShrinkGuard(policy: PowerPolicy, vmid: number, confirmOutage: boolean): void {
+  if (vmid === policy.selfCt) throw new PowerGuardError(`Atlas runs in CT ${vmid} and can't shrink its own disk.`, "self");
+  checkOutage(policy, vmid, confirmOutage);
+}
+
+function checkOutage(policy: PowerPolicy, vmid: number, confirmOutage: boolean): void {
   const warning = outageWarning(policy, vmid);
   if (warning && !confirmOutage) throw new PowerGuardError(warning, "confirm-required");
 }

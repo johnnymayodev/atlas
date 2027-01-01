@@ -6,8 +6,10 @@ export type PowerAction = "start" | "shutdown" | "stop" | "reboot";
 
 export type RestorePoint = { kind: "snapshot" | "vzdump"; name: string; created: number | null };
 
+export type JobKind = "update" | "rollback" | "shrink";
+
 export type Job = {
-  kind: "update" | "rollback";
+  kind: JobKind;
   /** See the job statuses in docs/update-flow.md. */
   status: string;
   /** Unix seconds. */
@@ -18,7 +20,25 @@ export type Job = {
 };
 
 export type CtStatus = { ct: number; job: Job | null; restore: RestorePoint | null };
-export type JobStarted = { ct: number; job: "update" | "rollback"; unit: string };
+export type JobStarted = { ct: number; job: JobKind; unit: string };
+
+/** What atlas-ctl says about making a CT's root disk smaller. Null where it couldn't tell. */
+export type ShrinkPlan = {
+  /** Size of the root disk now, and how much of it is in use. Bytes. */
+  size: number | null;
+  used: number | null;
+  /** The sizes atlas-ctl takes, in whole GiB. */
+  minGib: number | null;
+  maxGib: number | null;
+  /** Where the root disk is. */
+  storage: string | null;
+  /** Where the backup goes, what it can need there, and what's free. Bytes. */
+  archive: { storage: string; free: number | null; need: number | null };
+  /** Folders of the host in the CT, by their path in the CT. They aren't in the backup. */
+  bindMounts: string[];
+  /** Why it can't be shrunk right now. */
+  blocked: string | null;
+};
 
 export type TaskStatus = {
   upid: string;
@@ -60,6 +80,9 @@ export type CtView = {
   self: boolean;
   /** Set for CTs whose stop/shutdown/reboot needs a second confirm. */
   outageWarning: string | null;
+  /** The last update, shrink or rollback, and the restore point that's still open. */
+  job: Job | null;
+  restore: RestorePoint | null;
   /** Null when the CT isn't in /etc/atlas/cts.conf. */
   managed: {
     recipe: string;
@@ -70,8 +93,6 @@ export type CtView = {
     restoreMethod: "snapshot" | "vzdump" | null;
     /** The stack is stopped while the restore point is taken. */
     quiesce: boolean;
-    restore: RestorePoint | null;
-    job: Job | null;
     images: ImageView[];
     /** Containers whose image has an update. */
     updates: number;

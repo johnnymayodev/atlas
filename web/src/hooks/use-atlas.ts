@@ -61,15 +61,11 @@ export function useAtlas() {
       (o) =>
         o && {
           ...o,
-          cts: o.cts.map((c) =>
-            c.id === status.ct && c.managed
-              ? { ...c, managed: { ...c.managed, job: status.job, restore: status.restore } }
-              : c,
-          ),
+          cts: o.cts.map((c) => (c.id === status.ct ? { ...c, job: status.job, restore: status.restore } : c)),
         },
     );
 
-  const running = (overview?.cts ?? []).filter((c) => isActive(c.managed?.job)).map((c) => c.id);
+  const running = (overview?.cts ?? []).filter((c) => isActive(c.job)).map((c) => c.id);
   usePoll(running.length ? running.join() : null, JOB_MS, async () => {
     const done = await Promise.all(
       running.map(async (id) => {
@@ -120,6 +116,10 @@ export function useAtlas() {
     // These throw, so the confirm dialog can show why it didn't work.
     update: async (id: number) => {
       await api.update(id);
+      await refresh();
+    },
+    shrink: async (id: number, gib: number, confirmOutage: boolean) => {
+      await api.shrink(id, gib, confirmOutage);
       await refresh();
     },
     rollback: async (id: number) => {

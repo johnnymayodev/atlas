@@ -1,11 +1,11 @@
 // SSH client for atlas-ctl on the Proxmox host. The key is forced to
-// /usr/local/sbin/atlas-ctl, so the only thing sent is one verb and a CT ID;
-// atlas-ctl validates both again. See docs/update-flow.md.
+// /usr/local/sbin/atlas-ctl, so the only thing sent is one verb, a CT ID and
+// for a shrink a size; atlas-ctl validates them again. See docs/update-flow.md.
 import { createHash } from "node:crypto";
 import { Client, type ConnectConfig } from "ssh2";
-import type { CtStatus, Job, JobStarted, RestorePoint } from "./api-types";
+import type { CtStatus, Job, JobKind, JobStarted, RestorePoint, ShrinkPlan } from "./api-types";
 
-export const VERBS = ["inventory", "update", "status", "log", "rollback", "finalize"] as const;
+export const VERBS = ["inventory", "update", "shrink-plan", "shrink", "status", "log", "rollback", "finalize"] as const;
 export type Verb = (typeof VERBS)[number];
 
 export type CtLine = {
@@ -23,6 +23,9 @@ export type CtLine = {
   restore: RestorePoint | null;
 };
 
+/** A CT that isn't in cts.conf, but has an open restore point from a shrink. */
+export type OtherLine = { type: "other"; ct: number; state: string; restore: RestorePoint | null };
+
 export type ContainerLine = {
   type: "container";
   ct: number;
@@ -36,7 +39,7 @@ export type ContainerLine = {
   repo_digests: string[] | null;
 };
 
-export type { CtStatus, Job, JobStarted, RestorePoint };
+export type { CtStatus, Job, JobStarted, RestorePoint, ShrinkPlan };
 
 export type AtlasCtlOptions = {
   host: string;
@@ -58,9 +61,10 @@ export class AtlasCtlError extends Error {
     message: string,
     /**
      * `refused` (exit 1: preflight, busy, no restore point), `usage` (exit 2),
-     * `config` (exit 3), `transport` (SSH or output problem).
+     * `config` (exit 3), `transport` (SSH or output problem), `outdated` (it
+     * doesn't know the verb yet).
      */
-    readonly kind: "refused" | "usage" | "config" | "transport",
+    readonly kind: "refused" | "usage" | "config" | "transport" | "outdated",
   ) {
     super(message);
     this.name = "AtlasCtlError";
@@ -79,6 +83,9 @@ function checkId(id: number): number {
   return id;
 }
 
+/** Whole GiB, as atlas-ctl takes them. */
+export const isGib = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 9999;
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const numOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const strOr = (v: unknown, d = "") => (typeof v === "string" ? v : d);
@@ -88,8 +95,11 @@ function parseRestore(v: unknown): RestorePoint | null {
   return { kind: v.kind, name: v.name, created: numOrNull(v.created) };
 }
 
+const JOB_KINDS: readonly unknown[] = ["update", "rollback", "shrink"] satisfies JobKind[];
+export const isJobKind = (v: unknown): v is JobKind => JOB_KINDS.includes(v);
+
 function parseJob(v: unknown): Job | null {
-  if (!isObj(v) || (v.kind !== "update" && v.kind !== "rollback")) return null;
+  if (!isObj(v) || !isJobKind(v.kind)) return null;
   const res = v.resolution === "kept" || v.resolution === "rolled-back" ? v.resolution : null;
   return {
     kind: v.kind,
@@ -109,8 +119,27 @@ function parseJson(text: string, what: string): unknown {
   }
 }
 
-export function parseInventory(stdout: string): { cts: CtLine[]; containers: ContainerLine[] } {
+function parsePlan(v: unknown): ShrinkPlan {
+  if (!isObj(v)) throw new AtlasCtlError("atlas-ctl shrink-plan sent no object", "transport");
+  return {
+    size: numOrNull(v.size_bytes),
+    used: numOrNull(v.used_bytes),
+    minGib: numOrNull(v.min_gib),
+    maxGib: numOrNull(v.max_gib),
+    storage: typeof v.storage === "string" ? v.storage : null,
+    archive: {
+      storage: strOr(v.archive_storage),
+      free: numOrNull(v.archive_free_bytes),
+      need: numOrNull(v.archive_need_bytes),
+    },
+    bindMounts: Array.isArray(v.bind_mounts) ? v.bind_mounts.filter((m): m is string => typeof m === "string") : [],
+    blocked: typeof v.blocked === "string" ? v.blocked : null,
+  };
+}
+
+export function parseInventory(stdout: string): { cts: CtLine[]; others: OtherLine[]; containers: ContainerLine[] } {
   const cts: CtLine[] = [];
+  const others: OtherLine[] = [];
   const containers: ContainerLine[] = [];
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
@@ -128,6 +157,8 @@ export function parseInventory(stdout: string): { cts: CtLine[]; containers: Con
         quiesce: v.quiesce === true,
         restore: parseRestore(v.restore),
       });
+    } else if (v.type === "other") {
+      others.push({ type: "other", ct: v.ct, state: strOr(v.state, "unknown"), restore: parseRestore(v.restore) });
     } else if (v.type === "container" && typeof v.image === "string") {
       containers.push({
         type: "container",
@@ -145,7 +176,7 @@ export function parseInventory(stdout: string): { cts: CtLine[]; containers: Con
       });
     }
   }
-  return { cts, containers };
+  return { cts, others, containers };
 }
 
 export function createAtlasCtl(options: AtlasCtlOptions) {
@@ -236,17 +267,22 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
   }
 
   /** Run a verb and turn a non-zero exit into an AtlasCtlError carrying atlas-ctl's own reason. */
-  async function call(verb: Verb, id?: number): Promise<string> {
-    const command = id === undefined ? verb : `${verb} ${checkId(id)}`;
+  async function call(verb: Verb, id?: number, gib?: number): Promise<string> {
+    if (gib !== undefined && !isGib(gib)) throw new AtlasCtlError(`bad size ${gib}`, "usage");
+    const command = [verb, ...(id === undefined ? [] : [checkId(id)]), ...(gib === undefined ? [] : [gib])].join(" ");
     const { code, stdout, stderr } = await run(command);
     if (code === 0) return stdout;
     const reason = stderr.trim().replace(/^atlas-ctl:\s*/, "") || `exit ${code}`;
+    // Updating Atlas doesn't update atlas-ctl. The arguments are fine, so it's the verb it doesn't know.
+    if (code === 2 && reason.startsWith("usage:") && verb.startsWith("shrink")) {
+      throw new AtlasCtlError("The atlas-ctl on the Proxmox host is too old to shrink disks. Run Atlas's setup command there again to update it.", "outdated");
+    }
     const kind = code === 1 ? "refused" : code === 2 ? "usage" : code === 3 ? "config" : "transport";
     throw new AtlasCtlError(reason, kind);
   }
 
-  async function started(verb: "update" | "rollback", id: number): Promise<JobStarted> {
-    const v = parseJson((await call(verb, id)).trim(), verb);
+  async function started(verb: JobKind, id: number, gib?: number): Promise<JobStarted> {
+    const v = parseJson((await call(verb, id, gib)).trim(), verb);
     if (!isObj(v) || typeof v.unit !== "string") throw new AtlasCtlError(`atlas-ctl ${verb} sent no job`, "transport");
     return { ct: id, job: verb, unit: v.unit };
   }
@@ -257,6 +293,11 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
     },
     update: (id: number) => started("update", id),
     rollback: (id: number) => started("rollback", id),
+    /** How small the CT's root disk can get, or why it can't. Changes nothing. */
+    async shrinkPlan(id: number): Promise<ShrinkPlan> {
+      return parsePlan(parseJson((await call("shrink-plan", id)).trim(), "shrink-plan"));
+    },
+    shrink: (id: number, gib: number) => started("shrink", id, gib),
     async status(id: number): Promise<CtStatus> {
       const v = parseJson((await call("status", id)).trim(), "status");
       if (!isObj(v)) throw new AtlasCtlError("atlas-ctl status sent no object", "transport");

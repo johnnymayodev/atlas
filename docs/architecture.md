@@ -12,7 +12,8 @@ Browser ──HTTP(S)──▶ Atlas CT: Docker container "atlas" (uid 1000)
                              │
      forced-command SSH key  │  atlas-ctl verbs only
                              ▼
-                     host root ──pct exec──▶ allowlisted CTs
+                     host root ──pct exec──▶ CTs in cts.conf
+                               ──vzdump, pct restore──▶ CTs (rollback, shrink)
 ```
 
 ## Runtime
@@ -23,7 +24,7 @@ Browser ──HTTP(S)──▶ Atlas CT: Docker container "atlas" (uid 1000)
   return `index.html`, so client-side routes work on reload.
 - `GET /api/health` checks the DB and answers `{ "ok": true }`. The image's
   Docker `HEALTHCHECK` calls it over HTTP on 8080.
-- At startup Atlas reads `atlas-ctl status` for every managed CT in the
+- At startup Atlas reads `atlas-ctl status` for every CT in `managed_cts` in the
   background, because its own update or rollback ends while it's down (see
   `update-flow.md`).
 - A request may take up to 255 s before the server drops it, because a check
@@ -50,7 +51,7 @@ table; env vars take precedence when set.
 | `events` | Activity history: CT ID, kind, message, time |
 | `sessions` | Signed-in sessions: SHA-256 of the cookie token, created, last seen |
 | `settings` | Persisted runtime settings: `password_hash`, `ssh_host_key`, `self_ct` |
-| `managed_cts` | What atlas-ctl last said per managed CT: recipe, free disk, restore point, job, and what an update would do (disk needed, restore method, quiesce) |
+| `managed_cts` | What atlas-ctl last said per managed CT: recipe, free disk, restore point, job, and what an update would do (disk needed, restore method, quiesce). Also the job and restore point of CTs that aren't in `cts.conf` but were shrunk; their recipe is empty |
 | `image_checks` | The last check of each container's image: status, remote digest, reason |
 
 `events.ct_id` 0 means the whole host (a Check now).

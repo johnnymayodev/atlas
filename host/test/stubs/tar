@@ -1,0 +1,4 @@
+#!/bin/bash
+# Test stub for tar -tf -: as many names as $STUB_DIR/archive_files says.
+cat >/dev/null
+seq "$(cat "$STUB_DIR/archive_files" 2>/dev/null || echo 1000)"

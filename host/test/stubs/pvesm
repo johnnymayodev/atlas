@@ -1,0 +1,7 @@
+#!/bin/bash
+# Test stub for pvesm status --storage <name>. $STUB_DIR/pvesm has the type,
+# status and free KiB.
+set -u
+read -r type status free < <(cat "$STUB_DIR/pvesm" 2>/dev/null || echo lvmthin active 104857600)
+printf 'Name             Type     Status     Total (KiB)      Used (KiB) Available (KiB)        %%\n'
+printf '%s %10s %10s %15d %15d %15d   50.00%%\n' "$3" "$type" "$status" 209715200 104857600 "$free"

@@ -1,12 +1,14 @@
 import type {
   CtDetail,
   CtStatus,
+  CtView,
   History,
   HistoryRange,
   JobStarted,
   Overview,
   PairingStart,
   PowerAction,
+  ShrinkPlan,
   TaskStatus,
 } from "../../../server/src/api-types";
 import { NO_DISK_REPORT } from "./disk";
@@ -18,6 +20,8 @@ export class ApiError extends Error {
     message: string,
     /** 0 when Atlas didn't answer at all. */
     readonly status: number,
+    /** What atlas-ctl's answer was, if the error comes from it. */
+    readonly kind?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -42,9 +46,9 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     throw new ApiError(NOT_ANSWERING, 0);
   }
   if (res.ok) return res;
-  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  const body = (await res.json().catch(() => null)) as { error?: string; kind?: string } | null;
   if (res.status === 401 && path !== "/api/login") onSignedOut();
-  throw new ApiError(body?.error ?? `Atlas answered with an error (${res.status}).`, res.status);
+  throw new ApiError(body?.error ?? `Atlas answered with an error (${res.status}).`, res.status, body?.kind);
 }
 
 const get = async <T>(path: string) => (await (await request(path)).json()) as T;
@@ -57,18 +61,25 @@ const post = async <T>(path: string, body?: unknown) =>
     })
   ).json()) as T;
 
+/** Atlas had a CT's job and restore point in `managed` before it could shrink disks. */
+type OlderCt = Omit<CtView, "job" | "restore"> & Partial<Pick<CtView, "job" | "restore">>;
+type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "cts"> & Partial<Overview> & { cts: OlderCt[] };
+
+export function withJob(ct: OlderCt): CtView {
+  const before = ct.managed as Partial<Pick<CtView, "job" | "restore">> | null;
+  return { ...ct, job: ct.job ?? before?.job ?? null, restore: ct.restore ?? before?.restore ?? null };
+}
+
 export const api = {
   session: () => get<{ authenticated: boolean; passwordSet: boolean }>("/api/session"),
   setupPassword: (password: string) => post<{ ok: true }>("/api/setup-password", { password }),
   login: (password: string) => post<{ ok: true }>("/api/login", { password }),
   logout: () => post<{ ok: true }>("/api/logout"),
   /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
-  overview: async (): Promise<Overview> => ({
-    vms: [],
-    vmsError: null,
-    disk: NO_DISK_REPORT,
-    ...(await get<Omit<Overview, "vms" | "vmsError" | "disk"> & Partial<Overview>>("/api/overview")),
-  }),
+  overview: async (): Promise<Overview> => {
+    const o = await get<OlderOverview>("/api/overview");
+    return { vms: [], vmsError: null, disk: NO_DISK_REPORT, ...o, cts: o.cts.map(withJob) };
+  },
   check: () => post<Overview>("/api/check"),
   pairStart: () => post<PairingStart>("/api/pair/start"),
   pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),
@@ -79,6 +90,9 @@ export const api = {
   job: (id: number) => get<CtStatus>(`/api/cts/${id}/job`),
   log: async (id: number) => (await request(`/api/cts/${id}/log`)).text(),
   update: (id: number) => post<JobStarted>(`/api/cts/${id}/update`),
+  /** What a shrink could do. Takes a few seconds: atlas-ctl looks into the container. */
+  shrinkPlan: (id: number) => get<ShrinkPlan>(`/api/cts/${id}/shrink`),
+  shrink: (id: number, gib: number, confirmOutage: boolean) => post<JobStarted>(`/api/cts/${id}/shrink`, { gib, confirmOutage }),
   rollback: (id: number) => post<JobStarted>(`/api/cts/${id}/rollback`),
   finalize: (id: number) => post<{ ok: true }>(`/api/cts/${id}/finalize`),
   power: (id: number, action: PowerAction, confirmOutage: boolean) =>

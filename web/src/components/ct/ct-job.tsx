@@ -4,7 +4,7 @@ import { Section } from "@/components/parts";
 import { Notice } from "@/components/ui/notice";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { api, NOT_ANSWERING, type CtView, type Job } from "@/lib/api";
+import { api, NOT_ANSWERING, type CtView, type Job, type JobKind } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { isActive } from "@/lib/status";
 import { jobSteps, type StepState } from "@/lib/steps";
@@ -22,6 +22,8 @@ const RESULT: Record<string, string> = {
   interrupted: "Interrupted",
 };
 
+const KIND: Record<JobKind, string> = { update: "Update", rollback: "Rollback", shrink: "Shrink" };
+
 const STEP_TEXT: Record<StepState, string> = {
   done: "Done",
   running: "Running",
@@ -32,7 +34,7 @@ const STEP_TEXT: Record<StepState, string> = {
 
 /** The running job, or else the last one: its steps and log. Nothing if there never was one. */
 export function CtJob({ ct, error }: { ct: CtView; error?: string }) {
-  const job = ct.managed?.job;
+  const { job } = ct;
   return job ? <JobPanel key={ct.id} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
 }
 
@@ -60,16 +62,16 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
 
   const end = active ? now / 1000 : job.finished;
   const took = job.started !== null && end !== null ? duration(end - job.started) : null;
-  // The update failed and atlas-ctl undid it, or tried to.
-  const undone = job.kind === "update" && (job.status === "rolled-back" || job.status === "rollback-failed");
-  const kind = job.kind === "rollback" ? "Rollback" : "Update";
+  // The update or shrink failed and atlas-ctl undid it, or tried to.
+  const undone = job.kind !== "rollback" && (job.status === "rolled-back" || job.status === "rollback-failed");
+  const kind = KIND[job.kind];
 
   return (
     <Section
       title={active ? `${kind} in progress` : `Last ${kind.toLowerCase()}`}
       aside={
         <span className="tabular-nums">
-          {RESULT[job.status] ?? job.status}
+          {job.kind === "shrink" && job.status === "healthy" ? "Done" : (RESULT[job.status] ?? job.status)}
           {took && `, ${took}`}
           {job.resolution === "kept" && ", kept"}
         </span>

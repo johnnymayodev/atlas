@@ -84,8 +84,14 @@ You can edit `/etc/atlas/cts.conf` at any time to add `script` recipes, enable
 `quiesce = yes` for databases, add health `probe` URLs, or remove containers.
 See [host/cts.conf.example](../host/cts.conf.example) for every option.
 
-Make a full backup of a container before updating it with Atlas for the first
-time. Restore points live on the same host as the container.
+The same command unlocks **Shrink disk**, which moves a container onto a smaller
+root disk. That works for every container except Atlas's own, also for those that
+aren't in `cts.conf`. The container is off while it's backed up and restored, and
+the backup needs space on the `local` storage (`dump_storage` in `cts.conf`) until
+you choose Keep or Roll back.
+
+Make a full backup of a container before updating or shrinking it with Atlas for
+the first time. Restore points live on the same host as the container.
 
 ## Optional hardening & settings
 
@@ -97,8 +103,8 @@ Everything below is optional — Atlas works out of the box without any of it.
 | `ATLAS_PVE_STORAGE` | Storage pool shown in the overview. Default: `local-lvm`. |
 | `ATLAS_DISK_WARN_PERCENT` / `ATLAS_DISK_CRITICAL_PERCENT` | How full a disk has to be for an amber and for a red warning. Default: `80` and `90`. |
 | **VM disk usage** | See [below](#see-how-full-vm-disks-are). |
-| `ATLAS_SELF_CT` | CT ID Atlas runs in (refuses to stop/reboot itself; auto-detected during step 3 if Atlas runs in an LXC). |
-| `ATLAS_CRITICAL_CTS` | Comma-separated CT IDs whose stop, shutdown, or reboot requires a second confirm (e.g. `201,204`). |
+| `ATLAS_SELF_CT` | CT ID Atlas runs in (refuses to stop, reboot or shrink itself; auto-detected during step 3 if Atlas runs in an LXC). |
+| `ATLAS_CRITICAL_CTS` | Comma-separated CT IDs whose stop, shutdown, reboot or shrink requires a second confirm (e.g. `201,204`). |
 | `ATLAS_PASSWORD_HASH` | Pre-set the admin password hash via env var (`docker run --rm -it ghcr.io/johnnymayodev/atlas:v0 bun server/src/main.ts hash-password`). |
 | **Strict Proxmox CA check** | Copy `/etc/pve/pve-root-ca.pem` into `/data/pve-root-ca.pem` (or mount it and set `ATLAS_PVE_CA`). When present, Atlas verifies the Proxmox certificate against it. |
 | **Built-in HTTPS** | Mount `cert.pem` and `key.pem` at `/data/tls/` and expose `"443:8443"` (and `"80:8080"` for redirects). Atlas serves HTTPS automatically when both files exist. |
@@ -155,8 +161,10 @@ docker compose pull && docker compose up -d
 ```
 
 An update doesn't change `atlas-ctl` on the Proxmox host. If a release needs a
-newer one, copy its `host/atlas-ctl` to `/usr/local/sbin/atlas-ctl`. Your
-existing `/etc/atlas/cts.conf` is kept untouched.
+newer one, run the command from step 3 again, or copy the release's
+`host/atlas-ctl` to `/usr/local/sbin/atlas-ctl`. Your existing
+`/etc/atlas/cts.conf` is kept untouched. Atlas shows the command when you press
+**Shrink disk** and `atlas-ctl` is too old for it.
 
 ## Remove Atlas
 

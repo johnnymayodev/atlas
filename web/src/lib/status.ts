@@ -1,14 +1,17 @@
 // What the UI says about a CT, and what it lets the user do.
-import type { CtView, Job, PowerAction, RestorePoint } from "../../../server/src/api-types";
+import type { CtView, Job, JobKind, PowerAction, RestorePoint } from "../../../server/src/api-types";
 import { bytes } from "./format";
 
 export type Tone = "ok" | "warn" | "bad" | "info" | "idle";
 export type Status = { tone: Tone; text: string };
 
-/** What a user can ask for. Always goes through the confirm dialog. */
-export type ActionRequest =
+/** What goes through the confirm dialog. */
+export type ConfirmRequest =
   | { kind: "update" | "rollback" | "keep"; id: number }
   | { kind: "power"; id: number; action: PowerAction };
+
+/** What a user can ask for. A shrink needs a size, so it has a dialog of its own. */
+export type ActionRequest = ConfirmRequest | { kind: "shrink"; id: number };
 
 export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";
 
@@ -17,17 +20,19 @@ export const ctName = (ct: Pick<CtView, "id" | "name">) => ct.name || `CT ${ct.i
 /** Looks up names for the event list. A deleted CT keeps its ID. */
 export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) => c.id === id) ?? { id, name: "" });
 
+const DOING_JOB: Record<JobKind, string> = { update: "Updating", rollback: "Rolling back", shrink: "Shrinking disk" };
+const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback: "Rollback failed", shrink: "Shrink failed" };
+
 export function ctStatus(ct: CtView): Status {
-  const m = ct.managed;
-  if (!m && ct.self) return { tone: "idle", text: "This app" };
-  if (!m) return { tone: "idle", text: "Not managed" };
-  if (isActive(m.job)) return { tone: "info", text: m.job?.kind === "rollback" ? "Rolling back" : "Updating" };
-  if (m.restore) {
-    if (m.job?.status === "healthy") return { tone: "info", text: "Keep or roll back" };
-    if (m.job?.status === "rollback-failed") return { tone: "bad", text: "Rollback failed" };
-    if (m.job?.status === "failed" || m.job?.status === "interrupted") return { tone: "bad", text: "Update failed" };
+  const { managed: m, job, restore } = ct;
+  if (job && isActive(job)) return { tone: "info", text: DOING_JOB[job.kind] };
+  if (restore) {
+    if (job?.status === "healthy") return { tone: "info", text: "Keep or roll back" };
+    if (job?.status === "rollback-failed") return { tone: "bad", text: "Rollback failed" };
+    if (job?.status === "failed" || job?.status === "interrupted") return { tone: "bad", text: JOB_FAILED[job.kind] };
     return { tone: "info", text: "Restore point open" };
   }
+  if (!m) return { tone: "idle", text: ct.self ? "This app" : "Not managed" };
   if (m.updates) {
     if (blockedReason(ct)) return { tone: "warn", text: "Update blocked" };
     return { tone: "warn", text: m.updates === 1 ? "Update available" : `${m.updates} updates` };
@@ -51,8 +56,15 @@ export function blockedReason(ct: CtView): string | null {
 
 /** Offer "Update": something is new, no job runs, and no restore point is open. */
 export function canOfferUpdate(ct: CtView): boolean {
-  const m = ct.managed;
-  return !!m && m.updates > 0 && !m.restore && !isActive(m.job);
+  return !!ct.managed && ct.managed.updates > 0 && !ct.restore && !isActive(ct.job);
+}
+
+/**
+ * Offer "Shrink disk". It needs atlas-ctl, but not a section in cts.conf. Whether
+ * the disk can get smaller is something only the plan says.
+ */
+export function canOfferShrink(ct: CtView, dockerUpdatesEnabled: boolean): boolean {
+  return dockerUpdatesEnabled && !ct.self && ct.status !== null && !ct.restore && !isActive(ct.job);
 }
 
 export const POWER_LABEL: Record<PowerAction, string> = {
@@ -72,11 +84,16 @@ export type Decision = { restore: RestorePoint; tone: Tone; text: string; rollba
 
 /** An open restore point the user has to decide about. */
 export function decision(ct: CtView): Decision | null {
-  const m = ct.managed;
-  if (!m?.restore || isActive(m.job)) return null;
-  const { restore, job } = m;
+  const { restore, job } = ct;
+  if (!restore || isActive(job)) return null;
+  const shrink = job?.kind === "shrink";
   switch (job?.status) {
     case "healthy":
+      if (shrink) {
+        // atlas-ctl leaves a CT off that was off before.
+        const text = ct.status === "stopped" ? "has a smaller disk. Start it to see if it works." : "has a smaller disk and runs.";
+        return { restore, tone: "info", text, rollback: true, keepLabel: "Keep smaller disk" };
+      }
       return { restore, tone: "info", text: "was updated and is healthy.", rollback: true, keepLabel: "Keep update" };
     case "rolled-back":
       return {
@@ -93,7 +110,12 @@ export function decision(ct: CtView): Decision | null {
       return {
         restore,
         tone: "bad",
-        text: job.status === "failed" ? "didn't update cleanly." : "had its update interrupted.",
+        text:
+          job.status === "interrupted"
+            ? `had its ${job.kind} interrupted.`
+            : shrink
+              ? "didn't come back cleanly on the smaller disk."
+              : "didn't update cleanly.",
         rollback: true,
         keepLabel: "Keep as it is",
       };
@@ -109,10 +131,10 @@ export function decision(ct: CtView): Decision | null {
 export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; title: string; text: string } {
   const m = ct.managed;
   const { tone, text: title } = ctStatus(ct);
-  if (isActive(m?.job)) return { tone, title, text: "Power is locked until this finishes." };
+  if (isActive(ct.job)) return { tone, title, text: "Power is locked until this finishes." };
   const d = decision(ct);
   if (d) {
-    const why = d.tone === "bad" && m?.job?.message ? ` ${sentence(m.job.message)}` : "";
+    const why = d.tone === "bad" && ct.job?.message ? ` ${sentence(ct.job.message)}` : "";
     return { tone: d.tone, title, text: `${ctName(ct)} ${d.text}${why}` };
   }
   if (canOfferUpdate(ct)) {
@@ -135,10 +157,10 @@ export function ctSummary(ct: CtView, lastCheck: number | null): { tone: Tone; t
 }
 
 /** atlas-ctl's messages start in lower case and have no full stop. */
-const sentence = (text: string) => `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+export const sentence = (text: string) => `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 
 /** Something to decide or update, or a job that runs. */
-export const needsAction = (ct: CtView) => canOfferUpdate(ct) || decision(ct) !== null || isActive(ct.managed?.job);
+export const needsAction = (ct: CtView) => canOfferUpdate(ct) || decision(ct) !== null || isActive(ct.job);
 
 /** What the Updates page lists: CTs with something to do, and CTs a registry didn't answer for. */
 export function updateLists(cts: CtView[]) {
@@ -150,5 +172,5 @@ export function updateLists(cts: CtView[]) {
 /** The job that restarts Atlas itself, if one runs. The API goes away for a while then. */
 export const selfJob = (cts: CtView[]): { id: number; job: Job } | null => {
   const ct = cts.find((c) => c.self);
-  return ct?.managed?.job && isActive(ct.managed.job) ? { id: ct.id, job: ct.managed.job } : null;
+  return ct?.job && isActive(ct.job) ? { id: ct.id, job: ct.job } : null;
 };

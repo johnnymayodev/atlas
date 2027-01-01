@@ -1,28 +1,40 @@
-# Update flow
+# Update and shrink flow
 
 `atlas-ctl` (source: `host/atlas-ctl`, installed as
 `/usr/local/sbin/atlas-ctl` on the Proxmox host) does every change Atlas makes
-inside a CT. Atlas reaches it only through the forced-command SSH key (see
-`security.md`). The CTs it may touch, and how, are listed in the root-owned
-`/etc/atlas/cts.conf` (`host/cts.conf.example` documents every key).
+to a CT, apart from power actions. Atlas reaches it only through the
+forced-command SSH key (see `security.md`).
+
+The CTs it may update, and how, are listed in the root-owned
+`/etc/atlas/cts.conf` (`host/cts.conf.example` documents every key). Shrinking a
+root disk needs no entry there: it works for every CT except Atlas's own.
 
 ## Verbs
 
 | Verb | What it does | Output |
 |---|---|---|
-| `inventory` | Reads every allowlisted CT | One JSON line per CT, then one per container in it |
+| `inventory` | Reads every CT in `cts.conf` | One JSON line per CT, then one per container in it |
 | `update <id>` | Runs preflight, then starts a detached update job | `{"ct":207,"job":"update","unit":"atlas-update-207"}` |
+| `shrink-plan <id>` | How small the root disk can get, or why it can't. Changes nothing | See below |
+| `shrink <id> <gib>` | Runs the same checks, then starts a detached job that moves the CT onto a root disk of `<gib>` GiB | `{"ct":207,"job":"shrink","unit":"atlas-shrink-207"}` |
 | `status <id>` | Last job and open restore point | `{"ct":207,"job":{…}\|null,"restore":{…}\|null}` |
 | `log <id>` | The last job's log, secrets redacted | Plain text |
 | `rollback <id>` | Starts a detached job that restores the restore point | `{"ct":207,"job":"rollback","unit":"atlas-rollback-207"}` |
-| `finalize <id>` | Keeps the update: deletes the restore point | `{"ct":207,"finalized":true}` |
+| `finalize <id>` | Keeps the update or the smaller disk: deletes the restore point | `{"ct":207,"finalized":true}` |
+
+Only `update` needs the CT in `cts.conf`. `status`, `log`, `rollback` and
+`finalize` take any CT ID, but only touch what atlas-ctl has its own record of.
 
 Inventory lines:
 
 ```json
 {"type":"ct","ct":207,"recipe":"compose","state":"running","free_bytes":5368709120,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":null}
 {"type":"container","ct":207,"name":"/gitea","image":"gitea/gitea:1","image_id":"sha256:…","state":"running","health":"healthy","compose_project":"root","compose_service":"gitea","repo_digests":["gitea/gitea@sha256:…"]}
+{"type":"other","ct":204,"state":"running","restore":{"kind":"vzdump","name":"…","created":1800000000}}
 ```
+
+An `other` line is a CT that isn't in `cts.conf` and has an open restore point,
+from a shrink.
 
 `min_free_gib`, `restore_method` (`snapshot`, or `vzdump` when the CT has a
 bind mount) and `quiesce` say what an update would do. The UI shows them before
@@ -35,18 +47,27 @@ come from `/etc/pve/lxc/<id>.conf`. Up to 4 CTs are read at the same time. If
 one of them can't be read, the whole inventory fails instead of leaving it out,
 because Atlas drops CTs that aren't listed.
 
-`status` job object: `kind` (`update` or `rollback`), `status`, `started` and
+`shrink-plan` answers with:
+
+```json
+{"ct":207,"state":"running","size_bytes":34359738368,"used_bytes":11811160064,"min_gib":15,"max_gib":31,"storage":"local-lvm","archive_storage":"local","archive_free_bytes":65498251264,"archive_need_bytes":14173392076,"bind_mounts":["/mnt/files"],"blocked":null}
+```
+
+`blocked` is the first reason the CT can't be shrunk now. The numbers are still
+there when it could read them, and `null` when it couldn't.
+
+`status` job object: `kind` (`update`, `shrink` or `rollback`), `status`, `started` and
 `finished` (Unix seconds, `finished` is `null` while running), `message`, and
 `resolution` (`kept`, `rolled-back` or `null`). The restore object is
 `{"kind":"snapshot"|"vzdump","name":…,"created":…}`.
 
 Exit codes: `0` ok, `1` refused (preflight failed, a job is running, no
-restore point), `2` bad command or a CT not in `cts.conf`, `3` bad config or
-internal error. The reason is on stderr.
+restore point), `2` bad command or an update of a CT that isn't in `cts.conf`,
+`3` bad config or internal error. The reason is on stderr.
 
 ## Jobs
 
-`update` and `rollback` return at once. The work runs in a transient systemd
+`update`, `shrink` and `rollback` return at once. The work runs in a transient systemd
 unit (`systemd-run --unit=atlas-<kind>-<id> --collect`), so it survives the
 SSH session ending. Atlas polls `status <id>` and reads `log <id>`.
 
@@ -64,11 +85,11 @@ Job statuses:
 |---|---|---|
 | `queued` | Unit started, job not yet running | – |
 | `running` | Job in progress | – |
-| `healthy` | Updated and healthy. Waiting for Keep or Roll back | open |
+| `healthy` | Updated and healthy, or on the smaller disk. Waiting for Keep or Roll back | open |
 | `up-to-date` | No new image | dropped |
-| `error` | Stopped before any container changed (preflight, restore point, pull) | dropped / none |
-| `failed` | Recreate, health check or quiesce restart failed | open |
-| `rolled-back` | Rollback finished, or an update with `auto_rollback` failed and was undone | dropped |
+| `error` | Stopped before any container changed (preflight, restore point, pull), or before a shrink deleted the old disk | dropped / none |
+| `failed` | Recreate, health check or quiesce restart failed, or the CT didn't start on its smaller disk | open |
+| `rolled-back` | Rollback finished, or an update with `auto_rollback` or a shrink failed and was undone | dropped |
 | `rollback-failed` | Rollback failed | kept |
 | `interrupted` | Derived by `status`: the record says running (or queued for over 60 s) but no process holds the lock, e.g. after a host reboot | as left |
 
@@ -86,7 +107,9 @@ Job statuses:
      `pct snapshot` refuses bind mounts. `dump_storage` (default `local`) and
      its folder `dump_dir` (default `/var/lib/vz/dump`) are set together at the
      top of `cts.conf`. atlas-ctl records which storage the CT's root disk is
-     on, for a rollback.
+     on and whether the CT is unprivileged, for a rollback.
+   - A vzdump leaves out extra disks without `backup=1`. Then the log warns that
+     this update can't be rolled back with Atlas.
    - If this fails, a quiesced stack is started again and the job ends `error`.
 4. **Quiesce end**: `docker compose start`. If the stack doesn't start, the
    job ends `failed` with the restore point kept.
@@ -113,15 +136,92 @@ Job statuses:
    with what went wrong as its message.
 9. **Prune**: `docker image prune -f` (dangling images only), only after a
    healthy result. The job ends `healthy`.
-10. **Keep or Roll back** (the user decides in Atlas):
-    - `finalize`: deletes the snapshot, or the archive with its `.log` and
-      `.notes` files. Resolution becomes `kept`.
-    - `rollback`, snapshot: `pct rollback <id> <snap> --start 1`, then delete
-      the snapshot.
-    - `rollback`, vzdump: `pct stop`, `pct restore <id> <archive> --force 1
-      --storage <its root disk's storage>`, `pct start`, then delete the archive. A failed
-      restore leaves the CT stopped and the archive in place
-      (`rollback-failed`).
+10. **Keep or Roll back** (the user decides in Atlas), see below.
+
+## Keep or Roll back
+
+The same after an update and a shrink.
+
+- **`finalize`** deletes the snapshot, or the archive with its `.log` and
+  `.notes` files. Resolution becomes `kept`. It refuses when the CT has no root
+  disk, because then the archive is the only copy of it.
+- **`rollback`, snapshot**: `pct rollback <id> <snap> --start 1`, then delete the
+  snapshot.
+- **`rollback`, vzdump**: `pct stop`, then `pct restore <id> <archive> --force 1
+  --storage <its root disk's storage> --unprivileged <as it was>`, then `pct
+  start`, then delete the archive. Proxmox takes the disk size, bind mounts and
+  `devN` entries from the archive. A CT that was off before a shrink stays off.
+  - It refuses when the CT has disks that aren't in the archive, because the
+    restore would delete them.
+  - A failed restore leaves the CT stopped and the archive in place
+    (`rollback-failed`). Roll back can be tried again, also when the failed one
+    left a locked CT without a disk, or no CT at all.
+
+`--unprivileged` comes from the record, so the result doesn't depend on Proxmox's
+default. Records of an older atlas-ctl don't have it, and then it's left out.
+
+## Shrink steps
+
+Proxmox can't make a CT's root disk smaller. So atlas-ctl backs the CT up and
+restores it onto a new, smaller disk.
+
+1. **Checks**, run by `shrink-plan`, by `shrink` before the job starts, and again
+   inside the job. Any of these stops it:
+   - The CT has an open restore point, or a job runs for it.
+   - It has `auto_rollback = yes`, which marks Atlas's own CT. Atlas checks its
+     own CT as well (see `security.md`).
+   - It's not running or stopped, or it's locked, protected or a template.
+   - It has a second disk, an unused disk or snapshots. The restore would delete
+     those, and they aren't in the backup.
+   - It has config changes that wait for a restart.
+   - `/etc/vzdump.conf` has `exclude-path`, so the backup would miss files.
+   - Another backup runs on the host.
+   - There's too little space for the backup (1.2 × what's in use) in `dump_dir`,
+     or on the root disk's storage. Proxmox makes the new disk before it deletes
+     the old one. On plain `lvm` storage that takes the whole new size. Other
+     types need 1 GiB free.
+   - The size is out of range. The smallest is 1.25 × what's in use plus 1 GiB,
+     at least 4 GiB, and more for a CT with very many small files. The largest
+     is the next whole GiB below the current size.
+2. **Shut down** with `pct shutdown`, up to 180 s. A CT that was off skips this.
+   It's done before the backup, because `vzdump --mode stop` would start the CT
+   again after it.
+3. **Back up**: `vzdump <id> --mode stop --compress zstd --stdexcludes 0
+   --remove 0 --lockwait 1 --tmpdir /var/tmp --dumpdir <dump_dir>`.
+   `--stdexcludes 0` keeps files in `/tmp` and the like, and `--remove 0` keeps
+   the host's own retention away from other backups of the CT.
+4. **Check the backup** with `zstd -t`. Also that the CT's config didn't change
+   meanwhile, that there's still space, and for a CT that was off, that its files
+   fit. Up to here nothing was deleted: if something fails, the CT starts again
+   if it was on, the archive is deleted, and the job ends `error`.
+5. **Record the restore point**, so from here on a rollback is possible.
+6. **Restore** with `pct restore <id> <archive> --rootfs <storage>:<gib>[,options]
+   --unprivileged <0|1> --devN … --force 1`. This deletes the old disk.
+7. **Add the bind mounts again** with `pct set <id> --mpN …`. They aren't part of
+   the restore: Proxmox would mount the host's folders first and unpack into them
+   what the CT has below the mount point.
+8. **Compare the config** with the one from before. `unprivileged`, the disk size
+   and every `mpN`, `devN`, `features` and `lxc.*` line have to match. Any other
+   difference is only logged.
+9. If 6, 7 or 8 fails, atlas-ctl **puts the original back** from the archive, with
+   the old size. The job ends `rolled-back`, or `rollback-failed` with the
+   archive kept. If Proxmox hadn't deleted the old disk yet, it ends `error`.
+10. **Start** the CT if it was on, and wait until it runs. A CT in `cts.conf` also
+    gets the health check of an update. If this fails, the job ends `failed` and
+    the user decides. Otherwise it ends `healthy`.
+
+`vzdump`, `pct restore`, `pct set` and `pct start` run with umask 022. With
+atlas-ctl's own 077, root in an unprivileged CT couldn't enter the folders they
+make.
+
+If the host goes down in the middle, the job shows as `interrupted`. From step 5
+on there's a restore point, so Roll back works. Before it, the CT is unchanged
+but may be off, and a backup may be left in `dump_dir`. After a crash during a
+restore, `pct rescan --vmid <id>` lists a disk that's left over as unused.
+
+If you deleted a CT on purpose, its restore point can't be kept, and rolling back
+brings the CT back. To clear it, delete the archive in `dump_dir` and
+`/var/lib/atlas-ctl/<id>.restore` on the host.
 
 ## Atlas updates itself
 

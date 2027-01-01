@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
 import { AppNotices } from "@/components/app-notices";
 import { CtPanel } from "@/components/ct-panel";
-import { DockerUpdatesDialog } from "@/components/docker-updates-dialog";
+import { DockerUpdatesDialog, type SetupReason } from "@/components/docker-updates-dialog";
 import { Login } from "@/components/login";
 import { QuickSearch } from "@/components/quick-search";
 import { StartError, StartLoading } from "@/components/start-screen";
@@ -12,6 +12,7 @@ import { ActivityPage } from "@/components/pages/activity";
 import { ContainersPage } from "@/components/pages/containers";
 import { HostPage } from "@/components/pages/host";
 import { UpdatesPage } from "@/components/pages/updates";
+import { ShrinkDialog } from "@/components/shrink-dialog";
 import { Button } from "@/components/ui/button";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
@@ -54,7 +55,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const now = useNow(30_000);
   const [range, setRange] = useState<HistoryRange>("day");
   const [action, setAction] = useState<ActionRequest | null>(null);
-  const [pairOpen, setPairOpen] = useState(false);
+  const [setup, setSetup] = useState<SetupReason | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const { overview } = atlas;
@@ -98,7 +99,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     range,
     onRange: setRange,
     onAction: setAction,
-    onEnableUpdates: () => setPairOpen(true),
+    onEnableUpdates: () => setSetup("updates"),
   };
   // On phones the panel covers everything else, so nothing behind it takes the keyboard.
   const covered = openId !== undefined && !wide;
@@ -133,8 +134,20 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       </div>
       {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} />}
       <QuickSearch cts={overview.cts} atlas={atlas} open={searchOpen} onOpenChange={setSearchOpen} onAction={setAction} />
-      {action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />}
-      {pairOpen && <DockerUpdatesDialog atlas={atlas} onClose={() => setPairOpen(false)} />}
+      {action?.kind === "shrink" ? (
+        <ShrinkDialog
+          ct={overview.cts.find((c) => c.id === action.id)}
+          atlas={atlas}
+          onClose={() => setAction(null)}
+          onSetup={() => {
+            setAction(null);
+            setSetup("shrink");
+          }}
+        />
+      ) : (
+        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />
+      )}
+      {setup && <DockerUpdatesDialog atlas={atlas} reason={setup} onClose={() => setSetup(null)} />}
     </>
   );
 }

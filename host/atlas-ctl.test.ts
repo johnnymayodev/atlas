@@ -1,10 +1,11 @@
 // Tests for host/atlas-ctl. They run the real script with bash and put stub
-// pct/docker/vzdump/systemd-run/flock/curl/df first on PATH (host/test/stubs).
+// pct/docker/vzdump/pvesm/zstd/tar/systemd-run/flock/curl/df first on PATH
+// (host/test/stubs).
 // Nothing here touches a real host.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "atlas-ctl");
 const STUBS = join(import.meta.dir, "test", "stubs");
@@ -138,6 +139,8 @@ function run(args: string[], extraEnv: Record<string, string> = {}): Run {
     ATLAS_CTL_DUMP_DIR: dirs.dump,
     ATLAS_CTL_LXC_DIR: dirs.lxc,
     ATLAS_CTL_HEALTH_INTERVAL: "0.2",
+    ATLAS_CTL_VZDUMP_CONF: join(root, "vzdump.conf"),
+    ATLAS_CTL_VZDUMP_LOCK: join(root, "vzdump.lock"),
     ...extraEnv,
   };
   const proc = Bun.spawnSync(["bash", SCRIPT, ...args], { env, stdout: "pipe", stderr: "pipe" });
@@ -169,6 +172,11 @@ async function jobLog(id: number) {
   return ssh(`log ${id}`).stdout;
 }
 
+const lines = (text: string) => text.split("\n").filter(Boolean).sort();
+
+/** The CT's config as the pct stub has it now. */
+const configOf = (id: number) => lines(readFileSync(join(stub, `ct${id}`, "config"), "utf8"));
+
 const giteaOld = { id: "aa01", name: "gitea", ref: "gitea/gitea:1", image: "sha256:old" };
 const backupOld = { id: "bb01", name: "backup", ref: "ghcr.io/example/backup:latest", image: "sha256:g1" };
 const BIND_CONFIG = "arch: amd64\nmp0: /mnt/data/files,mp=/mnt/files\nrootfs: local-lvm:vm-210-disk-0,size=8G\n";
@@ -198,6 +206,20 @@ describe("command validation", () => {
     "update\n207",
     "update  207",
     " update 207",
+    "shrink",
+    "shrink 207",
+    "shrink 207 0",
+    "shrink 207 016",
+    "shrink 207 -16",
+    "shrink 207 16G",
+    "shrink 207 1.5",
+    "shrink 207 10000",
+    "shrink 207 16 17",
+    "shrink 207 16; id",
+    "shrink 207\n16",
+    "shrink-plan",
+    "shrink-plan 207 16",
+    "job shrink 207 16",
   ])("rejects SSH command %p without touching the host", async (cmd) => {
     const r = ssh(cmd);
     expect(r.code).toBe(2);
@@ -523,7 +545,7 @@ describe("rollback", () => {
     expect(ssh("rollback 210").code).toBe(0);
     const c = await calls();
     const stop = c.indexOf("pct stop 210");
-    const restore = c.indexOf(`pct restore 210 ${archive} --force 1 --storage local-lvm`);
+    const restore = c.indexOf(`pct restore 210 ${archive} --force 1 --storage local-lvm --unprivileged 0`);
     const start = c.indexOf("pct start 210");
     expect(stop).toBeGreaterThanOrEqual(0);
     expect(restore).toBeGreaterThan(stop);
@@ -543,7 +565,7 @@ describe("rollback", () => {
     expect(ssh("rollback 210").code).toBe(0);
     const c = await calls();
     expect(c.some((l) => l.startsWith("vzdump 210 --mode snapshot --storage backups "))).toBe(true);
-    expect(c).toContain(`pct restore 210 ${archive} --force 1 --storage local-zfs`);
+    expect(c).toContain(`pct restore 210 ${archive} --force 1 --storage local-zfs --unprivileged 0`);
     expect(readdirSync(dump)).toEqual([]);
   });
 
@@ -556,6 +578,29 @@ describe("rollback", () => {
     expect(s.job?.status).toBe("rollback-failed");
     expect(s.restore?.kind).toBe("vzdump");
     expect(readdirSync(dirs.dump).length).toBe(3);
+  });
+
+  test("vzdump: the CT gets its own config back: unprivileged, bind mounts and devices", async () => {
+    const config = `${BIND_CONFIG}dev0: /dev/ttyUSB0,gid=20\nunprivileged: 1\n`;
+    await ct(210, { containers: [backupOld], config, pull: { [backupOld.ref]: "sha256:g2" } });
+    ssh("update 210");
+    ssh("rollback 210");
+    expect(configOf(210)).toEqual(lines(config));
+    // Proxmox's tools don't work with the umask atlas-ctl uses for its own files.
+    const umasks = readFileSync(join(stub, "umask.log"), "utf8");
+    for (const cmd of ["vzdump", "pct restore", "pct start"]) expect(umasks).toContain(`0022 ${cmd}\n`);
+  });
+
+  test("vzdump: refuses while the CT has a disk that isn't in the backup", async () => {
+    const config = `${BIND_CONFIG}mp1: local-lvm:vm-210-disk-1,mp=/srv,size=50G\n`;
+    await ct(210, { containers: [backupOld], config, pull: { [backupOld.ref]: "sha256:g2" } });
+    ssh("update 210");
+    expect(await jobLog(210)).toContain("warning: mp1 won't be in it");
+    const r = ssh("rollback 210");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("has disks that the backup doesn't (mp1)");
+    expect((await calls()).some((l) => l.startsWith("pct restore") || l.startsWith("pct stop"))).toBe(false);
+    expect((await status(210)).restore?.kind).toBe("vzdump");
   });
 
   test("refuses when there is no restore point", async () => {
@@ -612,6 +657,350 @@ describe("auto_rollback", () => {
     ssh("update 211");
     expect((await status(211)).job?.status).toBe("error");
     expect((await calls()).some((l) => l.startsWith("pct rollback"))).toBe(false);
+  });
+});
+
+describe("shrink", () => {
+  const GIB_KB = 1024 * 1024;
+  const DEV = "/dev/ttyUSB0,gid=20";
+  const CONFIG = [
+    "arch: amd64",
+    `dev0: ${DEV}`,
+    "features: nesting=1",
+    "hostname: files",
+    "mp0: /mnt/data/files,mp=/mnt/files",
+    "mp1: /mnt/data/media,mp=/mnt/media,ro=1",
+    "net0: name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:00:01,ip=dhcp",
+    "rootfs: local-lvm:vm-204-disk-0,mountoptions=noatime;discard,size=32G",
+    "unprivileged: 1",
+    "lxc.idmap: u 0 100000 65536",
+    "",
+  ].join("\n");
+  /** The same CT on its new disk. */
+  const SMALLER = CONFIG.replace("vm-204-disk-0", "vm-204-disk-1").replace("size=32G", "size=16G");
+
+  // CT 204 isn't in cts.conf and has no Docker. 4 of its 32 GiB are in use.
+  beforeEach(async () => {
+    await writeConf();
+    await ct(204, { containers: [], config: CONFIG, status: "running" });
+    await ctFlag(204, "df_used_kb", String(4 * GIB_KB));
+  });
+
+  const plan = (id = 204) => {
+    const r = ssh(`shrink-plan ${id}`);
+    expect(r.stderr).toBe("");
+    return JSON.parse(r.stdout);
+  };
+  const dumps = () => readdirSync(dirs.dump).filter((f) => f.endsWith(".zst"));
+  const changing = async () => (await calls()).filter((l) => /^(pct (?!status|config|exec|df|listsnapshot)|vzdump|zstd)/.test(l));
+
+  test("the plan says how small it can get and what it needs, and changes nothing", async () => {
+    expect(plan()).toEqual({
+      ct: 204,
+      state: "running",
+      size_bytes: 32 * 1024 ** 3,
+      used_bytes: 4 * 1024 ** 3,
+      min_gib: 6, // 4 * 1.25, and 1 more
+      max_gib: 31,
+      storage: "local-lvm",
+      archive_storage: "local",
+      archive_free_bytes: 80 * 1024 ** 3,
+      archive_need_bytes: Math.floor(4 * GIB_KB * 1.2) * 1024,
+      bind_mounts: ["/mnt/files", "/mnt/media"],
+      blocked: null,
+    });
+    expect(await changing()).toEqual([]);
+  });
+
+  test("shut down, back up, check, restore smaller, add the bind mounts, start", async () => {
+    const r = ssh("shrink 204 16");
+    expect(r.stderr).toBe("");
+    expect(JSON.parse(r.stdout)).toEqual({ ct: 204, job: "shrink", unit: "atlas-shrink-204" });
+    const archive = join(dirs.dump, dumps()[0]!);
+    expect(await changing()).toEqual([
+      "pct shutdown 204 --timeout 180",
+      `vzdump 204 --mode stop --compress zstd --stdexcludes 0 --remove 0 --lockwait 1 --tmpdir /var/tmp --dumpdir ${dirs.dump}`,
+      `zstd -q -t -- ${archive}`,
+      `pct restore 204 ${archive} --rootfs local-lvm:16,mountoptions=noatime;discard --unprivileged 1 --dev0 ${DEV} --force 1`,
+      "pct set 204 --mp0 /mnt/data/files,mp=/mnt/files --mp1 /mnt/data/media,mp=/mnt/media,ro=1",
+      "pct start 204",
+    ]);
+    expect(configOf(204)).toEqual(lines(SMALLER));
+    const s = await status(204);
+    expect(s.job).toMatchObject({ kind: "shrink", status: "healthy", message: "32 GiB to 16 GiB; keep or roll back", resolution: null });
+    expect(s.restore).toMatchObject({ kind: "vzdump", name: dumps()[0] });
+    // Only root can read the backup, but Proxmox made it with the usual umask.
+    expect(statSync(archive).mode & 0o777).toBe(0o600);
+    const umasks = readFileSync(join(stub, "umask.log"), "utf8");
+    for (const cmd of ["vzdump", "pct restore", "pct set", "pct start"]) expect(umasks).toContain(`0022 ${cmd}\n`);
+  });
+
+  test("a privileged CT stays privileged, and one without extras gets none", async () => {
+    await ctFlag(204, "config", "arch: amd64\nrootfs: local-zfs:subvol-204-disk-0,size=32G\n");
+    ssh("shrink 204 16");
+    const c = await calls();
+    expect(c.find((l) => l.startsWith("pct restore"))).toEndWith("--rootfs local-zfs:16 --unprivileged 0 --force 1");
+    expect(c.some((l) => l.startsWith("pct set"))).toBe(false);
+    expect((await status(204)).job?.status).toBe("healthy");
+  });
+
+  test("roll back: the original size and the same config again", async () => {
+    ssh("shrink 204 16");
+    const archive = join(dirs.dump, dumps()[0]!);
+    expect(ssh("rollback 204").code).toBe(0);
+    expect(await calls()).toContain(`pct restore 204 ${archive} --force 1 --storage local-lvm --unprivileged 1`);
+    expect(configOf(204)).toEqual(lines(CONFIG));
+    const s = await status(204);
+    expect(s.job).toMatchObject({ kind: "rollback", status: "rolled-back" });
+    expect(s.restore).toBeNull();
+    expect(readdirSync(dirs.dump)).toEqual([]);
+    expect((await calls()).at(-1)).not.toContain("stop");
+    expect(readFileSync(join(stub, "ct204", "status"), "utf8")).toBe("running\n");
+  });
+
+  test("keep: deletes the backup, and the CT drops out of the inventory", async () => {
+    ssh("shrink 204 16");
+    const others = () => ssh("inventory").stdout.split("\n").filter((l) => l.includes('"type":"other"')).map((l) => JSON.parse(l));
+    expect(others()).toEqual([{ type: "other", ct: 204, state: "running", restore: expect.objectContaining({ kind: "vzdump" }) }]);
+    expect(ssh("finalize 204").code).toBe(0);
+    expect(readdirSync(dirs.dump)).toEqual([]);
+    expect((await status(204)).job?.resolution).toBe("kept");
+    expect(others()).toEqual([]);
+  });
+
+  test("a stopped CT stays stopped, also after a roll back", async () => {
+    await ctFlag(204, "status", "stopped\n");
+    await ctFlag(204, "pct_df_used", "4.0G");
+    expect(plan()).toMatchObject({ state: "stopped", min_gib: 7, blocked: null }); // rounded up
+    ssh("shrink 204 16");
+    expect((await status(204)).job).toMatchObject({ status: "healthy", message: "32 GiB to 16 GiB, still stopped; keep or roll back" });
+    ssh("rollback 204");
+    expect((await status(204)).job?.status).toBe("rolled-back");
+    expect((await calls()).some((l) => /^pct (start|stop|shutdown)/.test(l))).toBe(false);
+  });
+
+  test("a Docker CT in cts.conf has to get healthy; if not, it waits for a decision", async () => {
+    const config = BIND_CONFIG.replace("size=8G", "size=32G");
+    const gitea = { ...giteaOld, health: "healthy" };
+    await ct(207, { containers: [gitea], config, status: "running" });
+    ssh("shrink 207 16");
+    expect((await status(207)).job?.status).toBe("healthy");
+    expect(await jobLog(207)).toContain("all containers running and healthy");
+    ssh("finalize 207");
+
+    await ct(207, { containers: [{ ...gitea, health: "unhealthy" }], config, status: "running" });
+    ssh("shrink 207 16");
+    const s = await status(207);
+    expect(s.job?.status).toBe("failed");
+    expect(s.job?.message).toContain("not healthy after 1s (gitea/gitea:1 is unhealthy); restore point kept");
+    expect(s.restore?.kind).toBe("vzdump");
+  });
+
+  describe("refuses, and changes nothing", () => {
+    const disk = (size: string) => CONFIG.replace("size=32G", `size=${size}`);
+    test.each([
+      ["a second disk", { config: `${CONFIG}mp2: local-lvm:vm-204-disk-3,mp=/srv,size=9G\n` }, "has a second disk (mp2)"],
+      ["a second disk that is in backups", { config: `${CONFIG}mp2: local-lvm:vm-204-disk-3,mp=/srv,backup=1,size=9G\n` }, "has a second disk (mp2)"],
+      ["an unused disk", { config: `${CONFIG}unused0: local-lvm:vm-204-disk-3\n` }, "has an unused disk (unused0)"],
+      ["a snapshot", { snapshots: "`-> before                     2026-12-01 10:00:00     no-description\n" }, "has snapshots"],
+      ["protection", { config: `${CONFIG}protection: 1\n` }, "is protected"],
+      ["a template", { config: `${CONFIG}template: 1\n` }, "is a template"],
+      ["a lock", { config: `${CONFIG}lock: backup\n` }, "is locked in Proxmox (backup)"],
+      ["changes that wait for a restart", { config_current: CONFIG.replace("nesting=1", "nesting=0") }, "wait for a restart"],
+      ["no size", { config: CONFIG.replace(",size=32G", "") }, "cannot tell the size"],
+      ["too much in use", { config: disk("6G") }, "uses 4 GiB and needs a disk of at least 6 GiB; it has 6 GiB"],
+      ["a disk that is as small as it gets", { config: disk("4G"), df_used_kb: "1000" }, "needs a disk of at least 4 GiB"],
+      ["an unknown state", { status: "mounted\n" }, "is mounted"],
+      ["an unreadable disk", { df_used_kb: "-" }, "cannot read how full"],
+    ] as [string, Record<string, string>, string][])("%s", async (_name, files, reason) => {
+      for (const [name, text] of Object.entries(files)) await ctFlag(204, name, text);
+      expect(plan().blocked).toContain(reason);
+      const r = ssh("shrink 204 5");
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain(reason);
+      expect(await changing()).toEqual([]);
+    });
+
+    test.each([
+      ["no space for the backup", "host_avail_kb", String(4 * GIB_KB), "the backup can need 4.8 GiB, and local has 4 GiB free"],
+      ["a full thin pool", "pvesm", "lvmthin active 500000", "local-lvm has only 0.5 GiB free"],
+      ["plain LVM without space for a second disk", "pvesm", `lvm active ${5 * GIB_KB}`, "the new disk needs 6 GiB next to the old one"],
+      ["a storage that is away", "pvesm", "nfs inactive 0", "cannot read how much is free on storage local-lvm"],
+    ])("%s", async (_name, file, text, reason) => {
+      await flag(file, text);
+      expect(plan().blocked).toContain(reason);
+      expect(ssh("shrink 204 16").code).toBe(1);
+      expect(await changing()).toEqual([]);
+    });
+
+    test("a backup of the host is running, or leaves files out", async () => {
+      await Bun.write(join(root, "vzdump.lock"), "");
+      expect(plan().blocked).toBeNull();
+      await flag("vzdump_held");
+      expect(plan().blocked).toContain("a backup is running");
+      await Bun.write(join(root, "vzdump.conf"), "#exclude-path: /a\nexclude-path: /srv/cache\n");
+      expect(plan().blocked).toContain("has exclude-path");
+    });
+
+    test.each([5, 32, 33, 9999])("%i GiB, which is out of bounds", async (gib) => {
+      const r = ssh(`shrink 204 ${gib}`);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("the new size has to be from 6 to 31 GiB");
+      expect(await changing()).toEqual([]);
+    });
+
+    test("plain LVM only offers what fits next to the old disk", async () => {
+      await flag("pvesm", `lvm active ${20 * GIB_KB}`);
+      expect(plan()).toMatchObject({ min_gib: 6, max_gib: 20, blocked: null });
+      expect(ssh("shrink 204 21").stderr).toContain("from 6 to 20 GiB");
+    });
+
+    test("many small files need a larger disk, except on ZFS", async () => {
+      await ctFlag(204, "df_inodes", String(8 * 65536));
+      expect(plan().min_gib).toBe(10);
+      await flag("pvesm", "zfspool active 104857600");
+      expect(plan().min_gib).toBe(6);
+    });
+
+    test("Atlas's own CT, which has auto_rollback in cts.conf", async () => {
+      await writeConf("[211]\nrecipe = compose\ndir = WORK\nauto_rollback = yes\n");
+      await ct(211, { containers: [], config: CONFIG, status: "running" });
+      const r = ssh("shrink 211 16");
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("Atlas's own CT");
+      expect(plan(211).blocked).toContain("Atlas's own CT");
+      expect(await changing()).toEqual([]);
+    });
+
+    test("an open restore point, a running job and a CT that isn't there", async () => {
+      ssh("shrink 204 16");
+      expect(ssh("shrink 204 8").stderr).toContain("has an open restore point");
+      expect(plan().blocked).toContain("has an open restore point");
+      await flag("lock_held");
+      expect(ssh("shrink 204 8").stderr).toContain("already running");
+      expect(ssh("shrink-plan 204").stderr).toContain("already running");
+      rmSync(join(stub, "lock_held"));
+      await ctFlag(205, "gone");
+      expect(ssh("shrink 205 8")).toMatchObject({ code: 1, stderr: "atlas-ctl: cannot read the config of CT 205\n" });
+      expect(ssh("shrink-plan 205").code).toBe(1);
+    });
+  });
+
+  describe("stops before the old disk is deleted, and starts the CT again", () => {
+    test.each([
+      ["the CT doesn't shut down", () => flag("fail_shutdown"), "CT 204 didn't shut down within 180s"],
+      ["the backup fails", () => flag("fail_vzdump"), "the backup failed"],
+      ["the backup is damaged", () => flag("fail_zstd"), "the backup is damaged"],
+      ["someone changes the config", () => flag("config_after_vzdump", CONFIG.replace("files", "other")), "changed during the backup"],
+      ["pct restore can't make the new disk", () => flag("fail_restore"), "pct restore failed"],
+    ])("%s", async (_name, setup, reason) => {
+      await setup();
+      expect(ssh("shrink 204 16").code).toBe(0);
+      const s = await status(204);
+      expect(s.job?.status).toBe("error");
+      expect(s.job?.message).toContain(reason);
+      expect(s.job?.message).toEndWith("; the disk wasn't changed");
+      expect(s.restore).toBeNull();
+      expect(readdirSync(dirs.dump)).toEqual([]);
+      expect(configOf(204).find((l) => l.startsWith("rootfs"))).toContain("vm-204-disk-0");
+      expect(readFileSync(join(stub, "ct204", "status"), "utf8")).toBe("running\n");
+    });
+
+    test("the CT doesn't start again either, and the message says so", async () => {
+      await flag("fail_zstd");
+      await flag("fail_start");
+      ssh("shrink 204 16");
+      expect((await status(204)).job?.message).toBe("the backup is damaged; the disk wasn't changed, but CT 204 didn't start again");
+    });
+
+    test("files are counted in the backup when the CT couldn't say", async () => {
+      await ctFlag(204, "status", "stopped\n");
+      await flag("archive_files", String(20 * 65536));
+      ssh("shrink 204 16");
+      expect((await status(204)).job).toMatchObject({
+        status: "error",
+        message: "CT 204 has 1310720 files, which need a disk of at least 25 GiB; the disk wasn't changed",
+      });
+      expect(readdirSync(dirs.dump)).toEqual([]);
+    });
+  });
+
+  describe("something goes wrong after the old disk is deleted", () => {
+    test("it restores the original size by itself", async () => {
+      await flag("restore_late_fails", "1");
+      ssh("shrink 204 16");
+      const s = await status(204);
+      expect(s.job).toMatchObject({ kind: "shrink", status: "rolled-back", message: "pct restore failed", resolution: "rolled-back" });
+      expect(s.restore).toBeNull();
+      expect(configOf(204)).toEqual(lines(CONFIG));
+      expect(readFileSync(join(stub, "ct204", "status"), "utf8")).toBe("running\n");
+    });
+
+    test.each([
+      ["dev0", "dev0 is missing or different"],
+      ["lxc.idmap", "lxc.idmap is missing or different"],
+      ["unprivileged", "the new config has unprivileged = 0 instead of 1"],
+    ])("a config that came back without %s is never started", async (key, reason) => {
+      await flag("restore_drops", key);
+      ssh("shrink 204 16");
+      const s = await status(204);
+      expect(s.job?.status).toBe("rolled-back");
+      expect(s.job?.message).toBe(reason.includes("instead") ? reason : `${reason} in the new config`);
+      const c = await calls();
+      const restores = c.flatMap((l, i) => (l.startsWith("pct restore") ? [i] : []));
+      expect(restores).toHaveLength(2);
+      expect(c.indexOf("pct start 204")).toBeGreaterThan(restores[1]!);
+    });
+
+    test("bind mounts that can't be added again", async () => {
+      await flag("fail_set");
+      ssh("shrink 204 16");
+      expect((await status(204)).job).toMatchObject({ status: "rolled-back", message: "the bind mounts couldn't be added again" });
+      expect(configOf(204)).toEqual(lines(CONFIG));
+    });
+
+    test("the way back fails too: the backup is the only copy, so Keep is refused and Roll back works", async () => {
+      await flag("restore_late_fails", "2");
+      ssh("shrink 204 16");
+      const s = await status(204);
+      expect(s.job).toMatchObject({ status: "rollback-failed", message: "pct restore failed; pct restore failed; CT left stopped, archive kept" });
+      expect(s.restore?.kind).toBe("vzdump");
+      expect(ssh("inventory").stdout).toContain('{"type":"other","ct":204,"state":"unknown"');
+      const keep = ssh("finalize 204");
+      expect(keep.code).toBe(1);
+      expect(keep.stderr).toContain("the backup is the only copy of it");
+      expect(dumps()).toHaveLength(1);
+
+      expect(ssh("rollback 204").code).toBe(0);
+      expect((await status(204)).job?.status).toBe("rolled-back");
+      expect(configOf(204)).toEqual(lines(CONFIG));
+    });
+
+    test("the host went down halfway: Roll back gets past the lock Proxmox left", async () => {
+      ssh("shrink 204 16");
+      await ctFlag(204, "config", "lock: create\n");
+      await ctFlag(204, "status", "stopped\n");
+      expect(ssh("finalize 204").code).toBe(1);
+      ssh("rollback 204");
+      expect(await calls()).toContain("pct unlock 204");
+      expect((await status(204)).job?.status).toBe("rolled-back");
+      expect(configOf(204)).toEqual(lines(CONFIG));
+    });
+
+    test("the CT doesn't start: it waits for Keep or Roll back", async () => {
+      await flag("fail_start");
+      ssh("shrink 204 16");
+      const s = await status(204);
+      expect(s.job).toMatchObject({ status: "failed", message: "CT 204 didn't start; restore point kept" });
+      expect(s.restore?.kind).toBe("vzdump");
+    });
+  });
+
+  test("a CT that isn't in cts.conf still can't be updated, or rolled back without a restore point", async () => {
+    expect(ssh("update 204").code).toBe(2);
+    for (const verb of ["rollback", "finalize"]) expect(ssh(`${verb} 204`)).toMatchObject({ code: 1, stderr: "atlas-ctl: CT 204 has no open restore point\n" });
+    expect(await status(204)).toEqual({ ct: 204, job: null, restore: null });
+    expect(await changing()).toEqual([]);
   });
 });
 
@@ -806,6 +1195,29 @@ describe("inventory, log and housekeeping", () => {
     const r = ssh("inventory");
     expect(r.code).toBe(3);
     expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("bad restore record");
+    expect(readdirSync(dirs.tmp)).toEqual([]);
+  });
+
+  // A shrink works on CTs that aren't in cts.conf too, so their restore points count as well.
+  test("inventory adds an unlisted CT with a restore point without an extra pct call, or fails as a whole", async () => {
+    for (const id of [207, 210]) await ct(id, { containers: [giteaOld] });
+    await ct(208, { containers: [], status: "stopped" });
+    await ct(204, { containers: [], status: "stopped" });
+    expect(ssh("inventory").stdout).not.toContain("204");
+    const archive = join(dirs.dump, "vzdump-lxc-204-2026_12_21-09_30_00.tar.zst");
+    const record = `kind=vzdump\nref=${archive}\ncreated=1800000000\nstorage=local-lvm\nunprivileged=1\n`;
+    await Bun.write(join(dirs.state, "204.restore"), record);
+    await Bun.write(join(stub, "calls.log"), "");
+    const lines = ssh("inventory").stdout.trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.at(-1)).toEqual({
+      type: "other", ct: 204, state: "stopped",
+      restore: { kind: "vzdump", name: basename(archive), created: 1800000000 },
+    });
+    expect((await calls()).filter((l) => l.startsWith("pct")).every((l) => /^pct (list|exec (207|210) )/.test(`${l} `))).toBe(true);
+    await Bun.write(join(dirs.state, "204.restore"), "kind=nonsense\n");
+    const r = ssh("inventory");
+    expect([r.code, r.stdout]).toEqual([3, ""]);
     expect(r.stderr).toContain("bad restore record");
     expect(readdirSync(dirs.tmp)).toEqual([]);
   });

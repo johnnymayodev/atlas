@@ -4,10 +4,10 @@ import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, sortCts } fr
 
 const ct = (id: number, name: string, over: Partial<CtView> = {}): CtView => ({
   id, name, ip: `192.0.2.${id}`, status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 10, disk: 1, maxdisk: 10,
-  uptime: 1, self: false, outageWarning: null, managed: null, ...over,
+  uptime: 1, self: false, outageWarning: null, job: null, restore: null, managed: null, ...over,
 });
 const managed = (updates: number, image = "gitea/gitea:1"): CtView["managed"] => ({
-  recipe: "compose", freeBytes: null, minFreeGib: null, restoreMethod: null, quiesce: false, restore: null, job: null, updates,
+  recipe: "compose", freeBytes: null, minFreeGib: null, restoreMethod: null, quiesce: false, updates,
   images: [{ container: "app", image, imageId: "sha256:a", state: "running", health: null, status: updates ? "update" : "up-to-date", remoteDigest: null, reason: null }],
 });
 

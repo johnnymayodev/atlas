@@ -48,13 +48,14 @@ Windows volumes without a drive letter, and repeated mounts of one device.
 
 ## Power guards
 
-Checked before any request (`checkPowerGuard`, also usable by the UI):
+Checked before any request (`checkPowerGuard`, also usable by the UI, and
+`checkShrinkGuard`):
 
-- **Atlas's own CT** (`ATLAS_SELF_CT`): shutdown, stop and reboot are refused.
-  Atlas would cut itself off mid-request. Use the Proxmox UI. Start is allowed.
-  When it isn't set, Atlas can't tell and says so in its log at startup.
-- **Critical CTs** (`ATLAS_CRITICAL_CTS`): shutdown, stop and reboot need a
-  second confirm (`confirmOutage`). Meant for CTs others depend on, like a
+- **Atlas's own CT** (`ATLAS_SELF_CT`): shutdown, stop, reboot and shrinking its
+  disk are refused. Atlas would cut itself off. Use the Proxmox UI. Start is
+  allowed. When it isn't set, Atlas can't tell and says so in its log at startup.
+- **Critical CTs** (`ATLAS_CRITICAL_CTS`): shutdown, stop, reboot and shrinking
+  need a second confirm (`confirmOutage`). Meant for CTs others depend on, like a
   reverse proxy or DNS. Shutdown is included because it has the same effect as
   stop.
 

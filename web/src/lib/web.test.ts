@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { CtView, Job } from "../../../server/src/api-types";
+import type { CtView, Job, ShrinkPlan } from "../../../server/src/api-types";
+import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { blockedReason, canOfferUpdate, ctStatus, ctSummary, decision, selfJob, updateLists } from "./status";
+import { checkSize, fullAfter } from "./shrink";
+import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, selfJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -15,7 +17,11 @@ const job = (status: string, kind: Job["kind"] = "update"): Job => ({
 });
 const restore = { kind: "snapshot" as const, name: "atlas_1", created: 1 };
 
-function ct(managed: Partial<NonNullable<CtView["managed"]>> | null, over: Partial<CtView> = {}): CtView {
+type Managed = NonNullable<CtView["managed"]> & Pick<CtView, "job" | "restore">;
+
+/** Null for a CT that isn't in cts.conf. Its job and restore point go in `over` then. */
+function ct(what: Partial<Managed> | null, over: Partial<CtView> = {}): CtView {
+  const { job = null, restore = null, ...managed } = what ?? {};
   return {
     id: 207,
     name: "gitea",
@@ -30,14 +36,14 @@ function ct(managed: Partial<NonNullable<CtView["managed"]>> | null, over: Parti
     uptime: 1,
     self: false,
     outageWarning: null,
-    managed: managed && {
+    job,
+    restore,
+    managed: what && {
       recipe: "compose",
       freeBytes: 5 * GiB,
       minFreeGib: 2,
       restoreMethod: "snapshot",
       quiesce: false,
-      restore: null,
-      job: null,
       updates: 0,
       images: [
         {
@@ -99,6 +105,12 @@ describe("CT status", () => {
     ["Update failed", ct({ restore, job: job("failed") })],
     ["Rollback failed", ct({ restore, job: job("rollback-failed", "rollback") })],
     ["Restore point open", ct({ restore })],
+    ["Shrinking disk", ct({ updates: 1, job: job("running", "shrink") })],
+    ["Shrink failed", ct({ restore, job: job("failed", "shrink") })],
+    // A CT that isn't in cts.conf has a job and a restore point after a shrink.
+    ["Shrinking disk", ct(null, { job: job("queued", "shrink") })],
+    ["Keep or roll back", ct(null, { restore, job: job("healthy", "shrink") })],
+    ["Not managed", ct(null, { job: job("healthy", "shrink") })],
   ])("%s", (text, view) => {
     expect(ctStatus(view).text).toBe(text);
   });
@@ -125,6 +137,63 @@ describe("CT status", () => {
     });
     expect(decision(ct({ restore, job: job("running") }))).toBeNull();
     expect(decision(ct({}))).toBeNull();
+  });
+});
+
+describe("shrink", () => {
+  const GIB = 1024 ** 3;
+  const plan: ShrinkPlan = {
+    size: 32 * GIB, used: 11 * GIB, minGib: 15, maxGib: 31, storage: "local-lvm",
+    archive: { storage: "local", free: 60 * GIB, need: 13 * GIB }, bindMounts: [], blocked: null,
+  };
+
+  test.each([
+    ["15", { gib: 15 }],
+    [" 31 ", { gib: 31 }],
+    ["14", { problem: "Too small. It needs at least 15 GiB." }],
+    ["32", { problem: "Too large. It can be at most 31 GiB." }],
+    ["", { problem: "Enter a whole number of GiB." }],
+    ["16.5", { problem: "Enter a whole number of GiB." }],
+    ["1e3", { problem: "Enter a whole number of GiB." }],
+    ["-16", { problem: "Enter a whole number of GiB." }],
+  ])("size %j", (text, result) => {
+    expect(checkSize(text, plan)).toEqual(result);
+  });
+
+  test("no size is right when the plan has none", () => {
+    for (const p of [{ ...plan, minGib: null }, { ...plan, maxGib: null }, { ...plan, minGib: 8, maxGib: 7 }]) {
+      expect(checkSize("8", p)).toEqual({ problem: "This disk can't get smaller." });
+    }
+  });
+
+  test("how full the new disk would be is rounded up", () => {
+    expect(fullAfter(plan, 15)).toBe(74);
+    expect(fullAfter({ ...plan, used: null }, 15)).toBeNull();
+  });
+
+  test("offered for every CT but Atlas's own, unless something else has to end first", () => {
+    expect(canOfferShrink(ct(null), true)).toBe(true);
+    expect(canOfferShrink(ct({}, { status: "stopped" }), true)).toBe(true);
+    for (const view of [ct({}, { self: true }), ct({}, { status: null }), ct({ restore }), ct({ job: job("running") })]) {
+      expect(canOfferShrink(view, true)).toBe(false);
+    }
+    expect(canOfferShrink(ct(null), false)).toBe(false); // no atlas-ctl
+  });
+
+  test("the decision afterwards is about the disk, not about an update", () => {
+    const after = (status: string, over: Partial<CtView> = {}) => decision(ct(null, { restore, job: job(status, "shrink"), ...over }));
+    expect(after("healthy")).toMatchObject({ text: "has a smaller disk and runs.", keepLabel: "Keep smaller disk", rollback: true });
+    expect(after("healthy", { status: "stopped" })!.text).toContain("Start it to see if it works");
+    expect(after("failed")).toMatchObject({ tone: "bad", text: "didn't come back cleanly on the smaller disk." });
+    expect(after("interrupted")!.text).toBe("had its shrink interrupted.");
+  });
+
+  test("an older Atlas has the job and the restore point in `managed`", () => {
+    const now = ct({ restore, job: job("healthy") });
+    const { job: j, restore: r, ...rest } = now;
+    expect(withJob({ ...rest, managed: { ...rest.managed!, ...{ job: j, restore: r } } })).toMatchObject({ job: j, restore: r });
+    expect(withJob({ ...rest, managed: null })).toMatchObject({ job: null, restore: null });
+    expect(withJob(now)).toEqual(now);
   });
 });
 
@@ -217,6 +286,29 @@ describe("job steps", () => {
     expect(states("update", "rollback-failed", ...lines)).toEqual([...failed, "failed"]);
   });
 
+  test("a shrink, and the steps it doesn't need", () => {
+    const upTo = ["shrink CT 204 to 16 GiB", "shutting down CT 204", "backing up CT 204 to /var/lib/vz/dump", "checking the backup"];
+    expect(states("shrink", "running", ...upTo)).toEqual(["done", "done", "done", "running", "waiting", "waiting", "waiting"]);
+    const all = [...upTo, "restoring CT 204 onto a disk of 16 GiB", "starting CT 204"];
+    expect(states("shrink", "healthy", ...all, "waiting up to 180s for containers")).toEqual(Array(7).fill("done"));
+    // Not in cts.conf: there's nothing to check the health of.
+    expect(states("shrink", "healthy", ...all)).toEqual([...Array(6).fill("done"), "skipped"]);
+    // It was off before, and stays off.
+    const off = all.filter((l) => !/^(shutting|starting)/.test(l));
+    expect(states("shrink", "healthy", ...off)).toEqual(["done", "skipped", "done", "done", "done", "skipped", "skipped"]);
+    // Before the log is loaded nothing is known to be skipped.
+    expect(states("shrink", "healthy")).toEqual(Array(7).fill("done"));
+  });
+
+  test("a shrink that fails before the old disk is deleted, and after", () => {
+    const upTo = ["shrink CT 204 to 16 GiB", "shutting down CT 204", "backing up CT 204 to /var/lib/vz/dump", "checking the backup"];
+    expect(states("shrink", "error", ...upTo, "starting CT 204 again")).toEqual(["done", "done", "done", "failed", "skipped", "skipped", "skipped"]);
+    const undone = [...upTo, "restoring CT 204 onto a disk of 16 GiB", "shrink failed: pct restore failed", "restoring CT 204 from /var/lib/vz/dump/x"];
+    const failed: StepState[] = ["done", "done", "done", "done", "failed", "skipped", "skipped"];
+    expect(states("shrink", "running", ...undone)).toEqual([...failed, "running"]);
+    expect(states("shrink", "rolled-back", ...undone)).toEqual([...failed, "done"]);
+  });
+
   test("nothing new, healthy, and rollback", () => {
     expect(states("update", "up-to-date", "CT 210 has bind mounts, so …", "pulling images")).toEqual([
       "done",
@@ -245,6 +337,13 @@ describe("job steps", () => {
       "rolling CT",
       "restoring CT",
       "removed restore point",
+      "shrink CT $id",
+      "shutting down CT $id",
+      "backing up CT $id",
+      "checking the backup",
+      "restoring CT $id onto",
+      "restoring CT $id from",
+      "starting CT $id\"",
     ]) {
       expect(script).toMatch(new RegExp(`say "[^"]*${text.replace("$", "\\$")}`));
     }

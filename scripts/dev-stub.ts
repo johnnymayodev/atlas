@@ -3,6 +3,8 @@
 // State is in memory. Updates, rollbacks and power actions play out in a few
 // seconds. CT 210's update fails its health check. CT 204, CT 206,
 // VM 303 and the storage are low on disk, and VM 302 has no guest agent.
+// CT 202 and CT 205 can be shrunk, CT 208 doesn't start after that, and the
+// rest is too small. `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
 // version. `ATLAS_STUB=bad-release` makes that update fail and roll back.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
@@ -10,7 +12,7 @@
 // larger host. Never part of the image.
 import { join } from "node:path";
 import { createApp } from "../server/src/app";
-import type { HistoryPoint, HistoryRange, Job, RestorePoint, TaskStatus, VmFilesystem } from "../server/src/api-types";
+import type { HistoryPoint, HistoryRange, Job, RestorePoint, ShrinkPlan, TaskStatus, VmFilesystem } from "../server/src/api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
 import { hashPassword } from "../server/src/auth";
 import { loadConfig } from "../server/src/config";
@@ -46,9 +48,15 @@ type Fake = {
   vzdump?: boolean;
   quiesce?: boolean;
   fails?: boolean;
+  /** Host folders in the CT. */
+  mounts?: string[];
+  /** Disk size before a shrink, for the rollback. */
+  oldDisk?: number;
   /** Atlas's own CT. The stub server stops while its containers are recreated. */
   self?: boolean;
   images: { name: string; image: string; id: string; previous?: string }[];
+  /** The running or last shrink. */
+  shrink?: { gib: number; wasOn: boolean };
   job: Job | null;
   restore: RestorePoint | null;
   jobStart: number;
@@ -69,7 +77,7 @@ const img = (name: string, image: string, outdated = false) => ({ name, image, i
 const cts = [
   ct(201, "proxy", { recipe: "script", use: [61, 512, 2, 8], images: [img("nginx", "nginx:stable", true)] }),
   ct(202, "nextcloud", {
-    recipe: "compose", vzdump: true, quiesce: true, cores: 4, cpu: 0.09, use: [2860, 6144, 19, 32],
+    recipe: "compose", vzdump: true, mounts: ["/mnt/files"], quiesce: true, cores: 4, cpu: 0.09, use: [2860, 6144, 11, 32],
     images: [
       img("nextcloud", "nextcloud:stable"),
       img("nextcloud_cron", "nextcloud:stable"),
@@ -79,7 +87,7 @@ const cts = [
   }),
   ct(203, "vaultwarden", { recipe: "compose", use: [210, 1024, 4.6, 8], images: [img("vaultwarden", "vaultwarden/server:latest", true)] }),
   ct(204, "dns", { cores: 2, cpu: 0.06, use: [2210, 4096, 18.7, 20] }),
-  ct(205, "jellyfin", { status: "stopped", cores: 4, use: [0, 4096, 0, 16] }),
+  ct(205, "jellyfin", { status: "stopped", cores: 4, use: [0, 4096, 5.2, 16] }),
   ct(206, "paperless", {
     recipe: "compose", quiesce: true, cores: 2, cpu: 0.31, use: [1320, 1536, 6.6, 8],
     images: [
@@ -90,7 +98,7 @@ const cts = [
     ],
   }),
   ct(207, "gitea", { recipe: "compose", use: [48, 512, 2.1, 8], images: [img("gitea", "gitea/gitea:1", true)] }),
-  ct(208, "grafana", { recipe: "script", use: [190, 1024, 5.9, 8], images: [img("grafana", "grafana/grafana:latest")] }),
+  ct(208, "grafana", { recipe: "script", use: [190, 1024, 5.9, 24], images: [img("grafana", "grafana/grafana:latest")] }),
   ct(209, "wiki", {
     recipe: "compose", use: [340, 512, 3.2, 8], images: [{ ...img("wiki", "ghcr.io/requarks/wiki:2"), previous: old("ghcr.io/requarks/wiki:2") }],
     restore: { kind: "snapshot", name: "atlas_20261221093000", created: sec() - 5700 },
@@ -140,12 +148,43 @@ const stamp = (ms: number) => {
   return `[${d.slice(0, 10)} ${d.slice(11, 19)}]`;
 };
 
+/** What a shrink could do, by the same rules as host/atlas-ctl. */
+function planOf(c: Fake): ShrinkPlan {
+  const used = Math.round(c.disk);
+  const minGib = Math.max(4, Math.ceil((used * 1.25) / GiB) + 1);
+  const maxGib = Math.ceil(c.maxdisk / GiB) - 1;
+  const gib = (n: number) => `${(n / GiB).toFixed(1).replace(".0", "")} GiB`;
+  return {
+    size: c.maxdisk, used, minGib, maxGib, storage: "local-lvm",
+    archive: { storage: "local", free: 61 * GiB, need: Math.round(used * 1.2) },
+    bindMounts: c.mounts ?? [],
+    blocked: c.restore
+      ? `CT ${c.id} has an open restore point: keep or roll back first`
+      : minGib > maxGib
+        ? `CT ${c.id} uses ${gib(used)} and needs a disk of at least ${minGib} GiB; it has ${gib(c.maxdisk)}`
+        : null,
+  };
+}
+
 /** The log lines per step, worded like host/atlas-ctl. */
 function script(c: Fake): string[][] {
   if (c.job?.kind === "rollback") {
+    const backup = c.restore?.kind === "vzdump";
     return [
-      [c.vzdump ? `restoring CT ${c.id} from ${c.restore?.name}` : `rolling CT ${c.id} back to snapshot ${c.restore?.name}`],
-      [`removed restore point ${c.vzdump ? "vzdump" : "snapshot"}`],
+      [backup ? `restoring CT ${c.id} from ${c.restore?.name}` : `rolling CT ${c.id} back to snapshot ${c.restore?.name}`],
+      [`removed restore point ${backup ? "vzdump" : "snapshot"}`],
+    ];
+  }
+  if (c.job?.kind === "shrink") {
+    const wasOn = c.shrink?.wasOn;
+    return [
+      [`shrink CT ${c.id} to ${c.shrink?.gib} GiB`],
+      ...(wasOn ? [[`shutting down CT ${c.id}`]] : []),
+      [`backing up CT ${c.id} to /var/lib/vz/dump`, `>INFO: starting new backup job: vzdump ${c.id} --mode stop --compress zstd`, `>INFO: Finished Backup of VM ${c.id}`],
+      ["checking the backup"],
+      [`restoring CT ${c.id} onto a disk of ${c.shrink?.gib} GiB`, ">extracting archive '/var/lib/vz/dump/vzdump-lxc.tar.zst'", ...(c.mounts ? ["adding the bind mounts again"] : [])],
+      ...(wasOn ? [[`starting CT ${c.id}`]] : []),
+      ...(wasOn && c.recipe && c.id !== 208 ? [["waiting up to 180s for containers to be healthy"]] : []),
     ];
   }
   const names = c.images.map((i) => i.name).join(" ");
@@ -184,11 +223,20 @@ function startJob(c: Fake, kind: Job["kind"], finish: () => [status: string, mes
   return { ct: c.id, job: kind, unit: `atlas-${kind}-${c.id}` };
 }
 
+const refuseOldCtl = () => {
+  if (process.env.ATLAS_STUB === "old-ctl") {
+    throw new AtlasCtlError("The atlas-ctl on the Proxmox host is too old to shrink disks. Run Atlas's setup command there again to update it.", "outdated");
+  }
+};
+
 const atlasCtl: AtlasCtl = {
   inventory: async () => {
     await Bun.sleep(1200);
     const managed = cts.filter((c) => c.recipe);
     return {
+      others: cts
+        .filter((c) => !c.recipe && c.restore)
+        .map((c) => ({ type: "other" as const, ct: c.id, state: c.status, restore: c.restore })),
       cts: managed.map((c): CtLine => ({
         type: "ct", ct: c.id, recipe: c.recipe!, state: c.status,
         free_bytes: c.status === "running" ? Math.round(free(c)) : null,
@@ -222,12 +270,48 @@ const atlasCtl: AtlasCtl = {
         : ["healthy", "keep or roll back"];
     });
   },
+  shrinkPlan: async (id) => {
+    await Bun.sleep(900);
+    refuseOldCtl();
+    const c = find(id);
+    if (active(c)) throw new AtlasCtlError(`a job is already running for CT ${id}`, "refused");
+    return planOf(c);
+  },
+  shrink: async (id, gib) => {
+    refuseOldCtl();
+    const c = find(id);
+    const plan = planOf(c);
+    if (active(c)) throw new AtlasCtlError(`a job is already running for CT ${id}`, "refused");
+    if (plan.blocked) throw new AtlasCtlError(plan.blocked, "refused");
+    if (gib < plan.minGib! || gib > plan.maxGib!) {
+      throw new AtlasCtlError(`the new size has to be from ${plan.minGib} to ${plan.maxGib} GiB`, "refused");
+    }
+    c.shrink = { gib, wasOn: c.status === "running" };
+    c.status = "stopped";
+    return startJob(c, "shrink", () => {
+      const from = c.maxdisk / GiB;
+      c.oldDisk = c.maxdisk;
+      c.maxdisk = gib * GiB;
+      c.restore = { kind: "vzdump", name: `/var/lib/vz/dump/vzdump-lxc-${id}-2026_12_21-10_00_00.tar.zst`, created: sec() };
+      if (id === 208) return ["failed", `CT ${id} didn't start; restore point kept`];
+      if (!c.shrink!.wasOn) return ["healthy", `${from} GiB to ${gib} GiB, still stopped; keep or roll back`];
+      c.status = "running";
+      c.bootedAt = Date.now();
+      return ["healthy", `${from} GiB to ${gib} GiB; keep or roll back`];
+    });
+  },
   rollback: async (id) => {
     const c = find(id);
     if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");
     if (c.self) restartDuring(0, 1, OLD_VERSION);
     return startJob(c, "rollback", () => {
-      for (const i of c.images) i.id = i.previous ?? i.id;
+      if (c.oldDisk) {
+        c.maxdisk = c.oldDisk;
+        if (c.shrink?.wasOn) c.status = "running";
+      } else {
+        for (const i of c.images) i.id = i.previous ?? i.id;
+      }
+      c.oldDisk = undefined;
       c.restore = null;
       c.job!.resolution = "rolled-back";
       return ["rolled-back", ""];
@@ -239,6 +323,7 @@ const atlasCtl: AtlasCtl = {
     const c = find(id);
     if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");
     c.restore = null;
+    c.oldDisk = undefined;
     if (c.job) c.job.resolution ??= "kept";
   },
 };

@@ -6,12 +6,18 @@
 #
 #   inventory          one JSON line per allowlisted CT and per container
 #   update <id>        preflight, then start a detached update job
+#   shrink-plan <id>   JSON: how small the CT's root disk can get, or why it can't
+#   shrink <id> <gib>  the same checks, then start a detached job that moves the
+#                      CT onto a root disk of <gib> GiB
 #   status <id>        JSON: last job and open restore point
 #   log <id>           the last job's log (secrets redacted)
 #   rollback <id>      start a detached job that restores the restore point
-#   finalize <id>      keep the update: delete the restore point
+#   finalize <id>      keep the change: delete the restore point
 #
-# <id> must be a [section] in /etc/atlas/cts.conf. Nothing else is accepted.
+# update only takes a CT with a [section] in /etc/atlas/cts.conf. shrink takes
+# any CT on this host without auto_rollback = yes, which is the mark of Atlas's
+# own CT. rollback and finalize take any CT that atlas-ctl itself has an open
+# restore point of. Nothing else is accepted.
 # See docs/update-flow.md and docs/security.md in the Atlas repo.
 #
 # Written for bash 3.2+, so the test suite also runs on macOS.
@@ -22,20 +28,26 @@ set -f
 export LC_ALL=C
 umask 077
 
-readonly PUBLIC_VERBS='inventory|update|status|log|rollback|finalize'
-readonly SSH_CMD_RE="^(${PUBLIC_VERBS})( [1-9][0-9]{0,8})?$"
+readonly PUBLIC_VERBS='inventory|update|shrink-plan|status|log|rollback|finalize'
+readonly GIB_RE='[1-9][0-9]{0,3}'
+readonly SSH_CMD_RE="^((${PUBLIC_VERBS})( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} ${GIB_RE})$"
 readonly SNAP_PREFIX=atlas_
 readonly LOG_KEEP_DAYS=30
 readonly QUEUED_GRACE_SECS=60
 # CTs the inventory reads at the same time. Each one starts pct, which is mostly
 # CPU work, so this stays low enough for a small host.
 readonly INV_JOBS=4
+readonly SHUTDOWN_SECS=180
+readonly GIB_KB=1048576
+# A shrunk root disk never gets smaller than this.
+readonly SHRINK_FLOOR_GIB=4
 
 # Path overrides exist for the test suite. They are ignored over SSH (sshd only
 # passes LANG/LC_* through anyway) and systemd-run jobs never inherit them.
 if [[ -n ${SSH_CONNECTION:-} ]]; then
   unset ATLAS_CTL_CONF ATLAS_CTL_STATE_DIR ATLAS_CTL_LOG_DIR ATLAS_CTL_LOCK_DIR \
-    ATLAS_CTL_DUMP_DIR ATLAS_CTL_LXC_DIR ATLAS_CTL_HEALTH_INTERVAL
+    ATLAS_CTL_DUMP_DIR ATLAS_CTL_LXC_DIR ATLAS_CTL_HEALTH_INTERVAL \
+    ATLAS_CTL_VZDUMP_CONF ATLAS_CTL_VZDUMP_LOCK
 fi
 CONF=${ATLAS_CTL_CONF:-/etc/atlas/cts.conf}
 STATE_DIR=${ATLAS_CTL_STATE_DIR:-/var/lib/atlas-ctl}
@@ -47,6 +59,8 @@ LXC_DIR=${ATLAS_CTL_LXC_DIR:-/etc/pve/lxc}
 DUMP_STORAGE=local
 DUMP_DIR=${ATLAS_CTL_DUMP_DIR:-/var/lib/vz/dump}
 HEALTH_INTERVAL=${ATLAS_CTL_HEALTH_INTERVAL:-5}
+VZDUMP_CONF=${ATLAS_CTL_VZDUMP_CONF:-/etc/vzdump.conf}
+VZDUMP_LOCK=${ATLAS_CTL_VZDUMP_LOCK:-/run/vzdump.lock}
 
 SELF="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")"
 
@@ -76,7 +90,7 @@ die() {
 }
 
 usage() {
-  die 2 "usage: inventory | update <id> | status <id> | log <id> | rollback <id> | finalize <id>"
+  die 2 "usage: inventory | update <id> | shrink-plan <id> | shrink <id> <gib> | status <id> | log <id> | rollback <id> | finalize <id>"
 }
 
 say() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -109,6 +123,11 @@ json_str() {
 
 json_num() {
   if [[ ${1:-} =~ ^[0-9]+$ ]]; then printf '%s' "$1"; else printf 'null'; fi
+}
+
+# KiB as bytes
+json_kb() {
+  if [[ ${1:-} =~ ^[0-9]+$ ]]; then printf '%s' "$(($1 * 1024))"; else printf 'null'; fi
 }
 
 json_str_or_null() {
@@ -256,10 +275,11 @@ cfg() {
   printf '%s' "${!name:-${3:-}}"
 }
 
-check_id() {
-  [[ $1 =~ ^[1-9][0-9]{0,8}$ ]] || die 2 "bad CT id"
-  in_list "$1" ${CT_IDS[@]+"${CT_IDS[@]}"} || die 2 "CT $1 is not in $CONF"
-}
+valid_id() { [[ $1 =~ ^[1-9][0-9]{0,8}$ ]] || die 2 "bad CT id"; }
+
+listed() { in_list "$1" ${CT_IDS[@]+"${CT_IDS[@]}"}; }
+
+check_listed() { listed "$1" || die 2 "CT $1 is not in $CONF"; }
 
 # ---------------------------------------------------------------- state
 
@@ -305,6 +325,9 @@ finish() {
 }
 
 RP_KIND="" RP_REF="" RP_CREATED="" RP_STORAGE=""
+# How the CT was when the restore point was made: unprivileged (0 or 1), and
+# whether it ran (yes or no). Both are empty in records of an older atlas-ctl.
+RP_UNPRIV="" RP_RUNNING=""
 
 archive_ok() {
   [[ $2 == "$DUMP_DIR/vzdump-lxc-$1-"*.tar.zst && $2 != *..* && $2 != *[[:space:]]* ]]
@@ -318,6 +341,9 @@ load_rp() {
   RP_REF=$(kvg "$f" ref)
   RP_CREATED=$(kvg "$f" created)
   RP_STORAGE=$(kvg "$f" storage)
+  RP_UNPRIV=$(kvg "$f" unprivileged)
+  RP_RUNNING=$(kvg "$f" running)
+  [[ $RP_UNPRIV =~ ^[01]?$ ]] || die 3 "bad restore record $f"
   case $RP_KIND in
     snapshot) [[ $RP_REF =~ ^${SNAP_PREFIX}[0-9]+$ ]] || die 3 "bad restore record $f" ;;
     vzdump)
@@ -330,7 +356,7 @@ load_rp() {
 save_rp() {
   mkdir -p -- "$STATE_DIR"
   kv_write "$(restore_file "$1")" kind "$RP_KIND" ref "$RP_REF" created "$RP_CREATED" \
-    storage "$RP_STORAGE"
+    storage "$RP_STORAGE" unprivileged "$RP_UNPRIV" running "$RP_RUNNING"
 }
 
 prune_logs() {
@@ -346,6 +372,11 @@ ct() {
   shift
   pct exec "$id" -- "$@" </dev/null
 }
+
+# Proxmox commands that make files. They count on the usual umask: with 077, the
+# root user of an unprivileged CT, who isn't root on the host, can't get into
+# the folders they make, and then a backup or a restore fails.
+pve() { (umask 022 && "$@" </dev/null); }
 
 ct_state() {
   local out
@@ -377,6 +408,81 @@ rootfs_storage() {
   s=$(pct config "$1" </dev/null | awk '/^\[/ { exit } /^rootfs: / { sub(/:.*/, "", $2); print $2; exit }')
   [[ $s =~ $RE_STORAGE ]] || return 1
   printf '%s' "$s"
+}
+
+ct_exists() { pct config "$1" </dev/null >/dev/null 2>&1; }
+
+# <n>G and the like, as pct writes sizes, in KiB.
+size_kb() {
+  if [[ $1 =~ ^([0-9]{1,9})([KMGT])$ ]]; then
+    case ${BASH_REMATCH[2]} in
+      K) printf '%s' "$((BASH_REMATCH[1]))" ;;
+      M) printf '%s' "$((BASH_REMATCH[1] * 1024))" ;;
+      G) printf '%s' "$((BASH_REMATCH[1] * GIB_KB))" ;;
+      T) printf '%s' "$((BASH_REMATCH[1] * GIB_KB * 1024))" ;;
+    esac
+  elif [[ $1 =~ ^[0-9]{1,18}$ ]]; then
+    printf '%s' "$(($1 / 1024))"
+  else
+    return 1
+  fi
+}
+
+# What a restore onto another root disk has to bring back, from `pct config`.
+C_TEXT="" C_UNPRIV=0 C_BINDS=() C_DEVS=()
+# The root disk: its volume, the storage that is on, its other options, its size.
+C_VOLUME="" C_STORAGE="" C_OPTS="" C_KB=""
+# What in the config rules such a restore out, if anything.
+C_NOTE=""
+
+read_ct_conf() {
+  local id=$1 line key val root="" part parts=()
+  C_TEXT="" C_UNPRIV=0 C_BINDS=() C_DEVS=() C_VOLUME="" C_STORAGE="" C_OPTS="" C_KB="" C_NOTE=""
+  C_TEXT=$(pct config "$id" </dev/null 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    if [[ $line == '['* ]]; then break; fi
+    [[ $line =~ ^([a-z]+[0-9]*):\ (.*)$ ]] || continue
+    key=${BASH_REMATCH[1]}
+    val=${BASH_REMATCH[2]}
+    case $key in
+      rootfs) root=$val ;;
+      unprivileged) if [[ $val == 1 ]]; then C_UNPRIV=1; fi ;;
+      dev[0-9]*) C_DEVS+=("$key=$val") ;;
+      mp[0-9]*)
+        if [[ $val == /* ]]; then
+          C_BINDS+=("$key=$val")
+        else
+          C_NOTE="CT $id has a second disk ($key), and shrinking would delete it"
+        fi
+        ;;
+      unused[0-9]*) C_NOTE="CT $id has an unused disk ($key), and shrinking would delete it" ;;
+      lock) C_NOTE="CT $id is locked in Proxmox ($val)" ;;
+      protection) if [[ $val == 1 ]]; then C_NOTE="CT $id is protected in Proxmox"; fi ;;
+      template) if [[ $val == 1 ]]; then C_NOTE="CT $id is a template"; fi ;;
+    esac
+  done <<<"$C_TEXT"
+
+  IFS=, read -r -a parts <<<"${root#volume=}"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    if [[ -z $C_VOLUME ]]; then
+      C_VOLUME=$part
+    elif [[ $part == size=* ]]; then
+      C_KB=$(size_kb "${part#size=}") || C_KB=""
+    else
+      C_OPTS="$C_OPTS,$part"
+    fi
+  done
+  C_STORAGE=${C_VOLUME%%:*}
+  if [[ $C_VOLUME != *:* || ! $C_STORAGE =~ $RE_STORAGE || ! $C_KB =~ ^[1-9][0-9]*$ ]]; then
+    C_NOTE="cannot tell the size and storage of CT $id's root disk"
+  fi
+}
+
+# Disks that `pct restore` deletes and a vzdump doesn't have, or has nothing of.
+lost_disks() {
+  { pct config "$1" </dev/null 2>/dev/null || true; } | awk '
+    /^\[/ { exit }
+    /^unused[0-9]+: / || (/^mp[0-9]+: [^\/]/ && !/,backup=1(,|$)/) { sub(/:$/, "", $1); print $1 }' | tr '\n' ' '
 }
 
 compose() {
@@ -560,34 +666,63 @@ list_dumps() {
   set -f
 }
 
+NEW_DUMP=""
+
+# new_dump <id> <vzdump options>: NEW_DUMP is the archive it made.
+new_dump() {
+  local id=$1 before after f
+  shift
+  NEW_DUMP=""
+  before=$(list_dumps "$id")
+  pve vzdump "$id" "$@" || return 1
+  after=$(list_dumps "$id")
+  while IFS= read -r f; do
+    [[ -n $f ]] || continue
+    if ! printf '%s\n' "$before" | grep -Fxq -- "$f"; then
+      if [[ -n $NEW_DUMP ]]; then
+        say "more than one new archive in $DUMP_DIR"
+        return 1
+      fi
+      NEW_DUMP=$f
+    fi
+  done <<<"$after"
+  if [[ -z $NEW_DUMP ]] || ! archive_ok "$id" "$NEW_DUMP"; then
+    say "vzdump finished but no new archive was found in $DUMP_DIR"
+    return 1
+  fi
+  # It holds every file of the CT, so only root may read it.
+  chmod 600 -- "$NEW_DUMP" || say "warning: could not make the archive readable by root only"
+}
+
+# Every restore point, with the config read_ct_conf just read.
+record_restore_point() {
+  RP_CREATED=$(date +%s)
+  RP_UNPRIV=$C_UNPRIV
+  save_rp "$1"
+  say "restore point: $RP_KIND $RP_REF"
+}
+
 take_restore_point() {
-  local id=$1 ts=$2 before after f new=""
+  local id=$1 ts=$2 lost
+  read_ct_conf "$id" || {
+    say "cannot read the config of CT $id"
+    return 1
+  }
+  RP_RUNNING=yes
   if has_bind_mount "$id"; then
     RP_STORAGE=$(rootfs_storage "$id") || {
       say "cannot tell which storage CT $id is on"
       return 1
     }
     say "CT $id has bind mounts, so the restore point is a vzdump to $DUMP_STORAGE"
-    before=$(list_dumps "$id")
-    vzdump "$id" --mode snapshot --storage "$DUMP_STORAGE" --compress zstd \
-      --notes-template "atlas pre-update" </dev/null || return 1
-    after=$(list_dumps "$id")
-    while IFS= read -r f; do
-      [[ -n $f ]] || continue
-      if ! printf '%s\n' "$before" | grep -Fxq -- "$f"; then
-        if [[ -n $new ]]; then
-          say "more than one new archive in $DUMP_DIR"
-          return 1
-        fi
-        new=$f
-      fi
-    done <<<"$after"
-    if [[ -z $new ]] || ! archive_ok "$id" "$new"; then
-      say "vzdump finished but no new archive was found in $DUMP_DIR"
-      return 1
+    lost=$(lost_disks "$id")
+    if [[ -n $lost ]]; then
+      say "warning: ${lost% } won't be in it, so Atlas can't roll this update back"
     fi
+    new_dump "$id" --mode snapshot --storage "$DUMP_STORAGE" --compress zstd \
+      --notes-template "atlas pre-update" || return 1
     RP_KIND=vzdump
-    RP_REF=$new
+    RP_REF=$NEW_DUMP
   else
     RP_REF="${SNAP_PREFIX}${ts}"
     RP_STORAGE=""
@@ -595,9 +730,7 @@ take_restore_point() {
     pct snapshot "$id" "$RP_REF" --description "atlas pre-update" </dev/null || return 1
     RP_KIND=snapshot
   fi
-  RP_CREATED=$(date +%s)
-  save_rp "$id"
-  say "restore point: $RP_KIND $RP_REF"
+  record_restore_point "$id"
 }
 
 remove_archive() {
@@ -623,8 +756,10 @@ drop_restore_point() {
 # ---------------------------------------------------------------- jobs
 
 QUIESCED=0
-# Why an update rolls itself back, with "; " at the end. Empty in a rollback job.
-UPDATE_WHY=""
+# A shrink turned the CT off, and nothing of it was deleted yet.
+CT_DOWN=0
+# Why a job rolls itself back, with "; " at the end. Empty in a rollback job.
+JOB_WHY=""
 
 # The update broke something. Atlas's own CT can't wait for someone to press
 # Roll back, because the button is in the app that didn't come up.
@@ -635,7 +770,7 @@ update_failed() {
     return 0
   fi
   say "update failed: $why"
-  UPDATE_WHY="$why; "
+  JOB_WHY="$why; "
   job_rollback "$id"
 }
 
@@ -720,8 +855,18 @@ job_update() {
   finish healthy "keep or roll back"
 }
 
+# Why a vzdump restore point can't be restored now. Empty when it can.
+rollback_blocked() {
+  local lost
+  [[ $RP_KIND == vzdump ]] || return 0
+  lost=$(lost_disks "$1")
+  if [[ -n $lost ]]; then
+    printf '%s' "CT $1 has disks that the backup doesn't (${lost% }), and a rollback would delete them"
+  fi
+}
+
 job_rollback() {
-  local id=$1
+  local id=$1 blocked args=()
   if ! load_rp "$id"; then
     finish rollback-failed "no restore point"
     return 0
@@ -730,31 +875,393 @@ job_rollback() {
     snapshot)
       say "rolling CT $id back to snapshot $RP_REF"
       if ! pct rollback "$id" "$RP_REF" --start 1 </dev/null; then
-        finish rollback-failed "${UPDATE_WHY}pct rollback failed; restore point kept"
+        finish rollback-failed "${JOB_WHY}pct rollback failed; restore point kept"
         return 0
       fi
       ;;
     vzdump)
+      blocked=$(rollback_blocked "$id")
+      if [[ -n $blocked ]]; then
+        finish rollback-failed "${JOB_WHY}$blocked; restore point kept"
+        return 0
+      fi
       say "restoring CT $id from $RP_REF"
-      if [[ $(ct_state "$id") != stopped ]]; then
+      # A restore that failed halfway leaves no CT to stop.
+      if ct_exists "$id" && [[ $(ct_state "$id") != stopped ]]; then
         if ! pct stop "$id" </dev/null; then
-          finish rollback-failed "${UPDATE_WHY}pct stop failed; restore point kept"
+          finish rollback-failed "${JOB_WHY}pct stop failed; restore point kept"
           return 0
         fi
       fi
-      if ! pct restore "$id" "$RP_REF" --force 1 --storage "$RP_STORAGE" </dev/null; then
-        finish rollback-failed "${UPDATE_WHY}pct restore failed; CT left stopped, archive kept"
+      # What a restore leaves when the host goes down halfway: a locked config
+      # without a root disk.
+      if ct_exists "$id" && ! rootfs_storage "$id" >/dev/null; then
+        pct unlock "$id" </dev/null || true
+      fi
+      # With only a storage given, Proxmox takes the disk size, bind mounts and
+      # devices from the archive.
+      args=(--force 1 --storage "$RP_STORAGE")
+      if [[ -n $RP_UNPRIV ]]; then args+=(--unprivileged "$RP_UNPRIV"); fi
+      if ! pve pct restore "$id" "$RP_REF" "${args[@]}"; then
+        finish rollback-failed "${JOB_WHY}pct restore failed; CT left stopped, archive kept"
         return 0
       fi
-      pct start "$id" </dev/null || say "warning: pct start failed"
+      if [[ $RP_RUNNING != no ]]; then
+        pve pct start "$id" || say "warning: pct start failed"
+      fi
       ;;
   esac
   J_RES=rolled-back
   if ! drop_restore_point "$id"; then
-    finish rolled-back "${UPDATE_WHY}rolled back, but the restore point could not be deleted; finalize to retry"
+    finish rolled-back "${JOB_WHY}rolled back, but the restore point could not be deleted; finalize to retry"
     return 0
   fi
-  finish rolled-back "${UPDATE_WHY%; }"
+  finish rolled-back "${JOB_WHY%; }"
+}
+
+# ---------------------------------------------------------------- shrink
+
+# Proxmox can't make a CT's root disk smaller. A backup can be restored onto a
+# smaller one, though. Sizes are in KiB unless the name says otherwise.
+
+# The reason a CT can't be shrunk, or not to this size.
+S_NOTE=""
+S_STATE="" S_USED="" S_INODES="" S_MIN_GIB="" S_MAX_GIB=""
+S_DUMP_FREE="" S_DUMP_NEED="" S_TYPE="" S_FREE=""
+# The root disk's volume before the restore.
+S_OLD_VOLUME=""
+
+# Keeps the first reason and goes on, so a plan still shows the numbers.
+s_block() { if [[ -z $S_NOTE ]]; then S_NOTE=$1; fi; }
+
+gib_text() {
+  awk -v kb="$1" 'BEGIN {
+    g = kb / 1048576
+    if (g == int(g)) printf "%d GiB", g; else printf "%.1f GiB", g
+  }'
+}
+
+ceil_div() { printf '%s' "$((($1 + $2 - 1) / $2))"; }
+
+# How much is on the root disk. Only a running CT can say how many files.
+read_used() {
+  local id=$1
+  S_USED="" S_INODES=""
+  if [[ $S_STATE == running ]]; then
+    S_USED=$(ct "$id" df -Pk / 2>/dev/null | awk 'NR == 2 && $3 ~ /^[0-9]+$/ { print $3 }') || true
+    S_INODES=$(ct "$id" df -Pi / 2>/dev/null | awk 'NR == 2 && $3 ~ /^[0-9]+$/ { print $3 }') || true
+  elif [[ $S_STATE == stopped ]]; then
+    # Mounts the disk for a moment. Prints one decimal, so round up.
+    S_USED=$(pct df "$id" </dev/null 2>/dev/null | awk '
+      $1 == "rootfs" && $4 ~ /^[0-9.]+[KMGT]?$/ {
+        n = $4 + 0.1
+        u = substr($4, length($4))
+        if (u == "M") n *= 1024
+        else if (u == "G") n *= 1048576
+        else if (u == "T") n *= 1073741824
+        else if (u != "K") n = 1
+        printf "%d", n + 1
+      }') || true
+  fi
+}
+
+# The root disk's storage: its type, and what is free on it.
+read_storage() {
+  local active=""
+  S_TYPE="" S_FREE=""
+  read -r S_TYPE active S_FREE < <(pvesm status --storage "$C_STORAGE" </dev/null 2>/dev/null |
+    awk -v s="$C_STORAGE" '$1 == s { print $2, $3, $6 }') || true
+  [[ $active == active && $S_FREE =~ ^[0-9]+$ ]]
+}
+
+# ext4 gets one inode per 16 KiB, so many small files need a larger disk.
+inodes_gib() {
+  if [[ -z $S_INODES || $S_TYPE == zfspool || $S_TYPE == btrfs ]]; then
+    printf 0
+  else
+    ceil_div $((S_INODES * 125)) $((65536 * 100))
+  fi
+}
+
+# Everything that has to be known, or ruled out, before a shrink. Changes
+# nothing. Returns 1 with the reason in S_NOTE.
+shrink_check() {
+  local id=$1 snaps need
+  S_NOTE="" S_MIN_GIB="" S_MAX_GIB="" S_DUMP_FREE="" S_DUMP_NEED=""
+  S_STATE=$(ct_state "$id")
+  if ! read_ct_conf "$id"; then
+    S_NOTE="cannot read the config of CT $id"
+    return 1
+  fi
+  if [[ -f $(restore_file "$id") ]]; then
+    s_block "CT $id has an open restore point: keep or roll back first"
+  fi
+  # Atlas checks this too, and knows its own CT for certain. This is the sign
+  # of it in cts.conf.
+  if [[ $(cfg "$id" auto_rollback no) == yes ]]; then
+    s_block "CT $id has auto_rollback = yes, which is for Atlas's own CT, and Atlas can't shrink that"
+  fi
+  if [[ $S_STATE != running && $S_STATE != stopped ]]; then s_block "CT $id is $S_STATE"; fi
+  if [[ -n $C_NOTE ]]; then s_block "$C_NOTE"; fi
+  if [[ $(pct config "$id" --current 1 </dev/null 2>/dev/null) != "$C_TEXT" ]]; then
+    s_block "CT $id has config changes that wait for a restart: restart it first"
+  fi
+  if ! snaps=$(pct listsnapshot "$id" </dev/null 2>/dev/null); then
+    s_block "cannot list the snapshots of CT $id"
+  elif printf '%s\n' "$snaps" | awk '$1 == "`->" && $2 != "current" { found = 1 } END { exit !found }'; then
+    s_block "CT $id has snapshots, and shrinking would delete them: delete them first"
+  fi
+  if [[ -r $VZDUMP_CONF ]] && grep -Eq '^[[:space:]]*exclude-path:' "$VZDUMP_CONF"; then
+    s_block "$VZDUMP_CONF has exclude-path, so a backup would miss files"
+  fi
+  if [[ -e $VZDUMP_LOCK ]] && ! flock -n "$VZDUMP_LOCK" true; then
+    s_block "a backup is running on this host: try again when it's done"
+  fi
+
+  read_used "$id"
+  if [[ -z $S_USED ]]; then s_block "cannot read how full CT $id is"; fi
+  if [[ -n $C_STORAGE ]] && ! read_storage; then
+    s_block "cannot read how much is free on storage $C_STORAGE"
+  fi
+  S_DUMP_FREE=$(df -Pk -- "$DUMP_DIR" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }') || true
+  if [[ -z $S_DUMP_FREE ]]; then s_block "cannot read how much is free in $DUMP_DIR"; fi
+  if [[ -z $S_USED || -z $C_KB ]]; then return 1; fi
+
+  # A quarter more than what's in use, and 1 GiB for the filesystem itself.
+  S_MIN_GIB=$(($(ceil_div $((S_USED * 125)) $((GIB_KB * 100))) + 1))
+  need=$(inodes_gib)
+  if ((S_MIN_GIB < need)); then S_MIN_GIB=$need; fi
+  if ((S_MIN_GIB < SHRINK_FLOOR_GIB)); then S_MIN_GIB=$SHRINK_FLOOR_GIB; fi
+  S_MAX_GIB=$(((C_KB - 1) / GIB_KB))
+  if ((S_MIN_GIB > S_MAX_GIB)); then
+    s_block "CT $id uses $(gib_text "$S_USED") and needs a disk of at least $S_MIN_GIB GiB; it has $(gib_text "$C_KB")"
+  fi
+
+  S_DUMP_NEED=$((S_USED * 12 / 10))
+  if [[ -n $S_DUMP_FREE ]] && ((S_DUMP_FREE < S_DUMP_NEED)); then
+    s_block "the backup can need $(gib_text "$S_DUMP_NEED"), and $DUMP_STORAGE has $(gib_text "$S_DUMP_FREE") free"
+  fi
+  if [[ -n $S_FREE ]]; then
+    # Plain LVM reserves the whole new disk while the old one is still there.
+    if [[ $S_TYPE == lvm ]] && ((S_MAX_GIB > S_FREE / GIB_KB)); then
+      S_MAX_GIB=$((S_FREE / GIB_KB))
+      if ((S_MAX_GIB < S_MIN_GIB)); then
+        s_block "the new disk needs $S_MIN_GIB GiB next to the old one, and $C_STORAGE has $(gib_text "$S_FREE") free"
+      fi
+    fi
+    storage_has_room "$S_MIN_GIB" || s_block "$C_STORAGE has only $(gib_text "$S_FREE") free"
+  fi
+  [[ -z $S_NOTE ]]
+}
+
+# Proxmox makes the new disk before it deletes the old one, and unpacks after
+# that. Other storage types than plain LVM only take what is written.
+storage_has_room() {
+  if [[ $S_TYPE == lvm ]]; then
+    ((S_FREE >= $1 * GIB_KB))
+  else
+    ((S_FREE >= GIB_KB))
+  fi
+}
+
+size_ok() {
+  (($1 >= S_MIN_GIB && $1 <= S_MAX_GIB)) && return 0
+  S_NOTE="the new size has to be from $S_MIN_GIB to $S_MAX_GIB GiB"
+  return 1
+}
+
+shut_down() {
+  local id=$1 deadline
+  deadline=$(($(date +%s) + SHUTDOWN_SECS))
+  pct shutdown "$id" --timeout "$SHUTDOWN_SECS" </dev/null || return 1
+  # With HA, Proxmox only takes the request.
+  while [[ $(ct_state "$id") != stopped ]]; do
+    if (($(date +%s) >= deadline)); then return 1; fi
+    sleep "$HEALTH_INTERVAL"
+  done
+}
+
+start_up() {
+  local id=$1 deadline
+  deadline=$(($(date +%s) + 60))
+  pve pct start "$id" || return 1
+  while [[ $(ct_state "$id") != running ]]; do
+    if (($(date +%s) >= deadline)); then return 1; fi
+    sleep "$HEALTH_INTERVAL"
+  done
+}
+
+# Stopped before anything was deleted: turn the CT on again if it was on.
+shrink_stopped() {
+  local id=$1 why="$2; the disk wasn't changed"
+  if [[ $RP_RUNNING == yes && $(ct_state "$id") != running ]]; then
+    say "starting CT $id again"
+    start_up "$id" || why="$why, but CT $id didn't start again"
+  fi
+  CT_DOWN=0
+  finish error "$why"
+}
+
+# `pct restore` failed, or brought back something else. It deletes the old disk
+# before it unpacks the backup, so look if that is still there.
+shrink_failed() {
+  local id=$1 why=$2
+  if read_ct_conf "$id" && [[ $C_VOLUME == "$S_OLD_VOLUME" ]]; then
+    drop_restore_point "$id" || say "warning: could not delete the backup"
+    shrink_stopped "$id" "$why"
+    return 0
+  fi
+  say "shrink failed: $why"
+  JOB_WHY="$why; "
+  job_rollback "$id"
+}
+
+sorted_opts() { printf '%s\n' "${1//,/$'\n'}" | sort; }
+
+# same_conf <id> <old config> <old unprivileged> <gib>: what decides who can
+# reach what has to be as it was. Anything else that changed is only logged.
+same_conf() {
+  local id=$1 old=$2 unpriv=$3 gib=$4 line key now
+  if ! read_ct_conf "$id"; then
+    S_NOTE="cannot read the new config"
+    return 1
+  fi
+  if [[ $C_UNPRIV != "$unpriv" ]]; then
+    S_NOTE="the new config has unprivileged = $C_UNPRIV instead of $unpriv"
+    return 1
+  fi
+  if [[ $C_KB != $((gib * GIB_KB)) ]]; then
+    S_NOTE="the new root disk isn't $gib GiB"
+    return 1
+  fi
+  while IFS= read -r line; do
+    key=${line%%:*}
+    if [[ $key == rootfs || $'\n'$C_TEXT$'\n' == *$'\n'"$line"$'\n'* ]]; then continue; fi
+    case $key in
+      mp[0-9]* | dev[0-9]*)
+        now=$(printf '%s\n' "$C_TEXT" | awk -v k="$key:" '$1 == k { sub(/^[^ ]* /, ""); print }')
+        # Proxmox may write the options in another order.
+        if [[ $(sorted_opts "$now") == "$(sorted_opts "${line#*: }")" ]]; then continue; fi
+        ;;
+      features | lxc.*) ;;
+      *)
+        say "warning: $key isn't the same in the new config"
+        continue
+        ;;
+    esac
+    S_NOTE="$key is missing or different in the new config"
+    return 1
+  done <<<"$old"
+}
+
+# The last look before the old disk is deleted.
+shrink_backup_ok() {
+  local id=$1 gib=$2 need
+  if ! zstd -q -t -- "$NEW_DUMP" </dev/null; then
+    S_NOTE="the backup is damaged"
+    return 1
+  fi
+  if [[ -z $S_INODES ]]; then
+    S_INODES=$(zstd -q -d -c -- "$NEW_DUMP" | tar -tf - 2>/dev/null | wc -l | tr -d ' ') || {
+      S_NOTE="cannot list the files in the backup"
+      return 1
+    }
+    need=$(inodes_gib)
+    if ((gib < need)); then
+      S_NOTE="CT $id has $S_INODES files, which need a disk of at least $need GiB"
+      return 1
+    fi
+  fi
+  if [[ $(pct config "$id" </dev/null 2>/dev/null) != "$C_TEXT" ]]; then
+    S_NOTE="the config of CT $id changed during the backup"
+    return 1
+  fi
+  if ! read_storage || ! storage_has_room "$gib"; then
+    S_NOTE="$C_STORAGE no longer has enough space"
+    return 1
+  fi
+}
+
+job_shrink() {
+  local id=$1 gib=$2 from old_text old_unpriv item binds=() args=() timeout
+  say "shrink CT $id to $gib GiB"
+
+  if ! shrink_check "$id" || ! size_ok "$gib"; then
+    finish error "$S_NOTE"
+    return 0
+  fi
+  from=$(gib_text "$C_KB")
+  RP_RUNNING=no
+  if [[ $S_STATE == running ]]; then
+    RP_RUNNING=yes
+    say "shutting down CT $id"
+    CT_DOWN=1
+    if ! shut_down "$id"; then
+      shrink_stopped "$id" "CT $id didn't shut down within ${SHUTDOWN_SECS}s"
+      return 0
+    fi
+  fi
+
+  say "backing up CT $id to $DUMP_DIR"
+  # No pruning: with --dumpdir, vzdump would apply the host's retention to it.
+  if ! new_dump "$id" --mode stop --compress zstd --stdexcludes 0 --remove 0 --lockwait 1 \
+    --tmpdir /var/tmp --dumpdir "$DUMP_DIR"; then
+    if [[ -n $NEW_DUMP ]]; then remove_archive "$id" "$NEW_DUMP" || true; fi
+    shrink_stopped "$id" "the backup failed"
+    return 0
+  fi
+  say "checking the backup"
+  if ! shrink_backup_ok "$id" "$gib"; then
+    remove_archive "$id" "$NEW_DUMP" || say "warning: could not delete the backup"
+    shrink_stopped "$id" "$S_NOTE"
+    return 0
+  fi
+
+  old_text=$C_TEXT old_unpriv=$C_UNPRIV S_OLD_VOLUME=$C_VOLUME
+  args=(--rootfs "$C_STORAGE:$gib$C_OPTS" --unprivileged "$C_UNPRIV")
+  for item in ${C_DEVS[@]+"${C_DEVS[@]}"}; do args+=("--${item%%=*}" "${item#*=}"); done
+  for item in ${C_BINDS[@]+"${C_BINDS[@]}"}; do binds+=("--${item%%=*}" "${item#*=}"); done
+
+  RP_KIND=vzdump RP_REF=$NEW_DUMP RP_STORAGE=$C_STORAGE
+  record_restore_point "$id"
+  CT_DOWN=0
+  say "restoring CT $id onto a disk of $gib GiB"
+  if ! pve pct restore "$id" "$RP_REF" "${args[@]}" --force 1; then
+    shrink_failed "$id" "pct restore failed"
+    return 0
+  fi
+  # Not part of the restore: Proxmox would mount the host's folders first and
+  # unpack into them what the CT has below the mount point.
+  if ((${#binds[@]})); then
+    say "adding the bind mounts again"
+    if ! pve pct set "$id" "${binds[@]}"; then
+      shrink_failed "$id" "the bind mounts couldn't be added again"
+      return 0
+    fi
+  fi
+  if ! same_conf "$id" "$old_text" "$old_unpriv" "$gib"; then
+    shrink_failed "$id" "$S_NOTE"
+    return 0
+  fi
+
+  if [[ $RP_RUNNING == no ]]; then
+    finish healthy "$from to $gib GiB, still stopped; keep or roll back"
+    return 0
+  fi
+  say "starting CT $id"
+  if ! start_up "$id"; then
+    finish failed "CT $id didn't start; restore point kept"
+    return 0
+  fi
+  if listed "$id"; then
+    timeout=$(cfg "$id" health_timeout 180)
+    say "waiting up to ${timeout}s for containers to be healthy"
+    if ! wait_healthy "$id"; then
+      finish failed "not healthy after ${timeout}s ($HEALTH_NOTE); restore point kept"
+      return 0
+    fi
+  fi
+  finish healthy "$from to $gib GiB; keep or roll back"
 }
 
 job_exit() {
@@ -762,6 +1269,9 @@ job_exit() {
   [[ $J_STATUS == running ]] || return 0
   if ((QUIESCED)); then
     compose "$J_ID" start || true
+  fi
+  if ((CT_DOWN)); then
+    pve pct start "$J_ID" || true
   fi
   if [[ $J_KIND == rollback ]]; then
     finish rollback-failed "atlas-ctl stopped unexpectedly (exit $rc)"
@@ -776,11 +1286,13 @@ job_main() {
   trap 'job_exit $?' EXIT
   case $1 in
     update) job_update "$2" ;;
+    shrink) job_shrink "$2" "$3" ;;
     rollback) job_rollback "$2" ;;
   esac
 }
 
-# Started by systemd-run, so it outlives the SSH connection.
+# run_job <kind> <id> [gib]. Started by systemd-run, so it outlives the SSH
+# connection.
 run_job() {
   local kind=$1 id=$2 lock
   mkdir -p -- "$LOCK_DIR"
@@ -793,9 +1305,10 @@ run_job() {
   fi
   J_STATUS=running
   save_job
-  job_main "$kind" "$id" 2>&1 | redact >>"$J_LOG"
+  job_main "$@" 2>&1 | redact >>"$J_LOG"
 }
 
+# start_job <kind> <id> [gib]
 start_job() {
   local kind=$1 id=$2 ts unit err
   mkdir -p -- "$STATE_DIR" "$LOG_DIR"
@@ -806,7 +1319,7 @@ start_job() {
   save_job
   unit="atlas-$kind-$id"
   if ! err=$(systemd-run --unit="$unit" --collect --quiet \
-    --description="Atlas $kind CT $id" "$SELF" job "$kind" "$id" </dev/null 2>&1 >/dev/null); then
+    --description="Atlas $kind CT $id" "$SELF" job "$@" </dev/null 2>&1 >/dev/null); then
     J_STATUS=error J_MSG="could not start $unit" J_FINISHED=$(date +%s)
     save_job
     die 1 "could not start $unit: $err"
@@ -873,7 +1386,7 @@ inventory_ct() {
 INV_TMP=""
 
 cmd_inventory() {
-  local n=${#CT_IDS[@]} states id state w i pid rc=0 pids=()
+  local n=${#CT_IDS[@]} states id state restore w i pid rc=0 pids=()
   states=$(pct list </dev/null 2>/dev/null) || states=""
   INV_TMP=$(mktemp -d)
   trap 'rm -rf -- "$INV_TMP"' EXIT
@@ -890,7 +1403,51 @@ cmd_inventory() {
   # Atlas forgets CTs that aren't in the output, so a partial one is a failure.
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || rc=$?; done
   if ((rc != 0)); then exit "$rc"; fi
+  # CTs that aren't listed only show up while a shrink of them can be undone.
+  for id in $(unlisted_restores); do
+    state=$(awk -v id="$id" '$1 == id { print $2 }' <<<"$states")
+    restore=$(restore_json "$id")
+    printf '{"type":"other","ct":%s,"state":%s,"restore":%s}\n' "$id" \
+      "$(json_str "${state:-$(ct_state "$id")}")" "$restore" >>"$INV_TMP/other"
+  done
   for id in ${CT_IDS[@]+"${CT_IDS[@]}"}; do cat -- "$INV_TMP/$id"; done
+  if [[ -f $INV_TMP/other ]]; then cat -- "$INV_TMP/other"; fi
+}
+
+unlisted_restores() {
+  local f id
+  set +f
+  for f in "$STATE_DIR"/*.restore; do
+    id=${f##*/}
+    id=${id%.restore}
+    if [[ -f $f && $id =~ ^[1-9][0-9]{0,8}$ ]] && ! listed "$id"; then printf '%s\n' "$id"; fi
+  done
+  set -f
+}
+
+cmd_shrink_plan() {
+  local id=$1 item mp sep="" mounts=""
+  lock_free "$id" || die 1 "a job is already running for CT $id"
+  shrink_check "$id" || [[ -n $C_TEXT ]] || die 1 "$S_NOTE"
+  for item in ${C_BINDS[@]+"${C_BINDS[@]}"}; do
+    mp=",$item,"
+    mp=${mp#*,mp=}
+    mounts="$mounts$sep$(json_str "${mp%%,*}")"
+    sep=,
+  done
+  printf '{"ct":%s,"state":%s,"size_bytes":%s,"used_bytes":%s,"min_gib":%s,"max_gib":%s,"storage":%s,"archive_storage":%s,"archive_free_bytes":%s,"archive_need_bytes":%s,"bind_mounts":[%s],"blocked":%s}\n' \
+    "$id" "$(json_str "$S_STATE")" "$(json_kb "$C_KB")" "$(json_kb "$S_USED")" \
+    "$(json_num "$S_MIN_GIB")" "$(json_num "$S_MAX_GIB")" "$(json_str_or_null "$C_STORAGE")" \
+    "$(json_str "$DUMP_STORAGE")" "$(json_kb "$S_DUMP_FREE")" "$(json_kb "$S_DUMP_NEED")" \
+    "$mounts" "$(json_str_or_null "$S_NOTE")"
+}
+
+cmd_shrink() {
+  local id=$1 gib=$2
+  lock_free "$id" || die 1 "a job is already running for CT $id"
+  shrink_check "$id" || die 1 "$S_NOTE"
+  size_ok "$gib" || die 1 "$S_NOTE"
+  start_job shrink "$id" "$gib"
 }
 
 cmd_update() {
@@ -901,9 +1458,11 @@ cmd_update() {
 }
 
 cmd_rollback() {
-  local id=$1
+  local id=$1 blocked
   lock_free "$id" || die 1 "a job is already running for CT $id"
   load_rp "$id" || die 1 "CT $id has no open restore point"
+  blocked=$(rollback_blocked "$id")
+  [[ -z $blocked ]] || die 1 "$blocked"
   start_job rollback "$id"
 }
 
@@ -914,6 +1473,9 @@ cmd_finalize() {
   exec 9>>"$lock"
   flock -n 9 || die 1 "a job is already running for CT $id"
   load_rp "$id" || die 1 "CT $id has no open restore point"
+  if [[ $RP_KIND == vzdump ]] && ! rootfs_storage "$id" >/dev/null 2>&1; then
+    die 1 "CT $id has no root disk, so the backup is the only copy of it: roll back instead"
+  fi
   load_job "$id"
   if ! out=$(drop_restore_point "$id" 2>&1); then
     if [[ -n $J_LOG && -f $J_LOG ]]; then printf '%s\n' "$out" | redact >>"$J_LOG"; fi
@@ -953,7 +1515,7 @@ cmd_log() {
 main() {
   local cmd
   if [[ -n ${SSH_ORIGINAL_COMMAND+x} || -n ${SSH_CONNECTION:-} ]]; then
-    # Forced-command path: only the public verbs, one optional numeric ID.
+    # Forced-command path: only the public verbs, with their numbers.
     cmd=${SSH_ORIGINAL_COMMAND:-}
     [[ $cmd =~ $SSH_CMD_RE ]] || usage
     # shellcheck disable=SC2086  # validated above: words are [a-z] or digits
@@ -963,8 +1525,15 @@ main() {
 
   case $1 in
     inventory) (($# == 1)) || usage ;;
-    update | status | log | rollback | finalize) (($# == 2)) || usage ;;
-    job) (($# == 3)) && [[ $2 == update || $2 == rollback ]] || usage ;;
+    update | shrink-plan | status | log | rollback | finalize) (($# == 2)) || usage ;;
+    shrink) (($# == 3)) && [[ $3 =~ ^${GIB_RE}$ ]] || usage ;;
+    job)
+      case ${2:-} in
+        update | rollback) (($# == 3)) || usage ;;
+        shrink) (($# == 4)) && [[ $4 =~ ^${GIB_RE}$ ]] || usage ;;
+        *) usage ;;
+      esac
+      ;;
     *) usage ;;
   esac
 
@@ -974,11 +1543,27 @@ main() {
   case $1 in
     inventory) cmd_inventory ;;
     job)
-      check_id "$3"
-      run_job "$2" "$3"
+      valid_id "$3"
+      if [[ $2 == update ]]; then check_listed "$3"; fi
+      shift
+      run_job "$@"
+      ;;
+    update)
+      valid_id "$2"
+      check_listed "$2"
+      cmd_update "$2"
+      ;;
+    shrink)
+      valid_id "$2"
+      cmd_shrink "$2" "$3"
+      ;;
+    shrink-plan)
+      valid_id "$2"
+      cmd_shrink_plan "$2"
       ;;
     *)
-      check_id "$2"
+      # These only touch what atlas-ctl has records of.
+      valid_id "$2"
       "cmd_$1" "$2"
       ;;
   esac

@@ -1,4 +1,4 @@
-# /etc/atlas/cts.conf: the CTs atlas-ctl may touch, and how to update each.
+# /etc/atlas/cts.conf: the CTs atlas-ctl may update, and how.
 # Root-owned, mode 644. Atlas can't change this file; only you can.
 #
 # Replace the example sections at the end with your own CTs. The CT Atlas runs
@@ -6,9 +6,9 @@
 # auto_rollback = yes.
 #
 # Format: one [<CT id>] section per CT, then "key = value" lines. "#" starts a
-# comment. A CT that isn't listed here is refused by every verb. An unknown
-# key, a bad value, a duplicate CT or a missing recipe stops atlas-ctl with
-# exit code 3, so a typo can't widen what it does.
+# comment. A CT that isn't listed here can't be updated. Shrinking a root disk
+# needs no section. An unknown key, a bad value, a duplicate CT or a missing
+# recipe stops atlas-ctl with exit code 3, so a typo can't widen what it does.
 #
 # Keys in a section (default in brackets):
 #   recipe          compose | script (required)
@@ -30,7 +30,7 @@
 #                   fails, without asking. For Atlas's own CT, where the Roll
 #                   back button is gone if Atlas doesn't start. Everything
 #                   written in the CT since the restore point is lost. Not with
-#                   quiesce = yes [no]
+#                   quiesce = yes. atlas-ctl won't shrink this CT [no]
 #   min_free_gib    free GiB needed on the CT's / before an update [2]
 #   health_timeout  seconds to wait for every container to be running and
 #                   healthy [180]
@@ -41,7 +41,8 @@
 # of a snapshot. atlas-ctl reads that from `pct config`; there is no key.
 #
 # Keys for the whole host, above the first section. Set both or neither:
-#   dump_storage    Proxmox storage for vzdump restore points [local]
+#   dump_storage    Proxmox storage for vzdump restore points, also those of a
+#                   shrink [local]
 #   dump_dir        the folder that storage keeps its archives in
 #                   [/var/lib/vz/dump]
 #

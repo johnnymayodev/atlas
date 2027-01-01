@@ -12,7 +12,7 @@ import type { CtProps } from "./types";
 /** Whether `CtActions` has anything to show. */
 export const hasActions = (ct: CtView) => decision(ct) !== null || canOfferUpdate(ct);
 
-/** What to do about a CT's images: update, or decide about its restore point. */
+/** What a CT waits for: an update, or a decision about its restore point. */
 export function CtActions({ ct, onAction }: Pick<CtProps, "ct" | "onAction">) {
   const d = decision(ct);
   if (!d) {
@@ -43,7 +43,7 @@ export function CtActions({ ct, onAction }: Pick<CtProps, "ct" | "onAction">) {
 export function CtRowActions({ ct, atlas, onAction }: CtProps) {
   const name = ctName(ct);
   const power = atlas.power[ct.id];
-  const busy = isActive(ct.managed?.job) || (power !== undefined && !power.error);
+  const busy = isActive(ct.job) || (power !== undefined && !power.error);
   const powers = powerActions(ct);
   return (
     <div className="flex justify-end gap-1">

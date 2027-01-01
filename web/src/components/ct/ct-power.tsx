@@ -27,10 +27,10 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
       </p>
     );
   }
-  const busy = isActive(ct.managed?.job);
+  const busy = isActive(ct.job);
   return (
     <div className="flex flex-wrap gap-2">
-      {busy && <Hint className="w-full">Power is locked until the {ct.managed?.job?.kind} finishes.</Hint>}
+      {busy && <Hint className="w-full">Power is locked until the {ct.job?.kind} finishes.</Hint>}
       {powerActions(ct).map((action) => {
         const Icon = POWER_ICON[action];
         return (
