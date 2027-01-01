@@ -28,7 +28,7 @@ export function EnableNotice({ overview, onEnableUpdates, className }: { overvie
   );
 }
 
-/** When the last check was. Nothing checks by itself, so an old one says that its results may be out of date. */
+/** When the last check was. Atlas checks by itself, but that can be off or fail, so an old one says that its results may be out of date. */
 export function CheckedText({ overview: o, now }: { overview: Overview; now: number }) {
   if (!o.dockerUpdatesEnabled) return null;
   if (o.lastCheck === null) return "Apps and updates not checked yet";

@@ -101,6 +101,7 @@ Everything below is optional — Atlas works out of the box without any of it.
 |---|---|
 | `ATLAS_PVE_NODE` | Required only if your Proxmox cluster has more than one node (auto-detected for single-node hosts). |
 | `ATLAS_PVE_STORAGE` | Storage pool shown in the overview. Default: `local-lvm`. |
+| `ATLAS_CHECK_HOURS` | How often Atlas checks app health and images by itself, in hours. Default: `24`. `0` turns that off, and Atlas only checks when you press Check now. |
 | `ATLAS_DISK_WARN_PERCENT` / `ATLAS_DISK_CRITICAL_PERCENT` | How full a disk has to be for an amber and for a red warning. Default: `80` and `90`. |
 | **VM disk usage** | See [below](#see-how-full-vm-disks-are). |
 | `ATLAS_SELF_CT` | CT ID Atlas runs in (refuses to stop, reboot or shrink itself; auto-detected during step 3 if Atlas runs in an LXC). |

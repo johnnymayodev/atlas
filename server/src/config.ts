@@ -50,6 +50,8 @@ export type Config = {
     /** Storage whose usage the overview shows. */
     storage: string;
   };
+  /** Hours between the checks Atlas runs by itself. 0: only when someone presses Check now. */
+  checkHours: number;
   /** When a disk counts as low or as nearly full. */
   disk: DiskThresholds;
   power: PowerPolicy;
@@ -72,6 +74,14 @@ function percentVar(env: Record<string, string | undefined>, name: string, fallb
     throw new Error(`${name} must be a whole number from 1 to 100, got "${env[name]}"`);
   }
   return percent;
+}
+
+function checkHours(env: Record<string, string | undefined>): number {
+  const hours = Number(env.ATLAS_CHECK_HOURS || 24);
+  if (!Number.isInteger(hours) || hours < 0 || hours > 168) {
+    throw new Error(`ATLAS_CHECK_HOURS must be a whole number from 0 to 168, got "${env.ATLAS_CHECK_HOURS}"`);
+  }
+  return hours;
 }
 
 function diskThresholds(env: Record<string, string | undefined>): DiskThresholds {
@@ -142,6 +152,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       caPathExplicit: Boolean(env.ATLAS_PVE_CA),
       storage: env.ATLAS_PVE_STORAGE || "local-lvm",
     },
+    checkHours: checkHours(env),
     disk: diskThresholds(env),
     power: { selfCt: selfCts[0] ?? null, criticalCts: ctIdsVar(env, "ATLAS_CRITICAL_CTS") },
   };

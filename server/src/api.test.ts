@@ -300,6 +300,34 @@ describe("overview and Check now", () => {
     expect(calls).not.toContain("status 201"); // no restore point, no extra call
   });
 
+  test("the scheduled check runs when the last one is old enough, and not while the host isn't paired", async () => {
+    let now = 1_800_000_000_000;
+    let tick = async () => {};
+    const f = fakes();
+    const schedule = (t: () => Promise<void>) => void (tick = t);
+    createApp(loadConfig({ ATLAS_CHECK_HOURS: "6" }), openDb(":memory:"), { now: () => now, services: f.services, schedule });
+    const runs = () => f.calls.filter((c) => c === "inventory").length;
+    await tick(); // never checked
+    expect(runs()).toBe(1);
+    now += 5 * 3600_000;
+    await tick();
+    expect(runs()).toBe(1);
+    now += 3600_000;
+    await tick();
+    expect(runs()).toBe(2);
+
+    const unpaired = fakes();
+    tick = async () => {};
+    const services = { ...unpaired.services, atlasCtl: new NotConfiguredError("atlas-ctl isn't set up") };
+    createApp(loadConfig({}), openDb(":memory:"), { now: () => now, services, schedule });
+    await tick();
+    expect(unpaired.calls).not.toContain("inventory");
+    // 0 turns it off.
+    let scheduled = false;
+    createApp(loadConfig({ ATLAS_CHECK_HOURS: "0" }), openDb(":memory:"), { services: fakes().services, schedule: () => void (scheduled = true) });
+    expect(scheduled).toBe(false);
+  });
+
   test("parallel Check now clicks share one run", async () => {
     const { post, calls } = await setup();
     await Promise.all([post("/api/check"), post("/api/check"), post("/api/check")]);

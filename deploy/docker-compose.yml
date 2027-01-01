@@ -17,6 +17,7 @@ services:
       # Optional:
       # ATLAS_PVE_NODE: pve             # auto-detected if your host has one node
       # ATLAS_PVE_STORAGE: local-lvm    # storage shown in the overview
+      # ATLAS_CHECK_HOURS: 24           # hours between automatic checks, 0 for none
       # ATLAS_DISK_WARN_PERCENT: 80     # warn when a disk is this full
       # ATLAS_DISK_CRITICAL_PERCENT: 90 # and this is almost out of space
       # ATLAS_SELF_CT: 211              # CT Atlas runs in (refuses to stop/reboot/shrink it)

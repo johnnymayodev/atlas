@@ -297,6 +297,21 @@ export function createOps(db: Db, services: Services, opts: {
     return checking;
   }
 
+  const lastCheckAt = () =>
+    db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get()?.at.getTime() ?? null;
+
+  /**
+   * The check Atlas runs by itself: the same as Check now, when the host is paired and the last check is at
+   * least `everyMs` old. True when it ran.
+   */
+  async function autoCheck(everyMs: number): Promise<boolean> {
+    if (services.atlasCtl instanceof NotConfiguredError) return false;
+    const last = lastCheckAt();
+    if (last !== null && now() - last < everyMs) return false;
+    await check();
+    return true;
+  }
+
   /** Re-check one CT after a job changed its images. */
   async function refreshCt(ct: number) {
     const inv = await need(services.atlasCtl).inventory();
@@ -517,7 +532,6 @@ export function createOps(db: Db, services: Services, opts: {
         ...(known.get(id) ?? UNKNOWN),
       };
     });
-    const last = db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get();
     return {
       version: opts.version ?? "dev",
       host,
@@ -530,7 +544,7 @@ export function createOps(db: Db, services: Services, opts: {
       proxmoxSetUp: !(px instanceof NotConfiguredError),
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
       atlasCtl: atlasCtlView(),
-      lastCheck: last?.at.getTime() ?? null,
+      lastCheck: lastCheckAt(),
       events: recentEvents(20),
     };
   }
@@ -612,6 +626,7 @@ export function createOps(db: Db, services: Services, opts: {
     overview,
     history,
     check,
+    autoCheck,
     ctDetail,
     jobStatus,
     checkAtlasCtl,

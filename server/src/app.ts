@@ -14,7 +14,13 @@ import { buildServices } from "./services";
 export function createApp(
   config: Config,
   db: Db,
-  opts: { now?: () => number; services?: Services; atlasCtlPath?: string } = {},
+  opts: {
+    now?: () => number;
+    services?: Services;
+    atlasCtlPath?: string;
+    /** Gets the function that runs a check when one is due. The caller decides how often to ask. */
+    schedule?: (tick: () => Promise<void>) => void;
+  } = {},
 ) {
   const app = new Hono();
 
@@ -38,6 +44,15 @@ export function createApp(
   installRoutes(app, ops);
   ops.syncJobs();
   void ops.checkAtlasCtl();
+  if (config.checkHours > 0) {
+    opts.schedule?.(async () => {
+      try {
+        await ops.autoCheck(config.checkHours * 3600_000);
+      } catch (err) {
+        console.error(`scheduled check failed: ${(err as Error).message}`);
+      }
+    });
+  }
   const onPaired = () => {
     built?.reload();
     // The setup script has just replaced atlas-ctl.
