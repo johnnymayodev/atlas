@@ -14,7 +14,7 @@ from 1 to 9999. Proxmox gets one of four power actions.
 | Route | Answer |
 |---|---|
 | `POST /api/setup-password` | First-run only: creates the admin password (≥12 chars), stores its argon2id hash in SQLite, and signs in. 409 once a password exists |
-| `POST /api/pair/start` | Ensures Atlas's SSH keypair exists, creates a 15-min one-time pairing token, and returns `{command, publicKey, expiresAt, paired}` |
+| `POST /api/pair/start` | Ensures Atlas's SSH keypair exists, creates a 15-min one-time pairing token, and returns `{command, publicKey, expiresAt, expiresIn, paired}` |
 | `POST /api/pair/manual` | Saves a manually entered SSH host key fingerprint (`{"hostKey": "SHA256:..."}`) and activates `atlas-ctl` |
 | `GET /api/pair/setup.sh?token=…` | Serves the one-time Proxmox host setup script (token-authenticated) |
 | `GET /api/pair/atlas-ctl?token=…` | Serves the bundled `host/atlas-ctl` script (token-authenticated) |

@@ -60,6 +60,10 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   const [pairing, setPairing] = useState<PairingStart | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  // The command has a token that only works for a while. Counted from when the answer came, so a wrong clock here doesn't matter.
+  const [expired, setExpired] = useState(false);
+  const [lifetime, setLifetime] = useState<number | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [savingManual, setSavingManual] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -71,27 +75,45 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   const [askedBefore] = useState(ctl?.checkedAt ?? null);
   const updated = again && reason !== "updates" && ctl?.state === "current" && ctl.checkedAt !== askedBefore;
 
-  useEffect(() => {
-    let active = true;
+  // Only the answer to the last request counts: each one makes the command before it useless.
+  const asked = useRef(0);
+  const start = () => {
+    const mine = ++asked.current;
+    setError(null);
     api.pairStart().then(
       (res) => {
-        if (active) setPairing(res);
+        if (mine !== asked.current) return;
+        setPairing(res);
+        setExpired(false);
+        setCopied(false);
+        setCopyFailed(false);
+        // An Atlas from before `expiresIn` only has the time.
+        setLifetime(Math.max(0, res.expiresIn ?? res.expiresAt - Date.now()));
       },
       (err: Error) => {
-        if (active) setError(err.message);
+        if (mine === asked.current) setError(err.message);
       },
     );
+  };
+  useEffect(() => {
+    start();
     return () => {
-      active = false;
+      asked.current++;
     };
   }, []);
 
+  useEffect(() => {
+    if (!pairing || lifetime === null) return;
+    const id = setTimeout(() => setExpired(true), lifetime);
+    return () => clearTimeout(id);
+  }, [pairing, lifetime]);
+
   // Poll overview while waiting for the host script to call /api/pair/complete.
   useEffect(() => {
-    if (connected || updated || (again && reason === "updates")) return;
+    if (connected || updated || expired || (again && reason === "updates")) return;
     const id = setInterval(() => void atlas.refresh(), POLL_MS);
     return () => clearInterval(id);
-  }, [atlas.refresh, connected, updated, again, reason]);
+  }, [atlas.refresh, connected, updated, expired, again, reason]);
 
   // As soon as pairing succeeds, run an initial check automatically.
   useEffect(() => {
@@ -104,7 +126,9 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
 
   const copy = async () => {
     if (!pairing) return;
-    if (await copyText(pairing.command)) {
+    const ok = await copyText(pairing.command);
+    setCopyFailed(!ok);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
@@ -151,23 +175,39 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
           </Notice>
         ) : pairing ? (
           <div className="mt-4 flex flex-col gap-3">
-            {/* Wraps, so people can read all of what they run as root. */}
-            <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
-              {pairing.command}
-            </pre>
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <Button type="button" onClick={copy}>
-                {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
-                {copied ? "Copied" : "Copy command"}
-              </Button>
-              {(!again || reason !== "updates") && <span className="text-sm text-muted-foreground">Waiting for your Proxmox host…</span>}
-            </div>
+            {expired ? (
+              <Notice tone="warn" role="status" actions={<Button onClick={start}>Get a new command</Button>}>
+                This command has expired.
+              </Notice>
+            ) : (
+              <>
+                {/* Wraps, so people can read all of what they run as root. */}
+                <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
+                  {pairing.command}
+                </pre>
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                  <Button type="button" onClick={copy}>
+                    {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
+                    {copied ? "Copied" : "Copy command"}
+                  </Button>
+                  <span className="text-sm text-muted-foreground">
+                    {(!again || reason !== "updates") && "Waiting for your Proxmox host. "}
+                    {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
+                  </span>
+                </div>
+                {copyFailed && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Couldn't copy. Select the command and copy it yourself.
+                  </p>
+                )}
+              </>
+            )}
 
             {!again && (
               <details className="group mt-2 border-t pt-2 text-sm">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground [&::-webkit-details-marker]:hidden">
                   <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
-                  Proxmox host can't reach Atlas directly? Enter its SSH fingerprint manually
+                  Did the command say it couldn't reach Atlas? Paste the fingerprint it printed
                 </summary>
                 <form onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
                   <label htmlFor="hostKey" className="font-medium">

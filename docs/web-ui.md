@@ -43,7 +43,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates, or for updating `atlas-ctl` |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/start-screen.tsx` | The card of sign-in and of errors without a page, and the loading text |
-| `components/check-updates.tsx` | Check now, or Enable updates while the host isn't paired |
+| `components/check-updates.tsx` | Check now, or a notice with Enable updates while the host isn't paired |
 | `components/parts.tsx`, `components/ui/` | Shared parts, and shadcn-style parts on Base UI |
 | `hooks/use-atlas.ts`, `hooks/use-history.ts` | All server state and actions, and the history of one chart |
 | `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
@@ -61,8 +61,8 @@ order. Usage starts with the highest. Containers without a value go last.
 Search looks at the name, ID, address and images. Every word has to match.
 "Needs action" shows the containers the number in the menu counts.
 
-A click anywhere on a row opens the panel. Its button is Update, or Review when
-the panel has a choice to make. The menu next to it has the power actions. Usage
+A click anywhere on a row opens the panel. Its button is Update, Review when
+the panel has a choice to make, or See why when the update is blocked. The menu next to it has the power actions. Usage
 bars turn amber from 80% and red from 90%. For disks, those limits are
 `ATLAS_DISK_WARN_PERCENT` and `ATLAS_DISK_CRITICAL_PERCENT`, and such a row also
 has a colored edge. Where the table is too narrow for the disk column, the percent
@@ -70,10 +70,11 @@ is below the name.
 
 ## Disk warnings
 
-Above every page there is a red box for disks that are almost full and an amber one
-for those getting low. Each lists the containers, VM filesystems and storage with
-their percent, used and total size. They can't be dismissed: they go when there is
-space again. `api.md` says what counts.
+Above every page there is one box with a line for disks that are almost full and a
+line for those getting full. Each names the containers, VM filesystems and storage
+with their percent. A container's name opens its panel, the others lead to the Host
+page, and pointing at one shows its used and total size. The box can't be dismissed:
+it goes when there is space again. `api.md` says what counts.
 
 The storage bar on the Containers page also says when the guests are allotted more
 than the storage holds. VMs are only on the Host page: how full they are when their
@@ -96,12 +97,14 @@ and highest value.
 | Pill | When |
 |---|---|
 | This app | The CT in `ATLAS_SELF_CT`, when it isn't in `cts.conf`. Otherwise it gets the pills below. It never has power buttons |
-| Not managed | Not in `/etc/atlas/cts.conf`, or not checked yet. Power still works |
+| Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
+| Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
+| App unhealthy | The CT runs, and one of its running Docker containers said it was unhealthy at the last check |
 | Update available / N updates | New images, with an Update button |
-| Update blocked | New images, but the CT is stopped or low on disk. The panel says why |
+| Update blocked | New images, but the CT is stopped or low on disk. It has its own icon and no Update button. The panel and the Updates page say why |
 | Couldn't check | A registry didn't answer for at least one image |
 | Up to date | None of the above |
 
@@ -111,12 +114,14 @@ decides, and the dialog shows its reason if it refuses.
 ## A container's panel
 
 It starts with a callout. That says what state the CT is in and why, and has the
-buttons for it: Update, Roll back or Keep. The words come from `ctSummary` in
+buttons for it: Update, Roll back or Keep. While the host isn't paired, the button
+is Enable updates. The words come from `ctSummary` in
 `lib/status.ts`. The steps of the running or last job come next. When a job
 starts, the panel scrolls up to them.
 
-Values Atlas can't read show as "–". A failed power action shows above every page
-until it's dismissed, because it can fail after you closed the panel.
+Values Atlas can't read show as "–". A failed power action shows next to the power
+buttons and above every page until it's dismissed, because it can fail after you
+closed the panel.
 
 Escape closes the panel, and the keyboard goes back to where it was.
 
@@ -127,8 +132,8 @@ something itself, so every screen that uses it asks first.
 ## Actions
 
 Update, Keep, Roll back and all power actions ask first. The dialog names the
-restore point type and the downtime, and stays open with the server's message
-if the action is refused. Reboot, shutdown and force stop of a CT in
+images, the restore point type and the downtime, and stays open as it was, with
+the server's message, if the action is refused. Reboot, shutdown and force stop of a CT in
 `ATLAS_CRITICAL_CTS` need a ticked box. Focus starts on that box, otherwise on
 Cancel.
 
@@ -157,6 +162,8 @@ the one that belongs to this version.
 When the host's `atlas-ctl` isn't the one that belongs to this version of Atlas, a
 notice above every page says so until it's replaced. Its button shows the setup
 command. The dialog waits for the command to report back and then says it's done.
+The command works for 15 minutes. After that the dialog says it has expired and
+offers a new one.
 
 The Host page has a box for it: its status, when it was last asked, how many
 containers it can update, the command, and Check again for when it was replaced in

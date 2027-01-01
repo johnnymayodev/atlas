@@ -13,8 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
-import { shortDigest } from "@/lib/format";
-import { type ConfirmRequest, ctName, decision, POWER_LABEL } from "@/lib/status";
+import { shortDigest, shortImage } from "@/lib/format";
+import { type ConfirmRequest, ctName, decision, POWER_LABEL, sentence } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -38,7 +38,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
   const ct = cts.find((c) => c.id === request.id);
-  // Frozen while the action runs, so the text can't change under the user.
+  // Frozen once the action is sent, so the text can't change under the user, also when it's refused.
   const [frozen, setFrozen] = useState<Spec | null>(null);
   const spec = frozen ?? (ct ? specFor(request, ct, atlas, accepted) : null);
   if (!spec) return null;
@@ -51,9 +51,8 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
       await spec.run();
       onClose();
     } catch (err) {
-      setError((err as Error).message);
+      setError(sentence((err as Error).message));
       setPending(false);
-      setFrozen(null);
     }
   };
 
@@ -127,6 +126,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
             {images.map((i) => (
               <li key={i.container}>
                 <p className="wrap-anywhere">{i.container}</p>
+                <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{shortImage(i.image)}</p>
                 {i.remoteDigest && (
                   <p className="font-mono text-xs text-muted-foreground">
                     {shortDigest(i.imageId)} → {shortDigest(i.remoteDigest)}

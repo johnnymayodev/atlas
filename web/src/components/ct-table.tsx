@@ -15,7 +15,7 @@ import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey
 import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { ctStatus } from "@/lib/status";
+import { type Checks, ctStatus } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** Columns that go away as the table gets narrower. The narrowest shows them under the name. */
@@ -40,11 +40,13 @@ type Props = Pick<PageProps, "atlas" | "onAction"> & {
   cts: CtView[];
   /** When a disk counts as low. */
   limits: DiskThresholds;
+  /** Whether there was a check yet. */
+  checks: Checks;
   /** The one with its panel open. */
   open?: number;
 };
 
-export function CtTable({ cts, limits, open, atlas, onAction }: Props) {
+export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CtFilter>("all");
   const [sort, setSort] = useState<Sort>(null);
@@ -122,7 +124,7 @@ export function CtTable({ cts, limits, open, atlas, onAction }: Props) {
               const disk = on ? percent(ct.disk, ct.maxdisk) : null;
               const low = usageLevel(disk, limits);
               const state = <RunState ct={ct} doing={power && !power.error ? power.action : null} />;
-              const updates = <StatusPill status={ctStatus(ct)} />;
+              const updates = <StatusPill status={ctStatus(ct, checks)} />;
               return (
                 <tr
                   key={ct.id}

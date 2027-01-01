@@ -202,6 +202,8 @@ export type PairingStart = {
   publicKey: string;
   /** Unix ms when the one-time pairing token expires. */
   expiresAt: number;
+  /** The same as ms from now, for a browser whose clock is off. */
+  expiresIn: number;
   /** True if Docker updates are already paired. */
   paired: boolean;
 };

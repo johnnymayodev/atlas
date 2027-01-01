@@ -13,15 +13,17 @@ const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown
  * What went wrong and which disks are getting full, above every page. A power task can fail after its page was
  * left, so those are here too.
  */
-export function AppNotices({ overview, atlas, selfOpen, onUpdateCtl, className }: {
+export function AppNotices({ overview, atlas, selfOpen, openId, onUpdateCtl, className }: {
   overview: Overview;
   atlas: Atlas;
   /** The panel of Atlas's own CT is open. It covers these notices, so it shows the ones about Atlas itself. */
   selfOpen: boolean;
+  /** The CT whose panel is open. Its failed power action shows there. */
+  openId?: number;
   onUpdateCtl: () => void;
   className?: string;
 }) {
-  const failed = Object.entries(atlas.power).filter(([, p]) => p.error);
+  const failed = Object.entries(atlas.power).filter(([id, p]) => p.error && Number(id) !== openId);
   const dismiss = (onClick: () => void) => (
     <Button variant="secondary" onClick={onClick}>
       Dismiss

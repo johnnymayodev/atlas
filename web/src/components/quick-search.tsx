@@ -12,7 +12,7 @@ import type { Atlas } from "@/hooks/use-atlas";
 import { navigate } from "@/hooks/use-route";
 import type { CtView } from "@/lib/api";
 import { type Command, type CommandGroup, findCommands } from "@/lib/commands";
-import { type ConfirmRequest, ctStatus } from "@/lib/status";
+import { type Checks, checksOf, type ConfirmRequest, ctStatus } from "@/lib/status";
 
 const isMac = /mac|iphone|ipad/i.test(navigator.platform);
 export const SEARCH_KEYS = isMac ? "⌘ K" : "Ctrl K";
@@ -117,7 +117,7 @@ function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick
                   onClick={() => onPick(command)}
                   className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 outline-none select-none data-highlighted:bg-muted"
                 >
-                  <Row command={command} />
+                  <Row command={command} checks={atlas.overview ? checksOf(atlas.overview) : "checked"} />
                 </Autocomplete.Item>
               )}
             </Autocomplete.Collection>
@@ -130,7 +130,7 @@ function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick
 
 const ACTION_ICON: Record<Exclude<ConfirmRequest["kind"], "power">, LucideIcon> = { update: CircleArrowUp, rollback: Undo2, keep: Check };
 
-function Row({ command: c }: { command: Command }) {
+function Row({ command: c, checks }: { command: Command; checks: Checks }) {
   if (c.type === "ct") {
     return (
       <>
@@ -139,7 +139,7 @@ function Row({ command: c }: { command: Command }) {
           <span className="block truncate font-medium">{c.label}</span>
           <span className="block truncate text-xs text-muted-foreground">{c.detail}</span>
         </span>
-        <StatusPill status={ctStatus(c.ct)} />
+        <StatusPill status={ctStatus(c.ct, checks)} />
       </>
     );
   }
