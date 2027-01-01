@@ -257,8 +257,15 @@ export function decision(ct: CtView): Decision | null {
       }
       if (shrink) {
         // atlas-ctl leaves a CT off that was off before.
-        const text = ct.status === "stopped" ? "has a smaller disk. Start it to see if it works." : "has a smaller disk and runs.";
-        return { restore, tone: "info", text, rollback: true, keepLabel: "Keep smaller disk" };
+        const off = ct.status === "stopped";
+        return {
+          restore,
+          tone: "info",
+          text: off ? "has a smaller disk, and it's off." : "has a smaller disk and runs.",
+          next: `${off ? "Start it and try the app" : "Try the app"}, then keep the smaller disk or roll back. Keeping it deletes the backup.`,
+          rollback: true,
+          keepLabel: "Keep smaller disk",
+        };
       }
       if (problem) {
         return {
@@ -291,7 +298,15 @@ export function decision(ct: CtView): Decision | null {
         keepLabel: "Delete restore point",
       };
     case "rollback-failed":
-      return { restore, tone: "bad", text: "couldn't be rolled back.", rollback: true, keepLabel: "Keep as it is" };
+      return {
+        restore,
+        tone: "bad",
+        text: "couldn't be rolled back.",
+        next: "Press Roll back to try again. Keep the restore point until the app works: it may be the only copy.",
+        rollback: true,
+        // Not "Keep as it is": the restore point may be all that's left of the container.
+        keepLabel: "Delete restore point",
+      };
     case "failed":
     case "interrupted":
       return {
@@ -320,11 +335,18 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   const { tone, text: title } = ctStatus(ct, checks);
   if (isActive(ct.job)) {
     const what = ct.job!.kind;
+    // A shrink and a rollback from a backup restore the whole container, and it's off all that time.
+    const down =
+      what === "shrink"
+        ? "The container is off while it's backed up and restored. That takes minutes, and longer for a full disk."
+        : what === "rollback" && ct.restore?.kind === "vzdump"
+          ? "The container stays down while the backup is restored, which can take minutes."
+          : "The app may be down for a moment.";
     return {
       tone,
       title,
       text: `You can close this page. The ${what} keeps running on your Proxmox host. ${
-        ct.self ? "Atlas restarts during it, and this page reconnects by itself." : "The app may be down for a moment."
+        ct.self ? "Atlas restarts during it, and this page reconnects by itself." : down
       }`,
     };
   }
@@ -445,7 +467,8 @@ export function undoneJob(ct: CtView, now: number): string | null {
 export const sentence = (text: string) => (text ? `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}` : "");
 
 /** What atlas-ctl says went wrong, without what the step list and the restore point line already say. */
-export const jobWhy = (message: string) => sentence(message.replace(/;\s*restore point kept(?:,\s*prune skipped)?\.?$/, ""));
+export const withoutKept = (message: string) => message.replace(/;\s*restore point kept(?:,\s*prune skipped)?\.?$/, "");
+export const jobWhy = (message: string) => sentence(withoutKept(message));
 
 /**
  * What someone should look at: an update or a decision, an app that's unhealthy or not running, a critical CT

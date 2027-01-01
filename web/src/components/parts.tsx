@@ -5,6 +5,7 @@ import { Meter } from "@/components/ui/meter";
 import type { CtView, DiskThresholds, EventView } from "@/lib/api";
 import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { ago } from "@/lib/format";
+import { withoutKept } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** The title of a page, what's new, and what to do on it. */
@@ -96,7 +97,7 @@ export function History({ events, now, cts }: { events: EventView[]; now: number
             <div className="min-w-0 wrap-anywhere">
               {cts && e.ct !== 0 && <p>{ct ? <CtLink ct={ct} /> : <span className="font-semibold">CT {e.ct}</span>}</p>}
               {/* The server writes events as sentences, and those about something that went wrong say "failed". */}
-              <p className={cn(/\bfailed\b/i.test(e.message) ? "text-destructive" : cts && e.ct !== 0 && "text-muted-foreground")}>{e.message}</p>
+              <p className={cn(/\bfailed\b/i.test(e.message) ? "text-destructive" : cts && e.ct !== 0 && "text-muted-foreground")}>{withoutKept(e.message)}</p>
             </div>
             <time
               dateTime={new Date(e.at).toISOString()}

@@ -239,10 +239,13 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
   // The job went through, and the app broke after it. "Didn't end well" would be wrong about the job.
   const problem = healthy ? appProblem(ct) : null;
   const what = ct.job?.kind === "shrink" ? "smaller disk" : "update";
+  const lastCopy = ct.job?.status === "rollback-failed";
   return {
-    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : `Keep the ${what} of ${name}?`,
+    title: lastCopy || (d && !d.rollback) ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : `Keep the ${what} of ${name}?`,
     description: `${
-      problem
+      lastCopy
+        ? `The rollback failed, so this may be the only working copy of ${name}. `
+        : problem
         ? `${wasAt(problem)}. `
         : d?.tone === "warn" && d.wait
           ? `The last check found no Docker containers in ${name}, so its app is probably down. `
@@ -258,7 +261,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
-    done: `${name}: ${d && !d.rollback ? "" : failed ? "kept as it is, " : `${what} kept, `}restore point deleted.`,
+    done: `${name}: ${lastCopy || (d && !d.rollback) ? "" : failed ? "kept as it is, " : `${what} kept, `}restore point deleted.`,
     destructive: failed || off || problem !== null || d?.wait === true || (healthy && ct.status === "stopped"),
     run: () => atlas.keep(ct.id),
   };

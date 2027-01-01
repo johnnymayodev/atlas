@@ -166,7 +166,7 @@ function Ranking({ title, aside, cts, value, text, max, limits }: {
     .slice(0, TOP);
   const most = max ?? (rows[0]?.v || 1);
   return (
-    <Box title={title} aside={aside} className="@min-[50rem]:col-span-2">
+    <Box title={title} aside={cts.length > TOP ? `Top ${TOP}, ${aside[0]!.toLowerCase()}${aside.slice(1)}` : aside} className="@min-[50rem]:col-span-2">
       {rows.length ? (
         <ul className="flex flex-col">
           {rows.map(({ ct, v }) => {

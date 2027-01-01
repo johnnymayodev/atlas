@@ -220,8 +220,9 @@ describe("shrink", () => {
 
   test("the decision afterwards is about the disk, not about an update", () => {
     const after = (status: string, over: Partial<CtView> = {}) => decision(ct(null, { restore, job: job(status, "shrink"), ...over }));
-    expect(after("healthy")).toMatchObject({ text: "has a smaller disk and runs.", keepLabel: "Keep smaller disk", rollback: true });
-    expect(after("healthy", { status: "stopped" })!.text).toContain("Start it to see if it works");
+    expect(after("healthy")).toMatchObject({ keepLabel: "Keep smaller disk", rollback: true });
+    expect(after("healthy")!.next).toContain("Keeping it deletes the backup");
+    expect(after("healthy", { status: "stopped" })!.next).toContain("Start it and try the app");
     expect(after("failed")).toMatchObject({ tone: "bad", text: "didn't come back cleanly on the smaller disk." });
     expect(after("interrupted")!.text).toBe("had its shrink interrupted.");
   });

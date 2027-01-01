@@ -86,7 +86,7 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, page, onUpd
         const ct = overview.cts.find((c) => c.id === id);
         return (
           <Notice key={id} tone="bad" role="alert" actions={dismiss(() => atlas.dismissPowerError(id))}>
-            {POWER[p.action]} of {ct ? <CtLink ct={ct} className="underline" /> : `CT ${id}`} failed: {sentence(p.error ?? "")} The full log is in Proxmox, under
+            {POWER[p.action]} of {ct ? <CtLink ct={ct} className="underline max-split:inline-block max-split:py-2" /> : `CT ${id}`} failed: {sentence(p.error ?? "")} The full log is in Proxmox, under
             this container's Task History.
           </Notice>
         );

@@ -79,6 +79,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   // When the panel goes, the keyboard goes back to the container it was about.
   // The page gets narrower next to the panel, and a notice about a failed job pushes it down. Both can move the open row out of view.
   const openCt = overview?.cts.find((c) => c.id === openId);
+  // Good news about one container is old news on another page or in another container's panel.
+  useEffect(() => setDone((d) => (d && openId !== undefined && d.id !== openId ? null : d)), [openId]);
+  useEffect(() => setDone(null), [page]);
   const openBroken = openCt ? isBroken(openCt) : false;
   useEffect(() => {
     if (openId === undefined) return;

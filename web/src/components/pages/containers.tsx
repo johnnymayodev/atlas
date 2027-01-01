@@ -143,7 +143,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
             )}
             {alsoWaiting > 0 && <span className="font-normal text-foreground">, still checking {alsoWaiting}</span>}
             {/* Before a check, the count is only about power and disks. */}
-            {checks !== "checked" && <span className="font-normal text-foreground">, apps not checked</span>}
+            {checks !== "checked" && <span className="font-normal text-foreground">{overview.checking ? ", checking apps…" : ", apps not checked"}</span>}
           </span>
         </button>
         {otherDisks}
