@@ -12,8 +12,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
+import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
+import { ctPath } from "@/lib/route";
 import { type ConfirmRequest, ctName, decision, POWER_LABEL, sentence } from "@/lib/status";
 
 type Spec = {
@@ -50,6 +52,11 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
     try {
       await spec.run();
       onClose();
+      // A job's steps are in the panel. The button that started it is gone, so the keyboard goes there too.
+      if (request.kind === "update" || request.kind === "rollback") {
+        navigate(ctPath(request.id));
+        setTimeout(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), 50);
+      }
     } catch (err) {
       setError(sentence((err as Error).message));
       setPending(false);
@@ -187,7 +194,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
   const failed = d?.tone === "bad";
   return {
     title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : ct.job?.kind === "shrink" ? `Keep the smaller disk of ${name}?` : `Keep the update of ${name}?`,
-    description: `This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
+    description: `${failed ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. ` : ""}This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
     destructive: failed,

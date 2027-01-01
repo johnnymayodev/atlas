@@ -12,7 +12,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { navigate } from "@/hooks/use-route";
 import type { CtView, DiskThresholds } from "@/lib/api";
 import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortCts } from "@/lib/ct-list";
-import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
+import { LEVEL_TEXT, USAGE_LIMITS, usageLevel } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
 import { ctPath } from "@/lib/route";
 import { type Checks, ctStatus } from "@/lib/status";
@@ -51,7 +51,7 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
   const [filter, setFilter] = useState<CtFilter>("all");
   const [sort, setSort] = useState<Sort>(null);
   const has = CT_FILTERS.find((f) => f.id === filter)!.has;
-  const rows = sortCts(cts.filter((c) => has(c) && matchesCt(c, query)), sort);
+  const rows = sortCts(cts.filter((c) => has(c, limits) && matchesCt(c, query)), sort);
 
   // The whole row opens the container. The name is the link, for the keyboard and new tabs.
   const openRow = (e: MouseEvent, id: number) => {
@@ -80,7 +80,7 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
         <Segmented
           label="Filter"
           value={filter}
-          options={CT_FILTERS.map((f) => ({ id: f.id, label: `${f.label} ${cts.filter(f.has).length}` }))}
+          options={CT_FILTERS.map((f) => ({ id: f.id, label: `${f.label} ${cts.filter((c) => f.has(c, limits)).length}` }))}
           onChange={setFilter}
           className="max-split:w-full max-split:*:px-1"
         />
@@ -151,7 +151,7 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
                   <td className={cn("px-2.5", WIDE_CELL)}>{updates}</td>
                   <td className={cn("px-2.5", WIDE_CELL)}>{on && ct.cpu !== null ? `${Math.round(ct.cpu * 100)}%` : <None />}</td>
                   <td className={cn("px-2.5", WIDE_CELL)}>
-                    <Use label="Memory" pct={on ? percent(ct.mem, ct.maxmem) : null} />
+                    <Use label="Memory" pct={on ? percent(ct.mem, ct.maxmem) : null} limits={USAGE_LIMITS} />
                   </td>
                   <td className="hidden px-2.5 @4xl:table-cell">
                     <Use label="Disk" pct={disk} limits={limits} />

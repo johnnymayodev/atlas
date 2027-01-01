@@ -1,6 +1,7 @@
 // What the UI says about a CT, and what it lets the user do.
-import type { CtView, Job, JobKind, PowerAction, RestorePoint } from "../../../server/src/api-types";
-import { bytes } from "./format";
+import type { CtView, DiskThresholds, Job, JobKind, PowerAction, RestorePoint } from "../../../server/src/api-types";
+import { usageLevel } from "./disk";
+import { bytes, percent } from "./format";
 
 export type Tone = "ok" | "warn" | "bad" | "info" | "idle";
 /** `blocked` is for something that's there but can't be done right now. */
@@ -188,10 +189,36 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   return { tone, title, text: "No newer images were found at the last check." };
 }
 
+const DAY_MS = 24 * 3600_000;
+
+/**
+ * What to say about a job that failed and left nothing to decide: it stopped before any change, or it was
+ * undone. Null for any other job, and for one that ended more than a day before `now`.
+ */
+export function undoneJob(ct: CtView, now: number): string | null {
+  const { job } = ct;
+  if (!job || job.kind === "rollback" || ct.restore || job.finished === null || now - job.finished * 1000 > DAY_MS) return null;
+  const what = `${job.kind === "shrink" ? "Shrink" : "Update"} of ${ctName(ct)}`;
+  const why = job.message ? ` ${sentence(job.message)}` : "";
+  if (job.status === "rolled-back") return `${what} failed and was rolled back.${why}`;
+  if (job.status === "error") return `${what} stopped before any change.${why}`;
+  return null;
+}
+
 /** atlas-ctl's messages start in lower case and have no full stop. */
 export const sentence = (text: string) => (text ? `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}` : "");
 
-/** Something to decide or update, or a job that runs. */
+/**
+ * What someone should look at: an update or a decision, an app that's unhealthy, or a disk that's almost full.
+ * Not a job that runs, which needs nobody.
+ */
+export const needsAttention = (ct: CtView, limits: DiskThresholds) =>
+  canOfferUpdate(ct) ||
+  decision(ct) !== null ||
+  unhealthy(ct).length > 0 ||
+  (ct.status === "running" && usageLevel(percent(ct.disk, ct.maxdisk), limits) === "critical");
+
+/** Something to decide or update, or a job that runs. The Updates page and the number in the menu. */
 export const needsAction = (ct: CtView) => canOfferUpdate(ct) || decision(ct) !== null || isActive(ct.job);
 
 /** What the Updates page lists: CTs with something to do, and CTs a registry didn't answer for. */

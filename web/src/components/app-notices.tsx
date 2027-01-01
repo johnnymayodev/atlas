@@ -1,4 +1,5 @@
 import { DiskNotices } from "@/components/disk-notices";
+import { JobNotices } from "@/components/job-notices";
 import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -13,11 +14,12 @@ const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown
  * What went wrong and which disks are getting full, above every page. A power task can fail after its page was
  * left, so those are here too.
  */
-export function AppNotices({ overview, atlas, selfOpen, openId, onUpdateCtl, className }: {
+export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl, className }: {
   overview: Overview;
   atlas: Atlas;
   /** The panel of Atlas's own CT is open. It covers these notices, so it shows the ones about Atlas itself. */
   selfOpen: boolean;
+  now: number;
   /** The CT whose panel is open. Its failed power action shows there. */
   openId?: number;
   onUpdateCtl: () => void;
@@ -44,6 +46,7 @@ export function AppNotices({ overview, atlas, selfOpen, openId, onUpdateCtl, cla
           The atlas-ctl on your Proxmox host doesn't match this version of Atlas. Some features may not work until you update it there.
         </Notice>
       )}
+      <JobNotices cts={overview.cts} openId={openId} now={now} />
       {atlas.checkError && (
         <Notice tone="bad" role="alert" actions={dismiss(atlas.dismissCheckError)}>
           The check for updates failed: {atlas.checkError}

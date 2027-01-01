@@ -65,6 +65,8 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
   // The update or shrink failed and atlas-ctl undid it, or tried to.
   const undone = job.kind !== "rollback" && (job.status === "rolled-back" || job.status === "rollback-failed");
   const kind = KIND[job.kind];
+  const steps = jobSteps(job, log);
+  const at = steps.find((s) => s.state === "running")?.name;
 
   return (
     <Section
@@ -77,10 +79,14 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
         </span>
       }
     >
+      {/* For screen readers: where the job is, and how it ended. */}
+      <p role="status" className="sr-only">
+        {kind}: {active ? (at ?? RESULT[job.status]) : (RESULT[job.status] ?? job.status)}
+      </p>
       {problem(error) && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
       {(job.status === "error" || undone) && job.message && <Notice tone="bad">{job.message}</Notice>}
       <ol className="flex flex-col gap-2 text-sm">
-        {jobSteps(job, log).map((s) => (
+        {steps.map((s) => (
           <li key={s.name} className="flex items-center gap-2.5">
             <span
               aria-hidden

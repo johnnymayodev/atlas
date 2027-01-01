@@ -3,7 +3,7 @@ import type { CtView, Job, ShrinkPlan } from "../../../server/src/api-types";
 import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, fullAfter } from "./shrink";
-import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, selfJob, updateLists } from "./status";
+import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, needsAttention, selfJob, undoneJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -259,6 +259,25 @@ test("the Updates page lists what waits for someone, runs, or couldn't be checke
   // What failed, then what runs or waits for a decision, then the updates.
   expect(pending.map((c) => c.id)).toEqual([209, 205, 206, 203, 204, 208]);
   expect(unchecked.map((c) => c.id)).toEqual([207]);
+});
+
+test("a job that failed and left nothing to decide is still reported, for a day", () => {
+  const ended = (status: string, kind: Job["kind"] = "update"): Job => ({ ...job(status, kind), finished: 100, message: "pull failed" });
+  const now = 100_000 + 3600_000;
+  expect(undoneJob(ct({ updates: 1, job: ended("rolled-back") }), now)).toBe("Update of gitea failed and was rolled back. Pull failed.");
+  expect(undoneJob(ct(null, { job: ended("error", "shrink") }), now)).toBe("Shrink of gitea stopped before any change. Pull failed.");
+  // A rollback that ended, a job with a restore point to decide about, one that went well, and an old one.
+  expect(undoneJob(ct({ job: ended("rolled-back", "rollback") }), now)).toBeNull();
+  expect(undoneJob(ct({ restore, job: ended("failed") }), now)).toBeNull();
+  expect(undoneJob(ct({ job: ended("healthy") }), now)).toBeNull();
+  expect(undoneJob(ct({ job: ended("rolled-back") }), now + 24 * 3600_000)).toBeNull();
+});
+
+test("needs attention: updates, decisions, unhealthy apps and disks that are almost full, but no running job", () => {
+  const limits = { warn: 80, critical: 90 };
+  const sick = ct({ images: [{ ...image, health: "unhealthy" }] });
+  expect([ct({ updates: 1 }), ct({ restore, job: job("healthy") }), sick, ct({}, { disk: 19, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([true, true, true, true]);
+  expect([ct({}), ct({ job: job("running") }), ct({}, { disk: 17, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([false, false, false]);
 });
 
 test("only a running job of Atlas's own CT explains why Atlas is away", () => {

@@ -12,6 +12,7 @@ import type { Atlas } from "@/hooks/use-atlas";
 import { navigate } from "@/hooks/use-route";
 import type { CtView } from "@/lib/api";
 import { type Command, type CommandGroup, findCommands } from "@/lib/commands";
+import { cn } from "@/lib/utils";
 import { type Checks, checksOf, type ConfirmRequest, ctStatus } from "@/lib/status";
 
 const isMac = /mac|iphone|ipad/i.test(navigator.platform);
@@ -144,10 +145,12 @@ function Row({ command: c, checks }: { command: Command; checks: Checks }) {
     );
   }
   const Icon = c.type === "page" ? PAGE_ICON[c.page] : c.action.kind === "power" ? POWER_ICON[c.action.action] : ACTION_ICON[c.action.kind];
+  // Force stop is red here as it is everywhere else.
+  const risky = c.type === "action" && c.action.kind === "power" && c.action.action === "stop";
   return (
     <>
-      <Icon aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate font-medium">{c.label}</span>
+      <Icon aria-hidden className={cn("size-4.5 shrink-0", risky ? "text-destructive" : "text-muted-foreground")} />
+      <span className={cn("min-w-0 truncate font-medium", risky && "text-destructive")}>{c.label}</span>
     </>
   );
 }

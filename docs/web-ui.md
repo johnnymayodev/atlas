@@ -36,6 +36,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action, an `atlas-ctl` that doesn't match |
+| `components/job-notices.tsx` | An update or shrink that failed and left no restore point, as part of those notices |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
 | `components/action-dialog.tsx` | The confirm dialog of every action but shrinking |
@@ -59,7 +60,9 @@ sorts by it, a second click turns the order around, and a third goes back to ID
 order. Usage starts with the highest. Containers without a value go last.
 
 Search looks at the name, ID, address and images. Every word has to match.
-"Needs action" shows the containers the number in the menu counts.
+"Needs attention" shows the containers with an update or a decision, an unhealthy
+app, or a disk that's almost full. A job that only runs isn't one of them. The
+number in the menu is another count: what the Updates page lists.
 
 A click anywhere on a row opens the panel. Its button is Update, Review when
 the panel has a choice to make, or See why when the update is blocked. The menu next to it has the power actions. Usage
@@ -89,7 +92,8 @@ The range applies to all charts. Atlas stores none of this: Proxmox keeps it, an
 The last point is the live value shown next to the chart. When Proxmox has no
 value, for example while a container was off, the line has a gap. The axis ends at
 the first round number above the peak, so a quiet container still shows a shape.
-Pointing at a chart shows the value and time there. Screen readers get the current
+Pointing at a chart shows the value and time there. Under a week's chart the labels
+are days, without the time. Screen readers get the current
 and highest value.
 
 ## Status pills
@@ -123,6 +127,11 @@ Values Atlas can't read show as "–". A failed power action shows next to the p
 buttons and above every page until it's dismissed, because it can fail after you
 closed the panel.
 
+An update or shrink that stopped before any change, or failed and was rolled back,
+leaves no restore point, and the row looks as it did before. So a notice above
+every page says so for a day, with Review and Dismiss. What was dismissed is kept
+in the browser.
+
 Escape closes the panel, and the keyboard goes back to where it was.
 
 Each part in `components/ct/` takes the CT, the state from `use-atlas.ts` and
@@ -135,7 +144,9 @@ Update, Keep, Roll back and all power actions ask first. The dialog names the
 images, the restore point type and the downtime, and stays open as it was, with
 the server's message, if the action is refused. Reboot, shutdown and force stop of a CT in
 `ATLAS_CRITICAL_CTS` need a ticked box. Focus starts on that box, otherwise on
-Cancel.
+Cancel. Once an update or rollback has started, the container's panel opens with
+its steps, and the keyboard goes to its title. Screen readers hear each step and
+the result.
 
 ## Shrinking a disk
 
