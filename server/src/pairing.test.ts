@@ -34,6 +34,9 @@ async function setup(subDir: string) {
     ATLAS_DATA_DIR: dataDir,
     ATLAS_PASSWORD_HASH: HASH,
     ATLAS_PVE_URL: "https://192.0.2.10:8006",
+    // Pairing makes Atlas connect. Nothing listens here, so that fails at once.
+    ATLAS_SSH_HOST: "127.0.0.1",
+    ATLAS_SSH_PORT: "1",
   });
   const app = createApp(config, db, { now: () => now });
   const login = await app.request(

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { createApp } from "./app";
 import { AtlasCtlError, type AtlasCtl, type CtStatus, parseInventory } from "./atlas-ctl";
 import { hashPassword, SESSION_COOKIE } from "./auth";
@@ -6,8 +7,9 @@ import { loadConfig } from "./config";
 import { openDb } from "./db/client";
 import { events, managedCts } from "./db/schema";
 import { createOps, NotConfiguredError, type Services } from "./ops";
+import { ATLAS_CTL_PATH } from "./pairing";
 import { checkPowerGuard, type ProxmoxClient, ProxmoxError, type TaskStatus, type VmSummary } from "./proxmox";
-import type { ShrinkPlan, VmFilesystem } from "./api-types";
+import type { Overview, ShrinkPlan, VmFilesystem } from "./api-types";
 import type { CheckResult, RegistryClient } from "./registry";
 
 const PASSWORD = "correct horse battery";
@@ -44,6 +46,8 @@ const PLAN: ShrinkPlan = {
   blocked: null,
 };
 
+const CTL_SHA = new Bun.CryptoHasher("sha256").update(readFileSync(ATLAS_CTL_PATH)).digest("hex");
+
 function fakes() {
   const calls: string[] = [];
   const state = {
@@ -54,6 +58,8 @@ function fakes() {
     status204: { ct: 204, job: null, restore: null } as CtStatus,
     other: [] as string[],
     refuse: null as AtlasCtlError | null,
+    /** What the host says its atlas-ctl is. */
+    version: async (): Promise<string | null> => CTL_SHA,
     remote: { "gitea/gitea:1": GITEA_NEW, "grafana/grafana:latest": "sha256:55c7" } as Record<string, string>,
     proxmoxDown: false,
     full: {} as Record<number, { disk: number; status?: string }>,
@@ -64,6 +70,7 @@ function fakes() {
     pool: { used: 1, total: 4 },
   };
   const atlasCtl: AtlasCtl = {
+    version: () => state.version(),
     inventory: async () => {
       calls.push("inventory");
       return parseInventory(inventoryLines(state.giteaId, state.restore207, state.other));
@@ -331,6 +338,63 @@ describe("overview and Check now", () => {
     for (const path of ["/api/overview", "/api/cts/207", "/api/cts/207/log", "/api/cts/207/history", "/api/host/history", "/api/events"]) {
       expect((await app.request(path, {}, IP)).status).toBe(401);
     }
+  });
+});
+
+describe("atlas-ctl on the host", () => {
+  const ctlOf = async (get: (p: string) => Response | Promise<Response>) => ((await (await get("/api/overview")).json()) as Overview).atlasCtl;
+
+  test("is asked when Atlas starts", async () => {
+    const { get } = await setup();
+    expect(await ctlOf(get)).toEqual({ state: "current", reason: null, checkedAt: 1_800_000_000_000 });
+  });
+
+  test.each([["another script", "ab12"], ["one that can't say", null]])("%s is outdated, until it's replaced", async (_, sha) => {
+    const { get, post, state } = await setup();
+    state.version = async () => sha;
+    await post("/api/check");
+    expect(await ctlOf(get)).toMatchObject({ state: "outdated" });
+    state.version = async () => CTL_SHA;
+    expect(await (await post("/api/atlas-ctl/check")).json()).toMatchObject({ state: "current" });
+    expect(await ctlOf(get)).toMatchObject({ state: "current" });
+  });
+
+  test("the setup command makes Atlas ask again", async () => {
+    const { get, post, state } = await setup();
+    state.version = async () => "ab12";
+    await post("/api/atlas-ctl/check");
+    state.version = async () => CTL_SHA;
+    expect((await post("/api/pair/manual", { hostKey: `SHA256:${"A".repeat(43)}` })).status).toBe(200);
+    expect(await ctlOf(get)).toMatchObject({ state: "current" });
+  });
+
+  test("an answer from before it was replaced doesn't count", async () => {
+    const { get, post, state } = await setup();
+    const slow = Promise.withResolvers<string>();
+    state.version = () => slow.promise;
+    const first = post("/api/atlas-ctl/check");
+    await Bun.sleep(1);
+    state.version = async () => CTL_SHA;
+    await post("/api/atlas-ctl/check");
+    slow.resolve("ab12");
+    await first;
+    expect(await ctlOf(get)).toMatchObject({ state: "current" });
+  });
+
+  test("an unreachable host is not called outdated", async () => {
+    const { get, post, state } = await setup();
+    state.version = async () => {
+      throw new AtlasCtlError("cannot reach 192.0.2.10 over SSH", "transport");
+    };
+    await post("/api/atlas-ctl/check");
+    expect(await ctlOf(get)).toMatchObject({ state: "unreachable", reason: "cannot reach 192.0.2.10 over SSH" });
+  });
+
+  test("without a paired host it isn't set up", async () => {
+    const f = fakes();
+    const { get, post } = await setup({ ...f.services, atlasCtl: new NotConfiguredError("atlas-ctl isn't set up") });
+    expect(await (await post("/api/atlas-ctl/check")).json()).toEqual({ state: "not-set-up", reason: "atlas-ctl isn't set up", checkedAt: null });
+    expect(await ctlOf(get)).toMatchObject({ state: "not-set-up" });
   });
 });
 

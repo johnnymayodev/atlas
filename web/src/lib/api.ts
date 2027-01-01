@@ -1,4 +1,5 @@
 import type {
+  AtlasCtlView,
   CtDetail,
   CtStatus,
   CtView,
@@ -63,7 +64,9 @@ const post = async <T>(path: string, body?: unknown) =>
 
 /** Atlas had a CT's job and restore point in `managed` before it could shrink disks. */
 type OlderCt = Omit<CtView, "job" | "restore"> & Partial<Pick<CtView, "job" | "restore">>;
-type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "cts"> & Partial<Overview> & { cts: OlderCt[] };
+type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "cts"> & Partial<Overview> & { cts: OlderCt[] };
+
+const NO_CTL: AtlasCtlView = { state: "checking", reason: null, checkedAt: null };
 
 export function withJob(ct: OlderCt): CtView {
   const before = ct.managed as Partial<Pick<CtView, "job" | "restore">> | null;
@@ -78,9 +81,10 @@ export const api = {
   /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
   overview: async (): Promise<Overview> => {
     const o = await get<OlderOverview>("/api/overview");
-    return { vms: [], vmsError: null, disk: NO_DISK_REPORT, ...o, cts: o.cts.map(withJob) };
+    return { vms: [], vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, ...o, cts: o.cts.map(withJob) };
   },
   check: () => post<Overview>("/api/check"),
+  checkAtlasCtl: () => post<AtlasCtlView>("/api/atlas-ctl/check"),
   pairStart: () => post<PairingStart>("/api/pair/start"),
   pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),
   ct: (id: number) => get<CtDetail>(`/api/cts/${id}`),

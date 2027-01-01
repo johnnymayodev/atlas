@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { Client, type ConnectConfig } from "ssh2";
 import type { CtStatus, Job, JobKind, JobStarted, RestorePoint, ShrinkPlan } from "./api-types";
 
-export const VERBS = ["inventory", "update", "shrink-plan", "shrink", "status", "log", "rollback", "finalize"] as const;
+export const VERBS = ["inventory", "version", "update", "shrink-plan", "shrink", "status", "log", "rollback", "finalize"] as const;
 export type Verb = (typeof VERBS)[number];
 
 export type CtLine = {
@@ -290,6 +290,19 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
   return {
     async inventory() {
       return parseInventory(await call("inventory"));
+    },
+    /** Checksum of the installed script. Null when it's from before it could say. */
+    async version(): Promise<string | null> {
+      let out: string;
+      try {
+        out = await call("version");
+      } catch (err) {
+        if (err instanceof AtlasCtlError && err.kind === "usage") return null;
+        throw err;
+      }
+      const v = parseJson(out.trim(), "version");
+      if (!isObj(v) || typeof v.sha256 !== "string") throw new AtlasCtlError("atlas-ctl version sent no checksum", "transport");
+      return v.sha256;
     },
     update: (id: number) => started("update", id),
     rollback: (id: number) => started("rollback", id),

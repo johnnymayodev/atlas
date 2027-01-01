@@ -21,6 +21,7 @@ from 1 to 9999. Proxmox gets one of four power actions.
 | `POST /api/pair/complete` | Bearer-token callback from the host setup script with `{hostKey, selfCt?}`; saves settings, activates `atlas-ctl`, and consumes the token |
 | `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), `dockerUpdatesEnabled`, last check time, the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
+| `POST /api/atlas-ctl/check` | Ask the host which `atlas-ctl` it has. Answers with `atlasCtl` as in the [overview](#overview), also when the host can't be reached |
 | `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed or has a job or restore point, and its 50 latest events |
 | `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
@@ -62,6 +63,12 @@ shrink routes work on every CT but Atlas's own.
   `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
   minute, and the overview waits 1.5 s for them at most. `vmsError` is set when
   only the VMs couldn't be read.
+- **atlasCtl**: whether the host's `atlas-ctl` is the one that belongs to this
+  Atlas: `state`, `reason` and `checkedAt`. `current` and `outdated` come from
+  comparing checksums, so `outdated` also means a changed or newer script. One that
+  doesn't know the `version` verb is `outdated` too. `unreachable` and `not-set-up` have a `reason`.
+  The host is asked when Atlas starts, at every Check now, and after pairing. It's
+  `checking` until the first answer.
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
 

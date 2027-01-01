@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { serveStatic } from "hono/serve-static";
 import { join } from "node:path";
@@ -5,7 +7,7 @@ import { installAuth } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
 import { createOps, type Services } from "./ops";
-import { createPairing, installPairingRoutes } from "./pairing";
+import { ATLAS_CTL_PATH, createPairing, installPairingRoutes } from "./pairing";
 import { installRoutes } from "./routes";
 import { buildServices } from "./services";
 
@@ -27,13 +29,21 @@ export function createApp(
   const built = opts.services ? null : buildServices(config, db);
   const services = opts.services ?? built!;
 
-  const ops = createOps(db, services, { now: opts.now, version: config.version });
+  const atlasCtlPath = opts.atlasCtlPath ?? ATLAS_CTL_PATH;
+  const ops = createOps(db, services, {
+    now: opts.now,
+    version: config.version,
+    atlasCtlSha256: createHash("sha256").update(readFileSync(atlasCtlPath)).digest("hex"),
+  });
   installRoutes(app, ops);
   ops.syncJobs();
-  installPairingRoutes(
-    app,
-    createPairing(config, db, () => built?.reload(), { now: opts.now, atlasCtlPath: opts.atlasCtlPath }),
-  );
+  void ops.checkAtlasCtl();
+  const onPaired = () => {
+    built?.reload();
+    // The setup script has just replaced atlas-ctl.
+    void ops.checkAtlasCtl();
+  };
+  installPairingRoutes(app, createPairing(config, db, onPaired, { now: opts.now, atlasCtlPath }));
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

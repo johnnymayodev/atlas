@@ -201,6 +201,8 @@ describe("command validation", () => {
     "update -1",
     "UPDATE 207",
     "inventory 207",
+    "version 207",
+    "version; id",
     "status",
     "job update 207",
     "update\n207",
@@ -224,6 +226,14 @@ describe("command validation", () => {
     const r = ssh(cmd);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("usage:");
+    expect(await calls()).toEqual([]);
+  });
+
+  test("version is the script's checksum, also when cts.conf is broken", async () => {
+    await writeConf("[207]\nrecipe = shell\n");
+    const r = ssh("version");
+    expect([r.code, r.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(r.stdout)).toEqual({ sha256: new Bun.CryptoHasher("sha256").update(readFileSync(SCRIPT)).digest("hex") });
     expect(await calls()).toEqual([]);
   });
 

@@ -16,6 +16,9 @@ import type { Config } from "./config";
 import type { Db } from "./db/client";
 import { getSetting, setSetting } from "./settings";
 
+/** The atlas-ctl that belongs to this Atlas. The setup script installs it on the host. */
+export const ATLAS_CTL_PATH = join(import.meta.dir, "../../host/atlas-ctl");
+
 const PAIR_TTL_MS = 15 * 60 * 1000;
 const FINGERPRINT_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const PUBKEY_RE = /^ssh-ed25519 [A-Za-z0-9+/]+=*$/;
@@ -188,7 +191,7 @@ export function createPairing(
   opts: { now?: () => number; atlasCtlPath?: string } = {},
 ) {
   const now = opts.now ?? Date.now;
-  const atlasCtlPath = opts.atlasCtlPath ?? join(import.meta.dir, "../../host/atlas-ctl");
+  const atlasCtlPath = opts.atlasCtlPath ?? ATLAS_CTL_PATH;
   let active: ActiveToken | null = null;
 
   function verifyToken(candidate: string | undefined): boolean {

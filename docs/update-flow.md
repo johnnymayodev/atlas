@@ -14,6 +14,7 @@ root disk needs no entry there: it works for every CT except Atlas's own.
 | Verb | What it does | Output |
 |---|---|---|
 | `inventory` | Reads every CT in `cts.conf` | One JSON line per CT, then one per container in it |
+| `version` | The script's own SHA-256, also when `cts.conf` has a mistake. Atlas compares it with the `atlas-ctl` it comes with | `{"sha256":"…"}` |
 | `update <id>` | Runs preflight, then starts a detached update job | `{"ct":207,"job":"update","unit":"atlas-update-207"}` |
 | `shrink-plan <id>` | How small the root disk can get, or why it can't. Changes nothing | See below |
 | `shrink <id> <gib>` | Runs the same checks, then starts a detached job that moves the CT onto a root disk of `<gib>` GiB | `{"ct":207,"job":"shrink","unit":"atlas-shrink-207"}` |
@@ -238,7 +239,8 @@ What's different:
 - **A rollback takes Atlas's database back too.** When Atlas starts, it reads
   `status` for every managed CT, so it knows about jobs that ran since.
 - **atlas-ctl isn't updated with it.** Atlas can't replace what it's allowed to
-  run as root (see `security.md`). `host-setup.md` says when to do that by hand.
+  run as root (see `security.md`). Atlas
+  says when it doesn't match, and `host-setup.md` has how to do that by hand.
 
 The setup script writes this section when it makes a new `cts.conf` and Atlas
 runs in a CT with Compose and the published image. It never changes an existing

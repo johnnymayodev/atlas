@@ -13,7 +13,7 @@ panel over the page it was opened from.
 | `/` | The host's usage, and a table of all containers |
 | `/updates` | Containers with something to do, and those that couldn't be checked |
 | `/activity` | The latest events |
-| `/host` | CPU and memory over time, the containers that use the most, details, and the disks of VMs |
+| `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the disks of VMs |
 | `/ct/:id` | One container, in the panel. The page behind it is the container list when the link is opened directly |
 
 Links from older versions with `/images`, `/updates` or `/power` after the ID
@@ -35,7 +35,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/ct-panel.tsx`, `components/ct/` | The panel, and its parts: callout, job, power, usage, images, facts, history |
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
-| `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
+| `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action, an `atlas-ctl` that doesn't match |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
 | `components/action-dialog.tsx` | The confirm dialog of every action but shrinking |
@@ -151,6 +151,16 @@ isn't in `cts.conf`.
 An update of Atlas doesn't update `atlas-ctl`. If that's too old to shrink disks,
 the dialog says so and has a button that shows the setup command, which installs
 the one that belongs to this version.
+
+## atlas-ctl
+
+When the host's `atlas-ctl` isn't the one that belongs to this version of Atlas, a
+notice above every page says so until it's replaced. Its button shows the setup
+command. The dialog waits for the command to report back and then says it's done.
+
+The Host page has a box for it: its status, when it was last asked, how many
+containers it can update, the command, and Check again for when it was replaced in
+another way. Atlas can't replace it or edit `cts.conf` itself (see `security.md`).
 
 ## When Atlas updates itself
 

@@ -160,11 +160,12 @@ On another Docker host, or to do it by hand:
 docker compose pull && docker compose up -d
 ```
 
-An update doesn't change `atlas-ctl` on the Proxmox host. If a release needs a
-newer one, run the command from step 3 again, or copy the release's
-`host/atlas-ctl` to `/usr/local/sbin/atlas-ctl`. Your existing
-`/etc/atlas/cts.conf` is kept untouched. Atlas shows the command when you press
-**Shrink disk** and `atlas-ctl` is too old for it.
+An update doesn't change `atlas-ctl` on the Proxmox host. Atlas tells you when it
+no longer matches: press **Show the command** in that notice, or **Update
+atlas-ctl** on the Host page, and run the command as root on the Proxmox host. You
+can also copy the release's `host/atlas-ctl` to `/usr/local/sbin/atlas-ctl` and
+press **Check again** on the Host page. Your existing
+`/etc/atlas/cts.conf` is kept untouched.
 
 ## Remove Atlas
 

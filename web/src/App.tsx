@@ -100,6 +100,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     onRange: setRange,
     onAction: setAction,
     onEnableUpdates: () => setSetup("updates"),
+    onUpdateCtl: () => setSetup("ctl"),
   };
   // On phones the panel covers everything else, so nothing behind it takes the keyboard.
   const covered = openId !== undefined && !wide;
@@ -125,7 +126,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           signOutError={signOutError}
         />
         <main ref={main} id="main" tabIndex={-1} className="min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5">
-          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} className="mb-4" />
+          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
           {page === "containers" && <ContainersPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} />}
           {page === "activity" && <ActivityPage {...props} />}
