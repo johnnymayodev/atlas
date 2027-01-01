@@ -60,7 +60,8 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
 
 /** Only what the CT's own panel would let you press right now. */
 function actionsOf(ct: CtView, powering: boolean): { label: string; also?: string; action: ConfirmRequest }[] {
-  if (isActive(ct.job)) return [];
+  // A reboot or shutdown under way would pull the container from under an update.
+  if (isActive(ct.job) || powering) return [];
   const { id } = ct;
   const name = ctName(ct);
   const d = decision(ct);
@@ -68,8 +69,6 @@ function actionsOf(ct: CtView, powering: boolean): { label: string; also?: strin
     ...(canOfferUpdate(ct) && !blockedReason(ct) ? [{ label: `Update ${name}`, action: { kind: "update", id } as const }] : []),
     ...(d?.rollback ? [{ label: `Roll back ${name}`, action: { kind: "rollback", id } as const }] : []),
     ...(d ? [{ label: d.keepLabel === "Keep as it is" ? `Keep ${name} as it is` : `${d.keepLabel} of ${name}`, action: { kind: "keep", id } as const }] : []),
-    ...(powering
-      ? []
-      : powerActions(ct).map((action) => ({ label: `${POWER_LABEL[action]} ${name}`, also: ALSO[action], action: { kind: "power", id, action } as const }))),
+    ...powerActions(ct).map((action) => ({ label: `${POWER_LABEL[action]} ${name}`, also: ALSO[action], action: { kind: "power", id, action } as const })),
   ];
 }

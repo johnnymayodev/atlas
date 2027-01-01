@@ -187,6 +187,8 @@ export type Overview = {
   disk: DiskReport;
   /** Why host or CT data from Proxmox is missing, if it is. */
   proxmoxError: string | null;
+  /** False when a Proxmox setting is missing, so nobody has connected Atlas to Proxmox yet. */
+  proxmoxSetUp: boolean;
   /** True when atlas-ctl is paired and ready for Docker update checks/updates. */
   dockerUpdatesEnabled: boolean;
   atlasCtl: AtlasCtlView;

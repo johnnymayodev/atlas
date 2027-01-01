@@ -6,9 +6,10 @@ import { Meter } from "@/components/ui/meter";
 import { RangePicker, UsageChart } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
 import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
-import { NO_USAGE } from "@/lib/disk";
+import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
+import { cn } from "@/lib/utils";
 
 export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
   const { host, cts, disk } = overview;
@@ -27,7 +28,7 @@ export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates
         </Box>
         <Ranking title="Memory by container" aside="In use" cts={running} value={(c) => c.mem} text={bytes} />
         <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} limits={disk.thresholds} />
-        <Box title="Details" className="lg:col-span-2">
+        <Box id="host-details" title="Details" className="lg:col-span-2">
           <Facts
             items={[
               ["Uptime", host && duration(host.uptime)],
@@ -63,14 +64,17 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
   const managed = overview.cts.filter((c) => c.managed).length;
   return (
     <Box title="atlas-ctl" aside="The helper on your Proxmox host" className="md:col-span-2 lg:col-span-6">
-      <Facts
-        items={[
-          ["Status", CTL_STATE[state]],
-          ["Problem", state === "unreachable" ? reason : null],
-          ["Last asked", checkedAt === null ? null : ago(checkedAt, now)],
-          ["Containers it can update", overview.lastCheck === null ? null : `${managed}, from /etc/atlas/cts.conf`],
-        ]}
-      />
+      {/* The box is as wide as the page. The rows aren't, so each value stays next to its name. */}
+      <div className="max-w-lg">
+        <Facts
+          items={[
+            ["Status", CTL_STATE[state]],
+            ["Problem", state === "unreachable" ? reason : null],
+            ["Last asked", checkedAt === null ? null : ago(checkedAt, now)],
+            ["Containers it can update", overview.lastCheck === null ? null : `${managed}, from /etc/atlas/cts.conf`],
+          ]}
+        />
+      </div>
       {atlas.ctlError && (
         <p role="alert" className="text-destructive">
           {atlas.ctlError}
@@ -97,7 +101,7 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
 /** VMs only have their disks here. How full they are is known when the guest agent answers, otherwise just their size. */
 function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) {
   return (
-    <Box title="Virtual machine disks" className="md:col-span-2 lg:col-span-6">
+    <Box id="vm-disks" title="Virtual machine disks" className="md:col-span-2 lg:col-span-6">
       {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
       <ul className="grid gap-x-8 gap-y-5 md:grid-cols-2 lg:grid-cols-3">
         {vms.map((vm) => (
@@ -151,13 +155,16 @@ function Ranking({ title, aside, cts, value, text, max, limits }: {
     <Box title={title} aside={aside} className="lg:col-span-2">
       {rows.length ? (
         <ul className="flex flex-col">
-          {rows.map(({ ct, v }) => (
-            <li key={ct.id} className="grid min-h-7 grid-cols-[6rem_minmax(0,1fr)_4rem] items-center gap-2.5 max-split:min-h-11">
-              <CtLink ct={ct} className="truncate font-normal" />
-              <Meter value={(v / most) * 100} label={title} plain={max === undefined} limits={limits} />
-              <span className="text-right text-xs">{text(v)}</span>
-            </li>
-          ))}
+          {rows.map(({ ct, v }) => {
+            const level = limits ? usageLevel((v / most) * 100, limits) : null;
+            return (
+              <li key={ct.id} className="grid min-h-7 grid-cols-[6rem_minmax(0,1fr)_4rem] items-center gap-2.5 max-split:min-h-11">
+                <CtLink ct={ct} className="truncate font-normal" />
+                <Meter value={(v / most) * 100} label={title} plain={max === undefined} limits={limits} />
+                <span className={cn("text-right text-xs", level && ["font-semibold", LEVEL_TEXT[level]])}>{text(v)}</span>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="text-muted-foreground">No running containers to compare.</p>

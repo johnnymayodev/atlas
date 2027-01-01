@@ -71,6 +71,8 @@ shrink routes work on every CT but Atlas's own.
   `checking` until the first answer.
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
+- **proxmoxSetUp**: false when a Proxmox setting is missing. The UI then says how
+  to set it, and doesn't offer host pairing yet.
 
 ### Disk warnings
 

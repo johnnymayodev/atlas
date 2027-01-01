@@ -5,11 +5,11 @@ import { ctName, ctStatus, needsAttention, type Tone } from "./status";
 export type CtFilter = "all" | "running" | "stopped" | "attention";
 
 /** `limits` say when a disk counts as almost full. */
-export const CT_FILTERS: readonly { id: CtFilter; label: string; has: (ct: CtView, limits: DiskThresholds) => boolean }[] = [
+export const CT_FILTERS: readonly { id: CtFilter; label: string; short?: string; has: (ct: CtView, limits: DiskThresholds) => boolean }[] = [
   { id: "all", label: "All", has: () => true },
   { id: "running", label: "Running", has: (ct) => ct.status === "running" },
   { id: "stopped", label: "Stopped", has: (ct) => ct.status !== null && ct.status !== "running" },
-  { id: "attention", label: "Needs attention", has: needsAttention },
+  { id: "attention", label: "Needs attention", short: "Attention", has: needsAttention },
 ];
 
 
@@ -27,7 +27,8 @@ export type SortKey = "name" | "status" | "updates" | "cpu" | "mem" | "disk" | "
 /** Null is by ID. */
 export type Sort = { key: SortKey; desc: boolean } | null;
 
-const URGENCY: Record<Tone, number> = { bad: 0, warn: 1, info: 2, idle: 3, ok: 4 };
+// What failed, then what waits for a decision or runs, then updates: the order of the Updates page.
+const URGENCY: Record<Tone, number> = { bad: 0, info: 1, warn: 2, idle: 3, ok: 4 };
 const share = (used: number | null, total: number | null) => (used === null || !total ? null : used / total);
 const live = (ct: CtView, value: number | null) => (ct.status === "running" ? value : null);
 

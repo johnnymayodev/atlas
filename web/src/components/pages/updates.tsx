@@ -1,11 +1,12 @@
-import { CheckButton, checkedText, EnableNotice } from "@/components/check-updates";
-import { CtActions } from "@/components/ct/ct-actions";
+import { CheckButton, CheckedText, EnableNotice } from "@/components/check-updates";
+import { CtActions, isPowering } from "@/components/ct/ct-actions";
 import { CtJob } from "@/components/ct/ct-job";
 import { CtIcon } from "@/components/ct-icon";
 import type { PageProps } from "@/components/page";
 import { boxClass, PageHeader } from "@/components/parts";
 import { CtLink } from "@/components/route-link";
 import { StatusPill } from "@/components/status-pill";
+import { Button } from "@/components/ui/button";
 import type { CtView } from "@/lib/api";
 import { PAGE_TITLE } from "@/lib/route";
 import { shortImage } from "@/lib/format";
@@ -17,7 +18,7 @@ export function UpdatesPage(props: PageProps) {
   const { pending, unchecked } = updateLists(overview.cts);
   return (
     <>
-      <PageHeader title={PAGE_TITLE.updates} sub={checkedText(overview, now)} action={<CheckButton {...props} />} />
+      <PageHeader title={PAGE_TITLE.updates} sub={<CheckedText overview={overview} now={now} />} action={<CheckButton {...props} />} />
       <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
       {pending.length > 0 && <List {...props} cts={pending} />}
       {!pending.length && overview.dockerUpdatesEnabled && (
@@ -56,7 +57,7 @@ const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] })
             <CtLink ct={ct} />
             <StatusPill status={ctStatus(ct, checksOf(overview))} />
           </p>
-          {canOfferUpdate(ct) && !blockedReason(ct) && <p className="font-mono text-xs wrap-anywhere">{newImages(ct).join(", ")}</p>}
+          {canOfferUpdate(ct) && <p className="font-mono text-xs wrap-anywhere">{newImages(ct).join(", ")}</p>}
           <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, checksOf(overview)).text}</p>
           {isActive(ct.job) && (
             <div className="mt-3 max-w-md">
@@ -65,7 +66,13 @@ const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] })
           )}
         </div>
         <div className="flex flex-wrap gap-2 empty:hidden max-split:w-full max-split:*:flex-1">
-          <CtActions ct={ct} onAction={onAction} />
+          <CtActions ct={ct} atlas={atlas} onAction={onAction} />
+          {/* The one thing that unblocks it from here. */}
+          {canOfferUpdate(ct) && blockedReason(ct) && ct.status === "stopped" && !ct.self && (
+            <Button variant="secondary" disabled={isPowering(atlas, ct.id)} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
+              Start
+            </Button>
+          )}
         </div>
       </li>
     ))}

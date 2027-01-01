@@ -79,7 +79,7 @@ describe("quick search offers only what a container allows", () => {
     ["Atlas's own", [], ct(1, "x", null, { self: true })],
     ["one Proxmox can't be asked about", [], ct(1, "x", null, { status: null })],
     ["a busy one", [], ct(1, "x", { updates: 1, restore, job: job("running") })],
-    ["one with a power task running", ["Update x"], ct(1, "x", { updates: 1 }), new Set([1])],
+    ["one with a power task running", [], ct(1, "x", { updates: 1 }), new Set([1])],
     ["one with an update", ["Update x", ...power], ct(1, "x", { updates: 1 })],
     ["one low on disk", power, ct(1, "x", { updates: 1, freeBytes: GiB })],
     ["a stopped one with an update", ["Start x"], ct(1, "x", { updates: 1 }, { status: "stopped" })],

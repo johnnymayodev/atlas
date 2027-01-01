@@ -53,6 +53,11 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
   }
   const power = atlas.power[id];
   const powering = power !== undefined && !power.error;
+  const images = (
+    <Section title="Images">
+      <CtImages ct={ct} />
+    </Section>
+  );
   return (
     <Frame key={id} icon={<CtIcon ct={ct} />} title={ctName(ct)} sub={<CtRunning ct={ct} />} bodyRef={body} onClose={onClose}>
       {ct.self && (
@@ -65,6 +70,8 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
       <Section title="Power">
         <CtPower ct={ct} atlas={atlas} onAction={onAction} />
       </Section>
+      {/* What Atlas manages is here for its apps, so they come before the charts. */}
+      {ct.managed && images}
       <CtUsage
         ct={ct}
         now={now}
@@ -73,9 +80,7 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
         limits={overview.disk.thresholds}
         onShrink={canOfferShrink(ct, overview.dockerUpdatesEnabled) && !powering ? () => onAction({ kind: "shrink", id }) : undefined}
       />
-      <Section title="Images">
-        <CtImages ct={ct} />
-      </Section>
+      {!ct.managed && images}
       <Section title="Details">
         <CtFacts ct={ct} />
       </Section>

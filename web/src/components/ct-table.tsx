@@ -30,6 +30,8 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
 ];
 const WIDE_CELL = "hidden @3xl:table-cell";
 
+const BY_URGENCY: Sort = { key: "updates", desc: false };
+
 /** The edge of a row whose disk is getting full. */
 const ROW_MARK = {
   warning: "shadow-[inset_3px_0_0_var(--warning-fill)]",
@@ -44,14 +46,16 @@ type Props = Pick<PageProps, "atlas" | "onAction"> & {
   checks: Checks;
   /** The one with its panel open. */
   open?: number;
+  filter: CtFilter;
+  onFilter: (filter: CtFilter) => void;
 };
 
-export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
+export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, onAction }: Props) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<CtFilter>("all");
   const [sort, setSort] = useState<Sort>(null);
   const has = CT_FILTERS.find((f) => f.id === filter)!.has;
-  const rows = sortCts(cts.filter((c) => has(c, limits) && matchesCt(c, query)), sort);
+  // What needs attention comes worst first, unless a column was picked.
+  const rows = sortCts(cts.filter((c) => has(c, limits) && matchesCt(c, query)), sort ?? (filter === "attention" ? BY_URGENCY : null));
 
   // The whole row opens the container. The name is the link, for the keyboard and new tabs.
   const openRow = (e: MouseEvent, id: number) => {
@@ -62,7 +66,7 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
 
   return (
     <section aria-label="Containers" className={cn(boxClass, "@container")}>
-      <div className="flex flex-wrap items-center gap-3 p-3">
+      <div id="ct-filters" className="flex scroll-mt-4 flex-wrap items-center gap-3 p-3">
         <label className="relative w-full split:w-65">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -80,9 +84,13 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
         <Segmented
           label="Filter"
           value={filter}
-          options={CT_FILTERS.map((f) => ({ id: f.id, label: `${f.label} ${cts.filter((c) => f.has(c, limits)).length}` }))}
-          onChange={setFilter}
-          className="max-split:w-full max-split:*:px-1"
+          options={CT_FILTERS.map((f) => {
+            const n = cts.filter((c) => f.has(c, limits)).length;
+            // The long one has a short name on phones, so four fit with two-digit counts.
+            return { id: f.id, label: f.short ? <><span className="max-split:hidden">{f.label}</span><span className="split:hidden">{f.short}</span> {n}</> : `${f.label} ${n}` };
+          })}
+          onChange={onFilter}
+          className="max-split:w-full max-split:*:flex-auto max-split:*:px-1"
         />
         <p role="status" className="ml-auto text-xs text-muted-foreground max-split:sr-only">
           {rows.length} of {cts.length}

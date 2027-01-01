@@ -39,7 +39,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/job-notices.tsx` | An update or shrink that failed and left no restore point, as part of those notices |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
-| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking |
+| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking. Updating or rolling back a critical CT asks for the same tick as rebooting it; only the power actions are also checked by the server |
 | `components/shrink-dialog.tsx`, `lib/shrink.ts` | The dialog that asks for a new disk size, and the check of that number |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates, or for updating `atlas-ctl` |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
@@ -60,9 +60,19 @@ sorts by it, a second click turns the order around, and a third goes back to ID
 order. Usage starts with the highest. Containers without a value go last.
 
 Search looks at the name, ID, address and images. Every word has to match.
-"Needs attention" shows the containers with an update or a decision, an unhealthy
-app, or a disk that's almost full. A job that only runs isn't one of them. The
-number in the menu is another count: what the Updates page lists.
+"Needs attention" shows the containers with an update or a decision, an app that's
+unhealthy or not running, a critical container that's off, or a disk that's almost
+full. A job that only runs isn't one of them. With that filter on, the rows are worst
+first until a column is picked. The number in the menu is another count: what the
+Updates page lists.
+
+The last cell of the strip above the table is the verdict: how many containers need
+attention, which turns the filter on when pressed, or "Nothing needs attention". It
+only says the latter after a check from the last 24 hours. Containers where something
+is broken are also named in a red line above every page ("Needs you now").
+
+Nothing checks by itself. When the last check is more than a day old, the page header
+says so in amber, because app health and updates may have changed since.
 
 A click anywhere on a row opens the panel. Its button is Update, Review when
 the panel has a choice to make, or See why when the update is blocked. The menu next to it has the power actions. Usage
@@ -104,12 +114,14 @@ and highest value.
 | Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
 | Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
-| Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk |
+| Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
 | App unhealthy | The CT runs, and one of its running Docker containers said it was unhealthy at the last check |
+| App not running | The CT runs, and Docker keeps restarting one of its containers, or gave up on it (`restarting`, `dead`) |
 | Update available / N updates | New images, with an Update button |
 | Update blocked | New images, but the CT is stopped or low on disk. It has its own icon and no Update button. The panel and the Updates page say why |
-| Couldn't check | A registry didn't answer for at least one image |
+| Couldn't check | A registry didn't answer for at least one image. Amber, with its own icon |
+| App stopped | Nothing else to say, but one of its Docker containers had exited. Amber and not counted as needing attention: one-time setup containers do that |
 | Up to date | None of the above |
 
 "Update blocked" is only a hint from the last check. atlas-ctl's preflight
@@ -119,7 +131,10 @@ decides, and the dialog shows its reason if it refuses.
 
 It starts with a callout. That says what state the CT is in and why, and has the
 buttons for it: Update, Roll back or Keep. While the host isn't paired, the button
-is Enable updates. The words come from `ctSummary` in
+is Enable updates. When the text says to press Check now, that button is there too,
+and a container that isn't managed shows the lines to add to `cts.conf`. Update, Keep
+and Roll back are off while a power action runs. For a managed container, Images come
+before the usage charts. The log stays open after a job that failed. The words come from `ctSummary` in
 `lib/status.ts`. The steps of the running or last job come next. When a job
 starts, the panel scrolls up to them.
 
@@ -157,7 +172,9 @@ point, or while the host isn't paired. Quick search doesn't offer it.
 The dialog first asks the host what's possible, which takes a few seconds. Then it
 shows the smallest and largest size, how full the new disk would be, how much
 space the backup needs, the downtime, and which host folders are mounted. It
-starts with the smallest size. A size outside the range can't be sent. If the CT
+starts with a size that leaves the new disk about 60% full, inside that range, and
+marks the fullness when Atlas would warn about such a disk. If the host can't be
+asked, the dialog has Try again. A size outside the range can't be sent. If the CT
 can't be shrunk, the dialog only says why. A CT in `ATLAS_CRITICAL_CTS` needs a
 ticked box here too.
 
@@ -184,7 +201,8 @@ another way. Atlas can't replace it or edit `cts.conf` itself (see `security.md`
 
 The API is gone while Atlas restarts. As long as the last known job of Atlas's
 own CT was running, the page says that it's restarting instead of showing an
-error, and keeps polling.
+error, and keeps polling. A 502, 503 or 504 without Atlas's own error in it
+counts as gone too: that's a reverse proxy answering in its place.
 
 The page itself is still the old one after that. When `version` in the overview
 differs from the first one the page saw, a notice offers to reload it.

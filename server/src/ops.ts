@@ -527,6 +527,7 @@ export function createOps(db: Db, services: Services, opts: {
       vmsError: proxmoxError ? null : vmsError,
       disk: diskReport({ cts: list, vms, storage }, services.disk),
       proxmoxError,
+      proxmoxSetUp: !(px instanceof NotConfiguredError),
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
       atlasCtl: atlasCtlView(),
       lastCheck: last?.at.getTime() ?? null,

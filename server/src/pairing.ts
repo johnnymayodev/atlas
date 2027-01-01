@@ -224,7 +224,7 @@ export function createPairing(
 
   function savePairing(body: { hostKey?: unknown; selfCt?: unknown }): { ok: true } | { error: string; status: 400 } {
     if (typeof body.hostKey !== "string" || !FINGERPRINT_RE.test(body.hostKey.trim())) {
-      return { error: "hostKey must be an SSH SHA256 fingerprint (SHA256:...)", status: 400 };
+      return { error: "Enter the fingerprint as the command printed it. It starts with SHA256:", status: 400 };
     }
     let selfCt: number | null = null;
     if (body.selfCt !== undefined && body.selfCt !== null) {

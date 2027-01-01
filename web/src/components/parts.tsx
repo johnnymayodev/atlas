@@ -21,9 +21,10 @@ export function PageHeader({ title, sub, action }: { title: string; sub?: ReactN
 export const boxClass = "min-w-0 rounded-lg border bg-card";
 
 /** A titled box on a page. */
-export function Box({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
+/** With an `id`, a link elsewhere can scroll to it and put the keyboard there. */
+export function Box({ id, title, aside, className, children }: { id?: string; title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <section className={cn(boxClass, "p-4", className)}>
+    <section id={id} tabIndex={id ? -1 : undefined} className={cn(boxClass, "scroll-mt-4 p-4", className)}>
       <Section title={title} aside={aside}>
         {children}
       </Section>

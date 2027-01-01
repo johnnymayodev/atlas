@@ -4,7 +4,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import type { CtView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
-import { blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "@/lib/status";
+import type { Atlas } from "@/hooks/use-atlas";
+import { appProblem, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
@@ -12,14 +13,21 @@ import type { CtProps } from "./types";
 /** Whether `CtActions` has anything to show. */
 export const hasActions = (ct: CtView) => decision(ct) !== null || (canOfferUpdate(ct) && blockedReason(ct) === null);
 
+/** A reboot, shutdown or start is under way. Nothing else should start until it's through. */
+export const isPowering = (atlas: Atlas, id: number) => {
+  const power = atlas.power[id];
+  return power !== undefined && !power.error;
+};
+
 /** What a CT waits for: an update, or a decision about its restore point. Nothing for a blocked update: the text next to it says why. */
-export function CtActions({ ct, onAction }: Pick<CtProps, "ct" | "onAction">) {
+export function CtActions({ ct, atlas, onAction }: CtProps) {
+  const busy = isPowering(atlas, ct.id);
   const d = decision(ct);
   if (!d) {
     const n = ct.managed?.updates ?? 0;
     return (
       hasActions(ct) && (
-        <Button onClick={() => onAction({ kind: "update", id: ct.id })}>
+        <Button disabled={busy} onClick={() => onAction({ kind: "update", id: ct.id })}>
           Update {n} image{n === 1 ? "" : "s"}
         </Button>
       )
@@ -27,11 +35,11 @@ export function CtActions({ ct, onAction }: Pick<CtProps, "ct" | "onAction">) {
   }
   return (
     <>
-      <Button variant={d.tone === "info" ? "default" : "secondary"} onClick={() => onAction({ kind: "keep", id: ct.id })}>
+      <Button variant={d.tone === "info" ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "keep", id: ct.id })}>
         {d.keepLabel}
       </Button>
       {d.rollback && (
-        <Button variant={d.tone === "bad" ? "default" : "secondary"} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
+        <Button variant={d.tone === "bad" ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
           Roll back
         </Button>
       )}
@@ -42,8 +50,8 @@ export function CtActions({ ct, onAction }: Pick<CtProps, "ct" | "onAction">) {
 /** The end of a CT's row: its next step, and the power actions behind a menu. */
 export function CtRowActions({ ct, atlas, onAction }: CtProps) {
   const name = ctName(ct);
-  const power = atlas.power[ct.id];
-  const busy = isActive(ct.job) || (power !== undefined && !power.error);
+  const powering = isPowering(atlas, ct.id);
+  const busy = isActive(ct.job) || powering;
   const powers = powerActions(ct);
   return (
     <div className="flex justify-end gap-1">
@@ -52,12 +60,17 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
           Review
         </RouteLink>
       ) : hasActions(ct) ? (
-        <Button aria-label={`Update ${name}`} onClick={() => onAction({ kind: "update", id: ct.id })}>
+        <Button aria-label={`Update ${name}`} disabled={powering} onClick={() => onAction({ kind: "update", id: ct.id })}>
           Update
         </Button>
+      ) : canOfferUpdate(ct) ? (
+        <RouteLink to={ctPath(ct.id)} aria-label={`See why the update of ${name} is blocked`} className={cn(buttonVariants({ variant: "secondary" }))}>
+          See why
+        </RouteLink>
       ) : (
-        canOfferUpdate(ct) && (
-          <RouteLink to={ctPath(ct.id)} aria-label={`See why the update of ${name} is blocked`} className={cn(buttonVariants({ variant: "secondary" }))}>
+        appProblem(ct) &&
+        !isActive(ct.job) && (
+          <RouteLink to={ctPath(ct.id)} aria-label={`See what's wrong with ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
             See why
           </RouteLink>
         )

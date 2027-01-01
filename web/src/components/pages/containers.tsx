@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { CheckButton, checkedText, EnableNotice } from "@/components/check-updates";
+import { CircleCheck, CircleDashed, CircleX, TriangleAlert } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { CheckButton, CheckedText, EnableNotice } from "@/components/check-updates";
 import { CtTable } from "@/components/ct-table";
 import type { PageProps } from "@/components/page";
 import { boxClass, PageHeader, UsageBar } from "@/components/parts";
@@ -9,18 +10,24 @@ import { useHistory } from "@/hooks/use-history";
 import type { Overview } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
-import { checksOf } from "@/lib/status";
+import type { CtFilter } from "@/lib/ct-list";
+import { checksOf, isBroken, isStale, needsAttention } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function ContainersPage(props: PageProps & { open?: number }) {
   const { overview, now } = props;
+  const [filter, setFilter] = useState<CtFilter>("all");
+  const showAttention = () => {
+    setFilter("attention");
+    document.getElementById("ct-filters")?.scrollIntoView({ block: "nearest" });
+  };
   return (
     <>
-      <PageHeader title={PAGE_TITLE.containers} sub={checkedText(overview, now)} action={<CheckButton {...props} />} />
+      <PageHeader title={PAGE_TITLE.containers} sub={<CheckedText overview={overview} now={now} />} action={<CheckButton {...props} />} />
       <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
-      <HostStrip overview={overview} />
+      <HostStrip overview={overview} now={now} onAttention={showAttention} />
       {overview.cts.length ? (
-        <CtTable cts={overview.cts} limits={overview.disk.thresholds} checks={checksOf(overview)} open={props.open} atlas={props.atlas} onAction={props.onAction} />
+        <CtTable cts={overview.cts} limits={overview.disk.thresholds} checks={checksOf(overview)} open={props.open} filter={filter} onFilter={setFilter} atlas={props.atlas} onAction={props.onAction} />
       ) : (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
           {overview.proxmoxError ? "Atlas can't list the containers until it can read Proxmox." : "This host has no containers yet. New ones show up here."}
@@ -30,8 +37,9 @@ export function ContainersPage(props: PageProps & { open?: number }) {
   );
 }
 
-/** The host at a glance. CPU and memory show their last day, and lead to the full charts. */
-function HostStrip({ overview: { host, cts, disk } }: { overview: Overview }) {
+/** The host at a glance. CPU and memory show their last day, and lead to the full charts. The last cell is the verdict on the containers. */
+function HostStrip({ overview, now, onAttention }: { overview: Overview; now: number; onAttention: () => void }) {
+  const { host, cts, disk } = overview;
   const history = useHistory(null, "day");
   const storage = host?.storage;
   const running = cts.filter((c) => c.status === "running").length;
@@ -50,7 +58,13 @@ function HostStrip({ overview: { host, cts, disk } }: { overview: Overview }) {
         limits={disk.thresholds}
         note={disk.overcommit && `Overcommitted: ${bytes(disk.overcommit.allocated)} allotted`}
       />
-      <UsageBar label="Running" text={host ? `${running} of ${cts.length} containers` : null} pct={host ? percent(running, cts.length) : null} plain />
+      <div>
+        <p className="mb-1.5 flex justify-between gap-2">
+          <span className="text-muted-foreground">Running</span>
+          <span className="text-right">{host ? `${running} of ${cts.length} containers` : "–"}</span>
+        </p>
+        <Verdict overview={overview} now={now} onAttention={onAttention} />
+      </div>
     </section>
   );
 }
@@ -61,3 +75,38 @@ const ToHost = ({ label, value, children }: { label: string; value: string; chil
     {children}
   </RouteLink>
 );
+
+const VERDICT = "flex items-center gap-1.5 font-semibold";
+
+/**
+ * One line on all containers: how many need someone, or that none does. It only says "nothing" when a recent
+ * check backs that up.
+ */
+function Verdict({ overview, now, onAttention }: { overview: Overview; now: number; onAttention: () => void }) {
+  const need = overview.cts.filter((c) => needsAttention(c, overview.disk.thresholds));
+  if (need.length) {
+    const broken = need.some(isBroken);
+    const Icon = broken ? CircleX : TriangleAlert;
+    return (
+      <button type="button" onClick={onAttention} className={cn(VERDICT, "rounded-xs hover:underline", broken ? "text-destructive" : "text-warning")}>
+        <Icon aria-hidden className="size-4 shrink-0" />
+        {need.length} need{need.length === 1 ? "s" : ""} attention
+      </button>
+    );
+  }
+  const checks = checksOf(overview);
+  if (checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError) {
+    return (
+      <p className={cn(VERDICT, "text-success")}>
+        <CircleCheck aria-hidden className="size-4 shrink-0" />
+        Nothing needs attention
+      </p>
+    );
+  }
+  return (
+    <p className={cn(VERDICT, "font-normal text-muted-foreground")}>
+      <CircleDashed aria-hidden className="size-4 shrink-0" />
+      {overview.proxmoxError ? "Can't read Proxmox" : checks === "unpaired" ? "Apps aren't checked yet" : checks === "unchecked" ? "Not checked yet" : "The last check is old"}
+    </p>
+  );
+}

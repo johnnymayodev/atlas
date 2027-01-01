@@ -14,5 +14,14 @@ export function checkSize(text: string, plan: ShrinkPlan): { gib: number } | { p
   return { gib };
 }
 
+/**
+ * The size the dialog starts with: about 60% full, so there's room to grow and for the next update. The smallest
+ * size atlas-ctl takes would leave the disk close to a warning.
+ */
+export function defaultSize({ minGib, maxGib, used }: ShrinkPlan): number | null {
+  if (minGib === null || maxGib === null || used === null) return minGib;
+  return Math.min(maxGib, Math.max(minGib, Math.ceil(used / 0.6 / GiB)));
+}
+
 /** How full the new disk would be, in percent. */
 export const fullAfter = (plan: ShrinkPlan, gib: number) => (plan.used === null ? null : Math.ceil((plan.used * 100) / (gib * GiB)));

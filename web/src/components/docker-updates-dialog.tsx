@@ -14,8 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import { api, type PairingStart } from "@/lib/api";
+import { canOfferUpdate, sentence } from "@/lib/status";
 
 const POLL_MS = 2_500;
+
+/** Names that mean "this computer", which is a different one on the Proxmox host. */
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
 async function copyText(text: string): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
@@ -153,7 +157,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
         <AlertDialogTitle>{again ? AGAIN[reason].title : "Enable Docker updates"}</AlertDialogTitle>
-        {!updated && (
+        {!updated && !connected && (
           <AlertDialogDescription>
             {again
               ? AGAIN[reason].text
@@ -166,12 +170,10 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
             Done. atlas-ctl on your Proxmox host now matches this version of Atlas.
           </Notice>
         ) : connected ? (
-          <Notice tone="ok" className="mt-4">
-            Connected to your Proxmox host. Atlas is checking your containers for updates now.
-          </Notice>
+          <FirstCheck atlas={atlas} />
         ) : error ? (
-          <Notice tone="bad" role="alert" className="mt-4">
-            {error}
+          <Notice tone="bad" role="alert" className="mt-4" actions={<Button variant="secondary" onClick={start}>Try again</Button>}>
+            {sentence(error)}
           </Notice>
         ) : pairing ? (
           <div className="mt-4 flex flex-col gap-3">
@@ -181,6 +183,12 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
               </Notice>
             ) : (
               <>
+                {LOCAL.test(location.hostname) && (
+                  <Notice tone="warn">
+                    You opened Atlas as {location.hostname}, which your Proxmox host can't reach. Open Atlas by its IP address, then enable updates
+                    from there.
+                  </Notice>
+                )}
                 {/* Wraps, so people can read all of what they run as root. */}
                 <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
                   {pairing.command}
@@ -195,6 +203,12 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
                     {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
                   </span>
                 </div>
+                {!LOCAL.test(location.hostname) && (
+                  <p className="text-sm text-muted-foreground">
+                    Your Proxmox host has to be able to open <span className="font-mono text-xs">{location.origin}</span>. If curl can't connect, open
+                    Atlas by its IP address and get a new command there.
+                  </p>
+                )}
                 {copyFailed && (
                   <p role="alert" className="text-sm text-destructive">
                     Couldn't copy. Select the command and copy it yourself.
@@ -207,7 +221,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
               <details className="group mt-2 border-t pt-2 text-sm">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-1 text-muted-foreground [&::-webkit-details-marker]:hidden">
                   <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
-                  Did the command say it couldn't reach Atlas? Paste the fingerprint it printed
+                  Did the command print a fingerprint instead? Paste it here
                 </summary>
                 <form onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
                   <label htmlFor="hostKey" className="font-medium">
@@ -255,5 +269,40 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
         </AlertDialogActions>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** Pairing worked. How the first check went, which is what says whether updates really work now. */
+function FirstCheck({ atlas }: { atlas: Atlas }) {
+  const o = atlas.overview;
+  if (atlas.checkError) {
+    return (
+      <Notice tone="bad" role="alert" className="mt-4" actions={<Button variant="secondary" onClick={atlas.check}>Try again</Button>}>
+        Connected to your Proxmox host, but the first check failed: {sentence(atlas.checkError)}
+      </Notice>
+    );
+  }
+  if (atlas.checking || !o || o.lastCheck === null) {
+    return (
+      <Notice tone="info" role="status" className="mt-4">
+        Connected to your Proxmox host. Checking your containers for updates…
+      </Notice>
+    );
+  }
+  const managed = o.cts.filter((c) => c.managed).length;
+  const updates = o.cts.filter(canOfferUpdate).length;
+  if (!managed) {
+    return (
+      <Notice tone="warn" role="status" className="mt-4">
+        Connected, but Atlas found no Docker Compose apps to update. Add them to <span className="font-mono text-xs">/etc/atlas/cts.conf</span> on your
+        Proxmox host, then press Check now.
+      </Notice>
+    );
+  }
+  return (
+    <Notice tone="ok" role="status" className="mt-4">
+      Connected. Atlas can update {managed} container{managed === 1 ? "" : "s"}, and{" "}
+      {updates ? `${updates} ${updates === 1 ? "has an update" : "have updates"}` : "all are up to date"}.
+    </Notice>
   );
 }

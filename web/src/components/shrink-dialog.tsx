@@ -1,7 +1,7 @@
 // "Shrink disk": shows what atlas-ctl found out about the disk, asks for the
 // new size, and says what it means before anything starts.
 import { type FormEvent, useEffect, useState } from "react";
-import { OutageCheck } from "@/components/action-dialog";
+import { focusPanel, OutageCheck } from "@/components/action-dialog";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -13,9 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
-import { api, ApiError, type CtView, type ShrinkPlan } from "@/lib/api";
+import { api, ApiError, type CtView, type DiskThresholds, type ShrinkPlan } from "@/lib/api";
 import { bytes } from "@/lib/format";
-import { checkSize, fullAfter } from "@/lib/shrink";
+import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
+import { checkSize, defaultSize, fullAfter } from "@/lib/shrink";
 import { ctName, sentence } from "@/lib/status";
 
 export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
@@ -31,6 +32,8 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
   const [accepted, setAccepted] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Counts the tries, so "Try again" asks once more.
+  const [tries, setTries] = useState(0);
   const id = ct?.id;
 
   useEffect(() => {
@@ -40,14 +43,14 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
       (p) => {
         if (stale) return;
         setPlan(p);
-        setSize(String(p.minGib ?? ""));
+        setSize(String(defaultSize(p) ?? ""));
       },
       (err: Error) => !stale && setError(err),
     );
     return () => {
       stale = true;
     };
-  }, [id]);
+  }, [id, tries]);
 
   if (!ct) return null;
   const checked = plan && checkSize(size, plan);
@@ -63,6 +66,8 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
     try {
       await atlas.shrink(ct.id, gib, accepted);
       onClose();
+      // "Shrink disk" is gone while it runs.
+      focusPanel(true);
     } catch (err) {
       setError(err as Error);
       setPending(false);
@@ -111,7 +116,7 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
                   GiB
                 </div>
                 <p id="shrink-hint" role="status" className={gib === null ? "mt-1.5 text-destructive" : "mt-1.5 text-muted-foreground"}>
-                  {checked && "problem" in checked ? checked.problem : hint(plan, gib)}
+                  {checked && "problem" in checked ? checked.problem : <Hint plan={plan} gib={gib} limits={atlas.overview?.disk.thresholds} />}
                 </p>
               </div>
             )}
@@ -129,11 +134,23 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
               role="alert"
               className="mt-4"
               actions={
-                error instanceof ApiError &&
-                error.kind === "outdated" && (
+                error instanceof ApiError && error.kind === "outdated" ? (
                   <Button type="button" variant="secondary" onClick={onSetup}>
                     Show the command
                   </Button>
+                ) : (
+                  !plan && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        setError(null);
+                        setTries(tries + 1);
+                      }}
+                    >
+                      Try again
+                    </Button>
+                  )
                 )
               }
             >
@@ -156,10 +173,20 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
   );
 }
 
-function hint(plan: ShrinkPlan, gib: number | null) {
+/** The sizes that work, and how full the new disk would be. That part is marked when Atlas would warn about such a disk. */
+function Hint({ plan, gib, limits }: { plan: ShrinkPlan; gib: number | null; limits?: DiskThresholds }) {
   const range = plan.minGib === plan.maxGib ? `Only ${plan.minGib} GiB is possible.` : `From ${plan.minGib} to ${plan.maxGib} GiB.`;
   const full = gib === null ? null : fullAfter(plan, gib);
-  return full === null ? range : `${range} The new disk would be ${full}% full.`;
+  if (full === null) return range;
+  const level = limits ? usageLevel(full, limits) : null;
+  return (
+    <>
+      {range}{" "}
+      <span className={level ? `font-semibold ${LEVEL_TEXT[level]}` : undefined}>
+        The new disk would be {full}% full{level ? ", which is close to full" : ""}.
+      </span>
+    </>
+  );
 }
 
 function PlanFacts({ plan, ct, ready }: { plan: ShrinkPlan; ct: CtView; ready: boolean }) {

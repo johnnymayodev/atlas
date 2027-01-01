@@ -8,7 +8,8 @@ const RESTORE = { snapshot: "Snapshot", vzdump: "Full backup" };
 export function CtRunning({ ct }: { ct: CtView }) {
   return (
     <p className="text-xs text-muted-foreground">
-      CT {ct.id}, {ct.status ?? "state unknown"}
+      CT {ct.id}, {ct.outageWarning !== null && "critical, "}
+      {ct.status ?? "state unknown"}
       {ct.status === "running" && ct.uptime !== null && ` for ${duration(ct.uptime)}`}
     </p>
   );

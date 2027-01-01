@@ -49,6 +49,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as { error?: string; kind?: string } | null;
   if (res.status === 401 && path !== "/api/login") onSignedOut();
+  // Atlas's own errors are JSON. A bare 502 to 504 is a proxy in front of it, saying Atlas is away.
+  if (!body?.error && res.status >= 502 && res.status <= 504) throw new ApiError(NOT_ANSWERING, 0);
   throw new ApiError(body?.error ?? `Atlas answered with an error (${res.status}).`, res.status, body?.kind);
 }
 

@@ -1,11 +1,12 @@
 import { DiskNotices } from "@/components/disk-notices";
 import { JobNotices } from "@/components/job-notices";
+import { CtLink } from "@/components/route-link";
 import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import { NOT_ANSWERING, type Overview, type PowerAction } from "@/lib/api";
-import { ctName, selfJob } from "@/lib/status";
+import { ctName, ctStatus, isBroken, selfJob } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const POWER: Record<PowerAction, string> = { start: "Start", shutdown: "Shutdown", stop: "Force stop", reboot: "Reboot" };
@@ -39,7 +40,19 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl
           {atlas.loadError} The page shows the last data it got.
         </Notice>
       )}
-      {overview.proxmoxError && <Notice tone="warn">Can't read live status from Proxmox: {overview.proxmoxError}</Notice>}
+      {overview.proxmoxError &&
+        (overview.proxmoxSetUp ? (
+          <Notice tone="warn">Can't read live status from Proxmox: {overview.proxmoxError}</Notice>
+        ) : (
+          <Notice tone="warn">
+            <p className="font-semibold">Atlas isn't connected to Proxmox yet.</p>
+            <p>
+              {sentenceAfterColon(overview.proxmoxError)} Set <Code>ATLAS_PVE_URL</Code> and <Code>ATLAS_PVE_TOKEN_SECRET</Code> under{" "}
+              <Code>environment</Code> in Atlas's <Code>docker-compose.yml</Code>, then run <Code>docker compose up -d</Code>.
+            </p>
+          </Notice>
+        ))}
+      <BrokenNotice overview={overview} openId={openId} />
       <DiskNotices overview={overview} />
       {overview.atlasCtl.state === "outdated" && (
         <Notice tone="warn" role="status" actions={<Button onClick={onUpdateCtl}>Show the command</Button>}>
@@ -61,5 +74,37 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl
         );
       })}
     </div>
+  );
+}
+
+/** "Proxmox isn't set up: X is missing" without its start, which the line above already says. */
+const sentenceAfterColon = (text: string) => {
+  const rest = text.slice(text.indexOf(": ") + 2);
+  return `${rest[0]?.toUpperCase() ?? ""}${rest.slice(1)}.`;
+};
+
+const Code = ({ children }: { children: string }) => <code className="font-mono text-[0.92em]">{children}</code>;
+
+/**
+ * The containers where something is broken, by name, above every page: a row far down a long table is easy to
+ * miss. Not the one whose panel is open.
+ */
+function BrokenNotice({ overview, openId }: { overview: Overview; openId?: number }) {
+  const broken = overview.cts.filter((c) => c.id !== openId && isBroken(c));
+  if (!broken.length) return null;
+  return (
+    <Notice tone="bad">
+      <span className="font-semibold text-destructive">Needs you now:</span>{" "}
+      {broken.map((ct, i) => {
+        const { text } = ctStatus(ct);
+        return (
+          <span key={ct.id}>
+            {i > 0 && ", "}
+            <CtLink ct={ct} className="underline" /> {text[0]!.toLowerCase()}
+            {text.slice(1)}
+          </span>
+        );
+      })}
+    </Notice>
   );
 }

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CtView, Job, ShrinkPlan } from "../../../server/src/api-types";
 import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
-import { checkSize, fullAfter } from "./shrink";
+import { checkSize, defaultSize, fullAfter } from "./shrink";
 import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, needsAttention, selfJob, undoneJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 
@@ -114,8 +114,13 @@ describe("CT status", () => {
     ["Keep or roll back", ct(null, { restore, job: job("healthy", "shrink") })],
     ["Not managed", ct(null, { job: job("healthy", "shrink") })],
     ["App unhealthy", ct({ updates: 1, images: [{ ...image, health: "unhealthy" }] })],
-    // One that exited, or a CT that's off, isn't called unhealthy.
-    ["Up to date", ct({ images: [{ ...image, state: "exited", health: "unhealthy" }] })],
+    // A health check that passed right after the update doesn't hide what the last check saw.
+    ["App unhealthy", ct({ restore, job: job("healthy"), images: [{ ...image, health: "unhealthy" }] })],
+    ["App not running", ct({ updates: 1, images: [{ ...image, state: "restarting" }] })],
+    ["App not running", ct({ images: [{ ...image, state: "dead" }] })],
+    // One that exited may be a one-time job: a warning, and only when nothing else is to say. A CT that's off says nothing.
+    ["App stopped", ct({ images: [{ ...image, state: "exited", health: "unhealthy" }] })],
+    ["Update available", ct({ updates: 1, images: [{ ...image, state: "exited" }] })],
     ["Up to date", ct({ images: [{ ...image, health: "unhealthy" }] }, { status: "stopped" })],
   ])("%s", (text, view) => {
     expect(ctStatus(view).text).toBe(text);
@@ -130,7 +135,7 @@ describe("CT status", () => {
 
   test("an update is blocked by low disk or a stopped CT, not by missing numbers", () => {
     expect(blockedReason(ct({ freeBytes: 1.4 * GiB }))).toBe(
-      "Only 1.4 GiB free inside the container; an update needs 2 GiB.",
+      "Only 1.4 GiB free inside the container; an update needs 2 GiB. Free up space or make its disk larger in Proxmox, then press Check now.",
     );
     expect(blockedReason(ct({}, { status: "stopped" }))).toContain("Start it first");
     expect(blockedReason(ct({ freeBytes: null }, { status: null }))).toBeNull();
@@ -184,6 +189,14 @@ describe("shrink", () => {
     expect(fullAfter({ ...plan, used: null }, 15)).toBeNull();
   });
 
+  test("the size it starts with leaves room, inside what atlas-ctl takes", () => {
+    const start = defaultSize(plan)!;
+    expect(fullAfter(plan, start)).toBeLessThanOrEqual(60);
+    expect(start).toBeGreaterThan(plan.minGib!);
+    expect(defaultSize({ ...plan, maxGib: plan.minGib })).toBe(plan.minGib);
+    expect(defaultSize({ ...plan, used: null })).toBe(plan.minGib);
+  });
+
   test("offered for every CT but Atlas's own, unless something else has to end first", () => {
     expect(canOfferShrink(ct(null), true)).toBe(true);
     expect(canOfferShrink(ct({}, { status: "stopped" }), true)).toBe(true);
@@ -216,8 +229,17 @@ describe("CT summary", () => {
     ["bad", "App unhealthy", "gitea was unhealthy at the last check.", ct({ images: [{ ...image, health: "unhealthy" }] })],
     ["bad", "App unhealthy", "its update is blocked. Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB, images: [{ ...image, health: "unhealthy" }] })],
     ["info", "Updating", "Power is locked", ct({ updates: 1, job: job("running") })],
-    ["info", "Keep or roll back", "gitea was updated and is healthy.", ct({ restore, job: job("healthy") })],
-    ["bad", "Update failed", "didn't update cleanly. Not healthy after 180s; restore point kept.", ct({ restore, job: failed })],
+    ["info", "Keep or roll back", "gitea was updated and passed its health check. Try the app, then keep", ct({ restore, job: job("healthy") })],
+    [
+      "bad",
+      "App unhealthy",
+      "gitea passed its health check after the update, but gitea was unhealthy at the last check. Roll back, or",
+      ct({ restore, job: job("healthy"), images: [{ ...image, health: "unhealthy" }] }),
+    ],
+    // What atlas-ctl adds about the restore point is said next to it already.
+    ["bad", "Update failed", "didn't update cleanly. Not healthy after 180s. Roll back to return to the restore point, or keep", ct({ restore, job: failed })],
+    ["bad", "App not running", "gitea was restarting at the last check.", ct({ images: [{ ...image, state: "restarting" }] })],
+    ["warn", "App stopped", "gitea had stopped at the last check.", ct({ images: [{ ...image, state: "exited" }] })],
     ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 })],
     ["warn", "2 updates", "takes a full backup first", ct({ updates: 2, restoreMethod: "vzdump" })],
     ["warn", "Update blocked", "Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB })],
@@ -227,7 +249,7 @@ describe("CT summary", () => {
     ["ok", "Up to date", "No newer images", ct({}, { self: true })],
     ["idle", "Not managed", "isn't in /etc/atlas/cts.conf", ct(null)],
     ["idle", "No containers seen", "found no Docker containers", ct({ images: [] })],
-    ["idle", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
+    ["warn", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
     ["ok", "Up to date", "No newer images", ct({})],
   ])("%s: %s, %s", (tone, title, text, view) => {
     const summary = ctSummary(view, "checked");
@@ -278,6 +300,10 @@ test("needs attention: updates, decisions, unhealthy apps and disks that are alm
   const sick = ct({ images: [{ ...image, health: "unhealthy" }] });
   expect([ct({ updates: 1 }), ct({ restore, job: job("healthy") }), sick, ct({}, { disk: 19, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([true, true, true, true]);
   expect([ct({}), ct({ job: job("running") }), ct({}, { disk: 17, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([false, false, false]);
+  // An app that keeps restarting, and a critical CT that's off. Not an app that exited, or any other CT that's off.
+  const critical = { status: "stopped", outageWarning: "CT 201 is marked as critical." } as const;
+  expect([ct({ images: [{ ...image, state: "restarting" }] }), ct({}, critical)].map((c) => needsAttention(c, limits))).toEqual([true, true]);
+  expect([ct({ images: [{ ...image, state: "exited" }] }), ct({}, { status: "stopped" })].map((c) => needsAttention(c, limits))).toEqual([false, false]);
 });
 
 test("only a running job of Atlas's own CT explains why Atlas is away", () => {

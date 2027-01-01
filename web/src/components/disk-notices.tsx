@@ -1,7 +1,9 @@
-import { CtLink, RouteLink } from "@/components/route-link";
+import type { MouseEvent } from "react";
+import { CtLink } from "@/components/route-link";
 import { Notice } from "@/components/ui/notice";
 import type { DiskLevel, DiskWarning, Overview } from "@/lib/api";
 import { diskAmount, diskName, LEVEL_TEXT } from "@/lib/disk";
+import { navigate } from "@/hooks/use-route";
 import { pagePath } from "@/lib/route";
 
 const LEVELS: { level: DiskLevel; title: string }[] = [
@@ -34,13 +36,25 @@ export function DiskNotices({ overview: { disk, cts } }: { overview: Overview })
   );
 }
 
-/** A container opens its panel. VMs and the storage are on the Host page, with their sizes. */
+/** A container opens its panel. VMs and the storage are on the Host page, with their sizes: the link goes to their box there. */
 function Disk({ warning: w, cts }: { warning: DiskWarning; cts: Overview["cts"] }) {
   const ct = w.kind === "ct" ? cts.find((c) => c.id === w.id) : undefined;
   if (ct) return <CtLink ct={ct} className="underline" />;
+  const box = w.kind === "vm" ? "vm-disks" : "host-details";
+  const follow = (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(pagePath("host"));
+    // Once the Host page is there. Also when it already was, where the link would do nothing otherwise.
+    setTimeout(() => {
+      const el = document.getElementById(box);
+      el?.scrollIntoView({ block: "start" });
+      el?.focus({ preventScroll: true });
+    }, 50);
+  };
   return (
-    <RouteLink to={pagePath("host")} className="rounded-xs font-semibold underline">
+    <a href={pagePath("host")} onClick={follow} className="rounded-xs font-semibold underline">
       {[diskName(w).name, w.mount].filter(Boolean).join(" ")}
-    </RouteLink>
+    </a>
   );
 }

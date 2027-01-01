@@ -53,10 +53,9 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
       await spec.run();
       onClose();
       // A job's steps are in the panel. The button that started it is gone, so the keyboard goes there too.
-      if (request.kind === "update" || request.kind === "rollback") {
-        navigate(ctPath(request.id));
-        setTimeout(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), 50);
-      }
+      const job = request.kind === "update" || request.kind === "rollback";
+      if (job) navigate(ctPath(request.id));
+      focusPanel(job);
     } catch (err) {
       setError(sentence((err as Error).message));
       setPending(false);
@@ -90,6 +89,18 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
       </AlertDialogContent>
     </AlertDialog>
   );
+}
+
+/**
+ * Puts the keyboard on the open panel's title. Without `always`, only when the button that had the focus went
+ * away with the action, which would leave the next Tab at the top of the page.
+ */
+export function focusPanel(always = false) {
+  setTimeout(() => {
+    if (always || document.activeElement === null || document.activeElement === document.body) {
+      document.getElementById("panel-title")?.focus({ preventScroll: true });
+    }
+  }, 50);
 }
 
 /** The second confirm, for a critical CT. */
@@ -126,6 +137,9 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
       description: "Atlas takes a restore point, pulls the new images and recreates the containers.",
       confirm: "Update",
       pending: "Starting…",
+      // It goes down like in a reboot, so it asks the same.
+      outage: ct.outageWarning,
+      destructive: ct.outageWarning !== null,
       run: () => atlas.update(ct.id),
       body: (
         <>
@@ -151,9 +165,14 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
                 ? "Down while the restore point is taken, and again while the containers restart."
                 : "Down while the containers restart."}
             </dd>
+            <dt className="text-muted-foreground">Afterwards</dt>
+            <dd>
+              {ct.self
+                ? "Atlas checks that it's healthy. If it isn't, your Proxmox host puts the old version back by itself."
+                : "Atlas checks that the app is healthy. Then you choose to keep the update or roll back."}
+            </dd>
           </dl>
           {ct.self && <Notice tone="info">Atlas runs here. This page loses its connection while Atlas restarts, and reconnects by itself.</Notice>}
-          {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
     };
@@ -171,6 +190,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
       confirm: "Roll back",
       pending: "Starting…",
       destructive: true,
+      outage: ct.outageWarning,
       run: () => atlas.rollback(ct.id),
       body: (
         <>
@@ -184,7 +204,6 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
               Atlas runs here, so its own settings and activity go back too. This page reconnects by itself, but you may have to sign in again.
             </Notice>
           )}
-          {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
     };

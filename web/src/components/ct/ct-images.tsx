@@ -8,7 +8,7 @@ const IMAGE_STATUS: Record<string, Status> = {
   update: { tone: "warn", text: "Update" },
   "up-to-date": { tone: "ok", text: "Up to date" },
   pinned: { tone: "idle", text: "Pinned" },
-  unknown: { tone: "idle", text: "Couldn't check" },
+  unknown: { tone: "warn", text: "Couldn't check", alert: true },
 };
 
 /** The CT's Docker containers, and whether their images are current. */

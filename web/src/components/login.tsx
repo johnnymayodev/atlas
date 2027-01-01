@@ -11,24 +11,36 @@ const MIN_PASSWORD_LENGTH = 12;
 export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSignedIn: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // The field the message is about. Only that one is marked, and it gets the keyboard.
+  const [wrong, setWrong] = useState<"password" | "confirm">("password");
+  const fail = (field: "password" | "confirm", text: string) => {
+    setWrong(field);
+    setError(text);
+    document.getElementById(field)?.focus();
+  };
 
   // The fields are read on submit, so whatever a password manager put in them counts.
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const password = String(form.get("password") ?? "");
+    if (!password) {
+      fail("password", passwordSet ? "Enter your password." : "Enter a password.");
+      return;
+    }
     if (!passwordSet) {
       const confirm = String(form.get("confirm") ?? "");
       if (password.length < MIN_PASSWORD_LENGTH) {
-        setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+        fail("password", `Use at least ${MIN_PASSWORD_LENGTH} characters.`);
         return;
       }
       if (password !== confirm) {
-        setError("Those passwords don't match.");
+        fail("confirm", "Those passwords don't match.");
         return;
       }
     }
     setPending(true);
+    setWrong("password");
     setError(null);
     try {
       if (passwordSet) await api.login(password);
@@ -47,7 +59,7 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
       {!passwordSet && (
         <p className="mt-2 text-sm text-muted-foreground">Create an admin password to finish setting up Atlas.</p>
       )}
-      <form onSubmit={submit} className="mt-6 flex flex-col gap-3">
+      <form onSubmit={submit} noValidate className="mt-6 flex flex-col gap-3">
         {/* Lets password managers save the entry under a name. */}
         <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
         <label htmlFor="password" className="text-sm font-medium">
@@ -61,8 +73,8 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
           minLength={passwordSet ? undefined : MIN_PASSWORD_LENGTH}
           autoFocus
           required
-          aria-invalid={error !== null}
-          aria-describedby={[!passwordSet && "password-rule", error && "login-error"].filter(Boolean).join(" ") || undefined}
+          aria-invalid={error !== null && wrong === "password"}
+          aria-describedby={[!passwordSet && "password-rule", error && wrong === "password" && "login-error"].filter(Boolean).join(" ") || undefined}
         />
         {!passwordSet && (
           <>
@@ -79,8 +91,8 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
               autoComplete="new-password"
               minLength={MIN_PASSWORD_LENGTH}
               required
-              aria-invalid={error !== null}
-              aria-describedby={error ? "login-error" : undefined}
+              aria-invalid={error !== null && wrong === "confirm"}
+              aria-describedby={error && wrong === "confirm" ? "login-error" : undefined}
             />
           </>
         )}
