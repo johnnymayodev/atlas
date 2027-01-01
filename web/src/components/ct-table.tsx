@@ -24,12 +24,13 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "name", label: "Container", className: "pl-4" },
   { key: "status", label: "Status" },
   { key: "updates", label: "Apps and updates" },
-  { key: "cpu", label: "CPU" },
-  { key: "mem", label: "Memory" },
+  { key: "cpu", label: "CPU", className: "hidden @3xl:table-cell" },
+  { key: "mem", label: "Memory", className: "hidden @3xl:table-cell" },
   { key: "disk", label: "Disk", className: "hidden @4xl:table-cell" },
   { key: "uptime", label: "Uptime", className: "hidden @5xl:table-cell" },
 ];
-const WIDE_CELL = "hidden @3xl:table-cell";
+const WIDE_CELL = "hidden @2xl:table-cell";
+const WIDER_CELL = "hidden @3xl:table-cell";
 
 /** The edge of a row whose disk is getting full. */
 const ROW_MARK = {
@@ -109,8 +110,8 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
           <p className="border-t p-4 text-muted-foreground">No containers match. Clear the search or pick another filter.</p>
         )
       ) : (
-        <table className="w-full">
-          <thead className="hidden border-y bg-muted text-left text-xs text-muted-foreground @3xl:table-header-group">
+        <table data-slot="ct-list" className="w-full">
+          <thead className="hidden border-y bg-muted text-left text-xs text-muted-foreground @2xl:table-header-group">
             <tr>
               {COLUMNS.map((c) => (
                 <th
@@ -134,7 +135,7 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y max-split:border-t">
+          <tbody className="divide-y @max-2xl:border-t">
             {rows.map((ct) => {
               const power = atlas.power[ct.id];
               const on = ct.status === "running";
@@ -158,7 +159,7 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
                           <CtLink ct={ct} className="wrap-anywhere" />
                           <span className="text-xs text-muted-foreground">{ct.id}</span>
                         </p>
-                        <p className="flex flex-wrap gap-x-3 @3xl:hidden">
+                        <p className="flex flex-wrap gap-x-3 @2xl:hidden">
                           {state}
                           {updates}
                         </p>
@@ -168,8 +169,8 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
                   </td>
                   <td className={cn("px-2.5", WIDE_CELL)}>{state}</td>
                   <td className={cn("px-2.5", WIDE_CELL)}>{updates}</td>
-                  <td className={cn("px-2.5", WIDE_CELL)}>{on && ct.cpu !== null ? `${Math.round(ct.cpu * 100)}%` : <None />}</td>
-                  <td className={cn("px-2.5", WIDE_CELL)}>
+                  <td className={cn("px-2.5", WIDER_CELL)}>{on && ct.cpu !== null ? `${Math.round(ct.cpu * 100)}%` : <None />}</td>
+                  <td className={cn("px-2.5", WIDER_CELL)}>
                     <Use label="Memory" pct={on ? percent(ct.mem, ct.maxmem) : null} limits={USAGE_LIMITS} />
                   </td>
                   <td className="hidden px-2.5 @4xl:table-cell">

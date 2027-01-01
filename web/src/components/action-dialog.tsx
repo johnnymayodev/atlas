@@ -237,6 +237,8 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     description: `${
       problem
         ? `${wasAt(problem)}. `
+        : d?.tone === "warn" && d.wait
+          ? `The last check found no Docker containers in ${name}, so its app is probably down. `
         : d?.wait
           ? `Atlas doesn't know yet whether the app works: ${unseenSinceBoot(ct) ? `it hasn't seen ${name}'s app since it started` : "its health check hadn't answered at the last check"}. `
           : off
@@ -249,7 +251,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
-    destructive: failed || off || problem !== null || d?.wait === true,
+    destructive: failed || off || problem !== null || d?.wait === true || (healthy && ct.status === "stopped"),
     run: () => atlas.keep(ct.id),
   };
 }

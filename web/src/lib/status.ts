@@ -96,6 +96,9 @@ export const startingApps = (ct: CtView): string[] =>
 /** It runs, and it booted after Atlas last looked at its apps. What that look saw says nothing about them now. */
 export const unseenSinceBoot = (ct: CtView) => ct.status === "running" && ct.managed?.checkedSinceBoot === false;
 
+/** A managed CT runs, and the last look found no Docker containers in it. */
+const nothingRuns = (ct: CtView) => ct.status === "running" && !!ct.managed && !ct.managed.images.length && !recheckPending(ct);
+
 const stillStarting = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "was" : "were"} still starting at the last check`;
 
 /** Until there was a check, nobody knows which CTs are in cts.conf, so none is called "Not managed". */
@@ -112,6 +115,7 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
       // Not "keep" before Atlas has seen the app since it started.
       if (unseenSinceBoot(ct)) return { tone: "info", text: "Checking the app…" };
       if (startingApps(ct).length) return { tone: "info", text: "App starting" };
+      if (nothingRuns(ct)) return { tone: "warn", text: "No containers seen", alert: true };
       return { tone: "info", text: "Keep or roll back" };
     }
     if (job?.status === "rollback-failed") return { tone: "bad", text: "Rollback failed" };
@@ -240,6 +244,17 @@ export function decision(ct: CtView): Decision | null {
           wait: true,
         };
       }
+      if (!problem && nothingRuns(ct)) {
+        return {
+          restore,
+          tone: "warn",
+          text: `${shrink ? "has a smaller disk" : "was updated"}, but the last check found no Docker containers in it.`,
+          next: `Its app is probably down. Roll back, or start the app and press Check now before you keep the ${what}.`,
+          rollback: true,
+          keepLabel: shrink ? "Keep smaller disk" : "Keep update",
+          wait: true,
+        };
+      }
       if (shrink) {
         // atlas-ctl leaves a CT off that was off before.
         const text = ct.status === "stopped" ? "has a smaller disk. Start it to see if it works." : "has a smaller disk and runs.";
@@ -255,11 +270,14 @@ export function decision(ct: CtView): Decision | null {
           keepLabel: "Keep update",
         };
       }
+      const exited = stoppedApps(ct);
       return {
         restore,
         tone: "info",
         text: "was updated and passed its health check.",
-        next: `${ct.status === "stopped" ? "Start it and try the app" : "Try the app"}, then keep the update or roll back. Keeping it deletes the restore point.`,
+        next: `${exited.length ? `${exited.join(", ")} had stopped at the last check. That's fine if it only runs once. ` : ""}${
+          ct.status === "stopped" ? "Start it and try the app" : "Try the app"
+        }, then keep the update or roll back. Keeping it deletes the restore point.`,
         rollback: true,
         keepLabel: "Keep update",
       };
@@ -380,7 +398,17 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
     };
   }
   const n = m.images.length;
-  return { tone, title, text: `Its Docker container${n === 1 ? " was" : "s were all"} running, and no newer images were found at the last check.` };
+  const ran = `Its Docker container${n === 1 ? " was" : "s were all"} running`;
+  // A pinned image is never compared with its registry.
+  const pinned = m.images.filter((i) => i.status === "pinned").length;
+  if (pinned === n) return { tone, title, text: `${ran} at the last check. ${n === 1 ? "Its image is" : "Its images are"} pinned, so Atlas doesn't look for newer ones.` };
+  return {
+    tone,
+    title,
+    text: `${ran}, and no newer images were found at the last check.${
+      pinned ? ` ${pinned} pinned image${pinned === 1 ? " isn't" : "s aren't"} checked for updates.` : ""
+    }`,
+  };
 }
 
 const DAY_MS = 24 * 3600_000;

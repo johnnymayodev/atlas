@@ -20,16 +20,16 @@ export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates
   return (
     <>
       <PageHeader title={PAGE_TITLE.host} action={<RangePicker range={range} onRange={onRange} />} />
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
-        <Box title="CPU" aside={host && `${Math.round(host.cpu * 100)}% of ${host.cpus} cores`} className="lg:col-span-3">
+      <div className="grid gap-3 @min-[35rem]:grid-cols-2 @min-[50rem]:grid-cols-6">
+        <Box title="CPU" aside={host && `${Math.round(host.cpu * 100)}% of ${host.cpus} cores`} className="@min-[50rem]:col-span-3">
           <UsageChart {...chart} metric="cpu" live={host?.cpu ?? null} max={1} />
         </Box>
-        <Box title="Memory" aside={host && `${bytes(host.memUsed)} of ${bytes(host.memTotal)}`} className="lg:col-span-3">
+        <Box title="Memory" aside={host && `${bytes(host.memUsed)} of ${bytes(host.memTotal)}`} className="@min-[50rem]:col-span-3">
           <UsageChart {...chart} metric="mem" live={host?.memUsed ?? null} max={host?.memTotal ?? null} />
         </Box>
         <Ranking title="Memory by container" aside="In use" cts={running} value={(c) => c.mem} text={bytes} />
         <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} limits={disk.thresholds} />
-        <Box id="host-details" title="Details" className="lg:col-span-2">
+        <Box id="host-details" title="Details" className="@min-[50rem]:col-span-2">
           {host?.storage && (
             <div className="border-b pb-3">
               <UsageBar
@@ -73,7 +73,7 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
   const { state, reason, checkedAt } = overview.atlasCtl;
   const managed = overview.cts.filter((c) => c.managed).length;
   return (
-    <Box title="atlas-ctl" aside="The helper on your Proxmox host" className="md:col-span-2 lg:col-span-6">
+    <Box title="atlas-ctl" aside="The helper on your Proxmox host" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
       {/* The box is as wide as the page. The rows aren't, so each value stays next to its name. */}
       <div className="max-w-lg">
         <Facts
@@ -115,9 +115,9 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
 /** VMs only have their disks here. How full they are is known when the guest agent answers, otherwise just their size. */
 function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) {
   return (
-    <Box id="vm-disks" title="Virtual machine disks" className="md:col-span-2 lg:col-span-6">
+    <Box id="vm-disks" title="Virtual machine disks" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
       {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
-      <ul className="grid gap-x-8 gap-y-5 md:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid gap-x-8 gap-y-5 @min-[35rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
         {vms.map((vm) => (
           <li key={vm.id} className="flex min-w-0 flex-col gap-2">
             <p className="flex items-baseline gap-2">
@@ -166,7 +166,7 @@ function Ranking({ title, aside, cts, value, text, max, limits }: {
     .slice(0, TOP);
   const most = max ?? (rows[0]?.v || 1);
   return (
-    <Box title={title} aside={aside} className="lg:col-span-2">
+    <Box title={title} aside={aside} className="@min-[50rem]:col-span-2">
       {rows.length ? (
         <ul className="flex flex-col">
           {rows.map(({ ct, v }) => {

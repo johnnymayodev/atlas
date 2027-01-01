@@ -45,7 +45,7 @@ function HostStrip({ overview, now, away, onAttention }: { overview: Overview; n
   const storage = host?.storage;
   const running = cts.filter((c) => c.status === "running").length;
   return (
-    <section aria-label="Host" className={cn(boxClass, "mb-4 grid grid-cols-2 overflow-hidden *:border-border *:px-4 *:py-3 max-lg:*:nth-[even]:border-l max-lg:*:nth-[n+3]:border-t lg:grid-cols-4 lg:*:not-first:border-l max-split:[&_p.justify-between]:flex-col max-split:[&_p.justify-between]:gap-0 max-split:[&_p.justify-between>span]:text-left max-split:*:nth-[-n+2]:border-t max-split:*:nth-3:col-span-2 max-split:*:last:order-first max-split:*:last:col-span-2 max-split:*:last:border-t-0! max-split:*:last:border-l-0!")}>
+    <section aria-label="Host" className={cn(boxClass, "mb-4 grid grid-cols-2 overflow-hidden *:border-border *:px-4 *:py-3 @max-[50rem]:*:nth-[even]:border-l @max-[50rem]:*:nth-[n+3]:border-t @min-[50rem]:grid-cols-4 @min-[50rem]:*:not-first:border-l max-split:[&_p.justify-between]:flex-col max-split:[&_p.justify-between]:gap-0 max-split:[&_p.justify-between>span]:text-left max-split:*:nth-[-n+2]:border-t max-split:*:nth-3:col-span-2 max-split:*:last:order-first max-split:*:last:col-span-2 max-split:*:last:border-t-0! max-split:*:last:border-l-0!")}>
       <ToHost label="CPU" value={host ? `${Math.round(host.cpu * 100)}% of ${host.cpus} cores` : "–"}>
         <Sparkline history={history} metric="cpu" />
       </ToHost>
@@ -77,8 +77,8 @@ const ToHost = ({ label, value, children }: { label: string; value: string; chil
   </RouteLink>
 );
 
-const VERDICT = "flex items-center gap-1.5 font-semibold";
-const PRESS = "rounded-xs text-left hover:underline max-split:-my-2.5 max-split:min-h-11";
+const VERDICT = "flex items-start gap-1.5 font-semibold [&>svg]:mt-0.5";
+const PRESS = "rounded-xs text-left hover:underline max-split:-my-2.5 max-split:py-3";
 
 /**
  * One line on all containers: how many have a problem, and how many wait for a review, which is an update or a
@@ -90,8 +90,16 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   const review = need.length - problems;
   // Apps Atlas is looking at again, or that hadn't finished starting. Nobody knows yet whether they're fine.
   const waiting = overview.cts.filter(stillChecking).length;
+  // One that's already counted as a problem or a review isn't counted again.
+  const alsoWaiting = overview.cts.filter((c) => stillChecking(c) && !need.includes(c)).length;
   const missing = overview.cts.filter(noContainersSeen).length;
   const unmanaged = overview.cts.filter((c) => !c.managed && !c.self && c.status === "running").length;
+  // "No problems" is about the apps Atlas checks. The others only have their power state and disk behind it.
+  const unmanagedNote = unmanaged > 0 && (
+    <p className="mt-1 text-muted-foreground">
+      Apps in {unmanaged} running container{unmanaged === 1 ? " that isn't" : "s that aren't"} managed aren't checked
+    </p>
+  );
   const checks = checksOf(overview);
   const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError && !away;
   // The disks of VMs and the storage aren't in the table, so they aren't in its counts. They get their own line, which leads to them.
@@ -123,7 +131,9 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
           <span>
             {problems} problem{problems === 1 ? "" : "s"}
             {review > 0 && <span className="font-normal text-foreground">, {review} more to review</span>}
-            {waiting > 0 && <span className="font-normal text-foreground">, still checking {waiting}</span>}
+            {alsoWaiting > 0 && <span className="font-normal text-foreground">, still checking {alsoWaiting}</span>}
+            {/* Before a check, the count is only about power and disks. */}
+            {checks !== "checked" && <span className="font-normal text-foreground">, apps not checked</span>}
           </span>
         </button>
         {otherDisks}
@@ -131,22 +141,26 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     );
   }
   if (review) {
+    const calm = fresh && !otherDisks && !waiting && !missing;
     return (
       <>
         {otherDisks}
         <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning", otherDisks && "mt-1")}>
           <TriangleAlert aria-hidden className="size-4 shrink-0" />
           <span>
-            {fresh && !otherDisks && !waiting && !missing && <span className="font-normal text-foreground">No problems, </span>}
-            {review} to review
-            {missing > 0 && (
+            {calm && <span className="font-normal text-foreground">No problems, </span>}
+            {/* The apps that weren't found are among what's to review, so they aren't a second count. */}
+            {review === missing ? `${missing} app${missing === 1 ? "" : "s"} not found` : `${review} to review`}
+            {missing > 0 && review > missing && (
               <span className="font-normal text-foreground">
-                , {missing} app{missing === 1 ? "" : "s"} not found
+                {" "}
+                ({missing} app{missing === 1 ? "" : "s"} not found)
               </span>
             )}
-            {waiting > 0 && <span className="font-normal text-foreground">, still checking {waiting}</span>}
+            {alsoWaiting > 0 && <span className="font-normal text-foreground">, still checking {alsoWaiting}</span>}
           </span>
         </button>
+        {calm && unmanagedNote}
       </>
     );
   }
@@ -172,10 +186,13 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     const calm = !noted.length;
     const Icon = !calm ? TriangleAlert : waiting ? Clock : CircleDashed;
     return (
-      <p className={cn(VERDICT, "font-normal")}>
-        <Icon aria-hidden className={cn("size-4 shrink-0", !calm ? "text-warning" : waiting ? "text-info" : "text-muted-foreground")} />
-        {waiting ? "No problems so far" : "No problems"}, {notes}
-      </p>
+      <>
+        <p className={cn(VERDICT, "font-normal")}>
+          <Icon aria-hidden className={cn("size-4 shrink-0", !calm ? "text-warning" : waiting ? "text-info" : "text-muted-foreground")} />
+          {waiting ? "No problems so far" : "No problems"}, {notes}
+        </p>
+        {unmanagedNote}
+      </>
     );
   }
   if (fresh) {
@@ -189,12 +206,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
           {now - overview.lastCheck! > 3600_000 && <span className="font-normal text-muted-foreground">, as of {ago(overview.lastCheck!, now)}</span>}
         </span>
       </p>
-      {/* Green is about the apps Atlas checks. The others only have their power state and disk behind it. */}
-      {unmanaged > 0 && (
-        <p className="mt-1 text-muted-foreground">
-          Apps in {unmanaged} running container{unmanaged === 1 ? " that isn't" : "s that aren't"} managed aren't checked
-        </p>
-      )}
+      {unmanagedNote}
       </>
     );
   }

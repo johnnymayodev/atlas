@@ -74,10 +74,14 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   // When the panel goes, the keyboard goes back to the container it was about.
   useEffect(() => {
     if (openId === undefined) return;
+    // The page gets narrower next to the panel, which can move the row that was pressed out of view.
+    requestAnimationFrame(() => main.current?.querySelector(`[data-slot=ct-list] a[href="${ctPath(openId)}"]`)?.closest("tr, li")?.scrollIntoView({ block: "nearest" }));
     return () => {
       requestAnimationFrame(() => {
         if (document.activeElement !== document.body || document.querySelector("[data-slot=ct-panel]")) return;
-        const link = main.current?.querySelector<HTMLElement>(`a[href="${ctPath(openId)}"]`);
+        // Its row in the list, not its name in a notice above it.
+        const at = `a[href="${ctPath(openId)}"]`;
+        const link = main.current?.querySelector<HTMLElement>(`[data-slot=ct-list] ${at}`) ?? main.current?.querySelector<HTMLElement>(at);
         (link ?? main.current)?.focus({ preventScroll: true });
       });
     };
@@ -126,7 +130,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           onSignOut={signOut}
           signOutError={signOutError}
         />
-        <main ref={main} id="main" tabIndex={-1} className={cn("min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "xl:pr-[29rem]")}>
+        <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[86rem]:pr-[29rem]")}>
           <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
           {page === "containers" && <ContainersPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} open={openId} />}

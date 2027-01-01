@@ -44,7 +44,8 @@ export function CtActions({ ct, atlas, onAction, inList }: CtProps & { inList?: 
     );
   }
   // Start comes first for a critical CT that's off: nothing can be judged before that.
-  const wait = criticalOff(ct) || d.wait === true;
+  // Nor has anyone tried an app that's off since its update.
+  const wait = criticalOff(ct) || d.wait === true || (ct.job?.status === "healthy" && ct.status === "stopped");
   return (
     <>
       <Button

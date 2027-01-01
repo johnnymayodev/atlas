@@ -122,11 +122,13 @@ function Plot({ points, top, format, time, tick, label, className }: {
               </text>
             </g>
           ))}
-          {[0, 1, 2, 3].map((i) => {
-            const at = first + (span * i) / 3;
+          {/* Four times don't fit next to each other on a narrow chart. */}
+          {(size.w < 340 ? [0, 1, 2] : [0, 1, 2, 3]).map((i, _, all) => {
+            const last = all.length - 1;
+            const at = first + (span * i) / last;
             return (
-              <text key={i} x={s.x(at)} y={size.h - 4} textAnchor={i === 0 ? "start" : i === 3 ? "end" : "middle"} className="fill-muted-foreground text-[12px]">
-                {i === 3 ? "Now" : tick(at)}
+              <text key={i} x={s.x(at)} y={size.h - 4} textAnchor={i === 0 ? "start" : i === last ? "end" : "middle"} className="fill-muted-foreground text-[12px]">
+                {i === last ? "Now" : tick(at)}
               </text>
             );
           })}

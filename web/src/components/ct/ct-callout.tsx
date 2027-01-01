@@ -22,6 +22,11 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
   const start = criticalOff(ct) && idle;
   const level = atlas.overview ? diskLevel(ct, atlas.overview.disk.thresholds) : null;
   const status = ctStatus(ct, checks);
+  const actions = hasActions(ct) || start;
+  // The text says to press Check now, and the panel covers the one on the page. It goes under the commands when there are any.
+  const commands = (idle && status.text === "No containers seen") || (problem !== null && problem.names.length > 0);
+  const checkNow = atlas.overview !== null && text.includes("Check now") && idle;
+  const checkButton = atlas.overview && <CheckButton overview={atlas.overview} atlas={atlas} variant={checks === "unchecked" ? "default" : "secondary"} />;
   // A disk that's almost full is the first thing to read, unless the app is already broken.
   const diskFirst = level === "critical" && status.tone !== "bad";
   const diskLine = level && (
@@ -51,7 +56,7 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
         </p>
       )}
       {!diskFirst && diskLine}
-      {(hasActions(ct) || start) && (
+      {actions && (
         <div className="mt-3 flex flex-wrap gap-2">
           {start && (
             <Button disabled={isPowering(atlas, ct.id)} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
@@ -59,6 +64,7 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
             </Button>
           )}
           <CtActions ct={ct} atlas={atlas} onAction={onAction} />
+          {checkNow && !commands && checkButton}
         </div>
       )}
       {idle && status.text === "No containers seen" && (
@@ -75,12 +81,7 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
           ))}
         </div>
       )}
-      {/* The text says to press it, and the panel covers the one on the page. */}
-      {atlas.overview && text.includes("Check now") && !isActive(ct.job) && (
-        <div className="mt-3">
-          <CheckButton overview={atlas.overview} atlas={atlas} variant={checks === "unchecked" ? "default" : "secondary"} />
-        </div>
-      )}
+      {checkNow && (commands || !actions) && <div className="mt-3">{checkButton}</div>}
       {notManaged && <AddToConf id={ct.id} atlas={atlas} />}
       {checks === "unpaired" && !hasActions(ct) && atlas.overview?.proxmoxSetUp && !atlas.overview.proxmoxError && (
         <Button className="mt-3" onClick={onEnableUpdates}>

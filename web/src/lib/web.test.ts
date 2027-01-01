@@ -314,6 +314,15 @@ test("with a restore point open, keeping waits until the app was seen since it s
   expect(decision(starting)).toMatchObject({ wait: true, text: "was updated, and gitea was still starting at the last check." });
 });
 
+test("an updated CT without Docker containers isn't called healthy, and pinned images aren't called checked", () => {
+  const gone = ct({ restore, job: { ...job("healthy"), finished: 100 }, checkedAt: 101_000, images: [] });
+  expect(ctStatus(gone)).toEqual({ tone: "warn", text: "No containers seen", alert: true });
+  expect(decision(gone)).toMatchObject({ wait: true, tone: "warn", text: "was updated, but the last check found no Docker containers in it." });
+  const one = ct({}).managed!.images[0]!;
+  expect(ctSummary(ct({ images: [one, { ...one, container: "db", status: "pinned" }] }), "checked").text).toEndWith("1 pinned image isn't checked for updates.");
+  expect(ctSummary(ct({ images: [{ ...one, status: "pinned" }] }), "checked").text).toEndWith("Its image is pinned, so Atlas doesn't look for newer ones.");
+});
+
 test("an update found before a restart stays on the Updates page, and no containers seen needs attention", () => {
   const held = ct({ checkedSinceBoot: false, updates: 1, images: [{ ...ct({}).managed!.images[0]!, status: "unknown" }] });
   expect(updateLists([held])).toEqual({ pending: [held], unchecked: [] });

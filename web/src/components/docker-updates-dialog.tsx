@@ -15,7 +15,7 @@ import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import { api, type PairingStart } from "@/lib/api";
 import { copyText } from "@/lib/copy";
-import { appProblem, canOfferUpdate, sentence } from "@/lib/status";
+import { appProblem, canOfferUpdate, noContainersSeen, sentence } from "@/lib/status";
 
 const POLL_MS = 2_500;
 
@@ -294,10 +294,15 @@ function FirstCheck({ atlas }: { atlas: Atlas }) {
   const updates = o.cts.filter(canOfferUpdate).length;
   const broken = o.cts.filter((c) => appProblem(c) !== null).length;
   const unchecked = o.cts.filter((c) => c.managed?.images.some((i) => i.status === "unknown")).length;
+  const empty = o.cts.filter(noContainersSeen).length;
+  const off = o.cts.filter((c) => c.managed && c.status === "stopped").length;
+  const left = o.cts.filter((c) => !c.managed && !c.self && c.status === "running").length;
   const found = [
     updates && `${updates} ${updates === 1 ? "has an update" : "have updates"}`,
     broken && `${broken} ${broken === 1 ? "has an app" : "have apps"} with a problem`,
     unchecked && `${unchecked} couldn't be checked fully`,
+    empty && `${empty} had no Docker containers running`,
+    off && `${off} ${off === 1 ? "is" : "are"} off`,
   ].filter((x): x is string => !!x);
   if (!managed) {
     return (
@@ -308,9 +313,10 @@ function FirstCheck({ atlas }: { atlas: Atlas }) {
     );
   }
   return (
-    <Notice tone={broken || unchecked ? "warn" : "ok"} role="status" className="mt-4">
+    <Notice tone={broken || unchecked || empty ? "warn" : "ok"} role="status" className="mt-4">
       Connected. Atlas can update {managed} container{managed === 1 ? "" : "s"}
       {found.length ? `: ${found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found.at(-1)}` : found[0]}` : ", and all are up to date"}.
+      {left > 0 && ` ${left} running container${left === 1 ? " isn't" : "s aren't"} set up for updates. Open one to see the lines to add.`}
     </Notice>
   );
 }
