@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { type ConfirmRequest, ctName, decision, POWER_LABEL, sentence } from "@/lib/status";
+import { appProblem, type ConfirmRequest, ctName, decision, POWER_LABEL, sentence, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -132,6 +132,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     const m = ct.managed;
     if (!m) return null;
     const images = m.images.filter((i) => i.status === "update");
+    const problem = appProblem(ct);
     return {
       title: `Update ${name}?`,
       description: "Atlas takes a restore point, pulls the new images and recreates the containers.",
@@ -172,6 +173,11 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
                 : "Atlas checks that the app is healthy. Then you choose to keep the update or roll back."}
             </dd>
           </dl>
+          {problem && (
+            <Notice tone="warn">
+              {wasAt(problem)}. The restore point will contain that problem, so rolling back won't fix it.
+            </Notice>
+          )}
           {ct.self && <Notice tone="info">Atlas runs here. This page loses its connection while Atlas restarts, and reconnects by itself.</Notice>}
         </>
       ),
@@ -211,9 +217,18 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
 
   const d = decision(ct);
   const failed = d?.tone === "bad";
+  // The job went through, and the app broke after it. "Didn't end well" would be wrong about the job.
+  const problem = ct.job?.status === "healthy" ? appProblem(ct) : null;
+  const what = ct.job?.kind === "shrink" ? "smaller disk" : "update";
   return {
-    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : ct.job?.kind === "shrink" ? `Keep the smaller disk of ${name}?` : `Keep the update of ${name}?`,
-    description: `${failed ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. ` : ""}This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
+    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed && !problem ? `Keep ${name} as it is?` : `Keep the ${what} of ${name}?`,
+    description: `${
+      problem
+        ? `${wasAt(problem)}. `
+        : failed
+          ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
+          : ""
+    }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
     destructive: failed,

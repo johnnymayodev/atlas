@@ -81,7 +81,9 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {state === "not-set-up" ? (
+        {state === "not-set-up" && !overview.proxmoxSetUp ? (
+          <p className="text-muted-foreground">Connect Atlas to Proxmox first, then enable updates here.</p>
+        ) : state === "not-set-up" ? (
           <Button onClick={onEnableUpdates}>Enable updates</Button>
         ) : (
           <>

@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import type { CtView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
 import type { Atlas } from "@/hooks/use-atlas";
-import { appProblem, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "@/lib/status";
+import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, isActive, POWER_LABEL, powerActions } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
@@ -55,7 +55,11 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
   const powers = powerActions(ct);
   return (
     <div className="flex justify-end gap-1">
-      {decision(ct) ? (
+      {criticalOff(ct) && !decision(ct) && !isActive(ct.job) ? (
+        <Button aria-label={`Start ${name}`} disabled={powering} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
+          Start
+        </Button>
+      ) : decision(ct) ? (
         <RouteLink to={ctPath(ct.id)} aria-label={`Review ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
           Review
         </RouteLink>

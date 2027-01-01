@@ -11,7 +11,7 @@ import { Meter } from "@/components/ui/meter";
 import { Segmented } from "@/components/ui/segmented";
 import { navigate } from "@/hooks/use-route";
 import type { CtView, DiskThresholds } from "@/lib/api";
-import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortCts } from "@/lib/ct-list";
+import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortByAttention, sortCts } from "@/lib/ct-list";
 import { LEVEL_TEXT, USAGE_LIMITS, usageLevel } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
 import { ctPath } from "@/lib/route";
@@ -29,8 +29,6 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "uptime", label: "Uptime", className: "hidden @5xl:table-cell" },
 ];
 const WIDE_CELL = "hidden @3xl:table-cell";
-
-const BY_URGENCY: Sort = { key: "updates", desc: false };
 
 /** The edge of a row whose disk is getting full. */
 const ROW_MARK = {
@@ -55,7 +53,8 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
   const [sort, setSort] = useState<Sort>(null);
   const has = CT_FILTERS.find((f) => f.id === filter)!.has;
   // What needs attention comes worst first, unless a column was picked.
-  const rows = sortCts(cts.filter((c) => has(c, limits) && matchesCt(c, query)), sort ?? (filter === "attention" ? BY_URGENCY : null));
+  const shown = cts.filter((c) => has(c, limits) && matchesCt(c, query));
+  const rows = !sort && filter === "attention" ? sortByAttention(shown, limits) : sortCts(shown, sort);
 
   // The whole row opens the container. The name is the link, for the keyboard and new tabs.
   const openRow = (e: MouseEvent, id: number) => {

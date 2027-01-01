@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import { api, type PairingStart } from "@/lib/api";
-import { canOfferUpdate, sentence } from "@/lib/status";
+import { appProblem, canOfferUpdate, sentence } from "@/lib/status";
 
 const POLL_MS = 2_500;
 
@@ -141,14 +141,18 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   const submitManual = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const hostKey = String(new FormData(e.currentTarget).get("hostKey") ?? "").trim();
-    if (!hostKey) return;
+    const fail = (text: string) => {
+      setManualError(text);
+      document.getElementById("hostKey")?.focus();
+    };
+    if (!hostKey) return fail("Paste the fingerprint first. It starts with SHA256:");
     setSavingManual(true);
     setManualError(null);
     try {
       await api.pairManual(hostKey);
       await atlas.refresh();
     } catch (err) {
-      setManualError((err as Error).message);
+      fail((err as Error).message);
       setSavingManual(false);
     }
   };
@@ -185,8 +189,8 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
               <>
                 {LOCAL.test(location.hostname) && (
                   <Notice tone="warn">
-                    You opened Atlas as {location.hostname}, which your Proxmox host can't reach. Open Atlas by its IP address, then enable updates
-                    from there.
+                    You opened Atlas as {location.hostname}, which your Proxmox host can't reach. Open Atlas by its IP address, then{" "}
+                    {again ? "get the command" : "enable updates"} from there.
                   </Notice>
                 )}
                 {/* Wraps, so people can read all of what they run as root. */}
@@ -223,7 +227,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
                   <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
                   Did the command print a fingerprint instead? Paste it here
                 </summary>
-                <form onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
+                <form noValidate onSubmit={submitManual} className="mt-2 flex flex-col gap-2">
                   <label htmlFor="hostKey" className="font-medium">
                     SSH host key fingerprint
                   </label>
@@ -233,14 +237,15 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
                       name="hostKey"
                       placeholder="SHA256:..."
                       className="font-mono split:text-xs"
-                      required
+                      aria-invalid={manualError ? true : undefined}
+                      aria-describedby={manualError ? "hostKey-error" : undefined}
                     />
                     <Button type="submit" variant="secondary" disabled={savingManual}>
                       {savingManual ? "Saving…" : "Save"}
                     </Button>
                   </div>
                   {manualError && (
-                    <p role="alert" className="text-sm text-destructive">
+                    <p id="hostKey-error" role="alert" className="text-sm text-destructive">
                       {manualError}
                     </p>
                   )}
@@ -291,6 +296,13 @@ function FirstCheck({ atlas }: { atlas: Atlas }) {
   }
   const managed = o.cts.filter((c) => c.managed).length;
   const updates = o.cts.filter(canOfferUpdate).length;
+  const broken = o.cts.filter((c) => appProblem(c) !== null).length;
+  const unchecked = o.cts.filter((c) => c.managed?.images.some((i) => i.status === "unknown")).length;
+  const found = [
+    updates && `${updates} ${updates === 1 ? "has an update" : "have updates"}`,
+    broken && `${broken} ${broken === 1 ? "has an app" : "have apps"} with a problem`,
+    unchecked && `${unchecked} couldn't be checked fully`,
+  ].filter((x): x is string => !!x);
   if (!managed) {
     return (
       <Notice tone="warn" role="status" className="mt-4">
@@ -300,9 +312,9 @@ function FirstCheck({ atlas }: { atlas: Atlas }) {
     );
   }
   return (
-    <Notice tone="ok" role="status" className="mt-4">
-      Connected. Atlas can update {managed} container{managed === 1 ? "" : "s"}, and{" "}
-      {updates ? `${updates} ${updates === 1 ? "has an update" : "have updates"}` : "all are up to date"}.
+    <Notice tone={broken || unchecked ? "warn" : "ok"} role="status" className="mt-4">
+      Connected. Atlas can update {managed} container{managed === 1 ? "" : "s"}
+      {found.length ? `: ${found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found.at(-1)}` : found[0]}` : ", and all are up to date"}.
     </Notice>
   );
 }

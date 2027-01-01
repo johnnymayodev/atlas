@@ -33,7 +33,8 @@ export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) =>
 const DOING_JOB: Record<JobKind, string> = { update: "Updating", rollback: "Rolling back", shrink: "Shrinking disk" };
 const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback: "Rollback failed", shrink: "Shrink failed" };
 
-const dockerContainers = (ct: CtView) => (ct.status === "running" ? (ct.managed?.images ?? []) : []);
+// Also when Proxmox can't say whether the CT runs: what the last check saw still stands, and the words say "at the last check".
+const dockerContainers = (ct: CtView) => (ct.status === "running" || ct.status === null ? (ct.managed?.images ?? []) : []);
 
 /** The names of a running CT's Docker containers that say they're unhealthy. */
 export const unhealthy = (ct: CtView): string[] =>
@@ -55,10 +56,16 @@ export function appProblem(ct: CtView): { title: string; names: string[]; was: s
     return { title: "App not running", names: down, was: dead ? "not running" : "restarting" };
   }
   const sick = unhealthy(ct);
-  return sick.length ? { title: "App unhealthy", names: sick, was: "unhealthy" } : null;
+  if (sick.length) return { title: "App unhealthy", names: sick, was: "unhealthy" };
+  // One that exited next to others that run may be a one-time job. When nothing runs, the app is down.
+  const all = dockerContainers(ct);
+  return all.length && all.every((i) => i.state !== "running") ? { title: "App not running", names: stoppedApps(ct), was: "stopped" } : null;
 }
 
-const wasAt = (p: { names: string[]; was: string }) => `${p.names.join(", ")} ${p.names.length === 1 ? "was" : "were"} ${p.was} at the last check`;
+/** A CT marked as critical that's off. */
+export const criticalOff = (ct: CtView) => ct.status === "stopped" && !!ct.outageWarning;
+
+export const wasAt = (p: { names: string[]; was: string }) => `${p.names.join(", ")} ${p.names.length === 1 ? "was" : "were"} ${p.was} at the last check`;
 
 /** Until there was a check, nobody knows which CTs are in cts.conf, so none is called "Not managed". */
 export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
@@ -67,13 +74,14 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
   if (restore) {
     if (job?.status === "healthy") {
       // The health check passed back then. What the last check saw counts for more.
-      const problem = job.kind === "update" ? appProblem(ct) : null;
+      const problem = appProblem(ct);
       return problem ? { tone: "bad", text: problem.title } : { tone: "info", text: "Keep or roll back" };
     }
     if (job?.status === "rollback-failed") return { tone: "bad", text: "Rollback failed" };
     if (job?.status === "failed" || job?.status === "interrupted") return { tone: "bad", text: JOB_FAILED[job.kind] };
     return { tone: "info", text: "Restore point open" };
   }
+  if (criticalOff(ct)) return { tone: "bad", text: "Critical, and off" };
   if (ct.self && !m) return { tone: "idle", text: "This app" };
   if (checks !== "checked" && !m?.images.length) return { tone: "idle", text: NOT_CHECKED[checks] };
   if (!m) return { tone: "idle", text: "Not managed" };
@@ -139,12 +147,22 @@ export function decision(ct: CtView): Decision | null {
   const shrink = job?.kind === "shrink";
   switch (job?.status) {
     case "healthy": {
+      const problem = appProblem(ct);
+      if (shrink && problem) {
+        return {
+          restore,
+          tone: "bad",
+          text: `has a smaller disk, but ${wasAt(problem)}.`,
+          next: "Roll back, or look at the app's logs first.",
+          rollback: true,
+          keepLabel: "Keep smaller disk",
+        };
+      }
       if (shrink) {
         // atlas-ctl leaves a CT off that was off before.
         const text = ct.status === "stopped" ? "has a smaller disk. Start it to see if it works." : "has a smaller disk and runs.";
         return { restore, tone: "info", text, rollback: true, keepLabel: "Keep smaller disk" };
       }
-      const problem = appProblem(ct);
       if (problem) {
         return {
           restore,
@@ -206,6 +224,9 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
     const why = d.tone === "bad" && ct.job?.status !== "healthy" && ct.job?.message ? ` ${jobWhy(ct.job.message)}` : "";
     return { tone: d.tone, title, text: `${ctName(ct)} ${d.text}${why}${d.next ? ` ${d.next}` : ""}` };
   }
+  if (criticalOff(ct)) {
+    return { tone, title, text: `${ctName(ct)} is marked as critical, and it's off. Start it, or other services may not work.` };
+  }
   const problem = appProblem(ct);
   if (problem && m) {
     const blocked = blockedReason(ct);
@@ -218,7 +239,13 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   }
   if (canOfferUpdate(ct)) {
     const restore = m?.restoreMethod === "vzdump" ? "a full backup" : m?.restoreMethod === "snapshot" ? "a snapshot" : "a restore point";
-    return { tone, title, text: blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.${ct.self ? " It restarts during the update." : ""}` };
+    const off = stoppedApps(ct);
+    const also = off.length ? ` ${off.join(", ")} had stopped at the last check.` : "";
+    return {
+      tone,
+      title,
+      text: `${blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.${ct.self ? " It restarts during the update." : ""}`}${also}`,
+    };
   }
   if (ct.self && !m) {
     return { tone, title, text: "Atlas runs here. It can update itself once this container is in /etc/atlas/cts.conf on the Proxmox host." };
@@ -238,7 +265,11 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   if (unknown) return { tone, title, text: `${unknown} of ${m.images.length} images couldn't be checked. The image list says why.` };
   const off = stoppedApps(ct);
   if (off.length) {
-    return { tone, title, text: `${off.join(", ")} had stopped at the last check. That's normal for a one-time setup container. No newer images were found.` };
+    return {
+      tone,
+      title,
+      text: `${off.join(", ")} had stopped at the last check, while the others ran. That's fine if it only runs once. If not, look at its logs. No newer images were found.`,
+    };
   }
   return { tone, title, text: "No newer images were found at the last check." };
 }
@@ -276,8 +307,24 @@ export const needsAttention = (ct: CtView, limits: DiskThresholds) =>
   canOfferUpdate(ct) ||
   decision(ct) !== null ||
   appProblem(ct) !== null ||
-  (ct.status === "stopped" && !!ct.outageWarning) ||
-  (ct.status === "running" && usageLevel(percent(ct.disk, ct.maxdisk), limits) === "critical");
+  criticalOff(ct) ||
+  diskAlmostFull(ct, limits);
+
+const diskAlmostFull = (ct: CtView, limits: DiskThresholds) => ct.status === "running" && usageLevel(percent(ct.disk, ct.maxdisk), limits) === "critical";
+
+/**
+ * How soon a CT that needs attention needs it: what's broken, then an almost full disk, then a decision or a
+ * job, then an update.
+ */
+export function attentionRank(ct: CtView, limits: DiskThresholds): number {
+  if (isBroken(ct)) return 0;
+  if (diskAlmostFull(ct, limits)) return 1;
+  const { tone } = ctStatus(ct);
+  return tone === "info" ? 2 : tone === "warn" ? 3 : 4;
+}
+
+/** A problem, as opposed to something to review when there's time. */
+export const isProblem = (ct: CtView, limits: DiskThresholds) => attentionRank(ct, limits) < 2;
 
 /** Something is broken, and not just waiting: what the red line above every page names. */
 export const isBroken = (ct: CtView) => !isActive(ct.job) && ctStatus(ct).tone === "bad";

@@ -42,7 +42,10 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl
       )}
       {overview.proxmoxError &&
         (overview.proxmoxSetUp ? (
-          <Notice tone="warn">Can't read live status from Proxmox: {overview.proxmoxError}</Notice>
+          <Notice tone="warn">
+            <p>Can't read live status from Proxmox: {overview.proxmoxError}</p>
+            <ProxmoxFix error={overview.proxmoxError} />
+          </Notice>
         ) : (
           <Notice tone="warn">
             <p className="font-semibold">Atlas isn't connected to Proxmox yet.</p>
@@ -79,9 +82,35 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl
 
 /** "Proxmox isn't set up: X is missing" without its start, which the line above already says. */
 const sentenceAfterColon = (text: string) => {
-  const rest = text.slice(text.indexOf(": ") + 2);
+  const at = text.indexOf(": ");
+  const rest = at < 0 ? text : text.slice(at + 2);
   return `${rest[0]?.toUpperCase() ?? ""}${rest.slice(1)}.`;
 };
+
+/** What to look at for the two causes Atlas can tell apart: the address, and the token. */
+function ProxmoxFix({ error }: { error: string }) {
+  const compose = (
+    <>
+      Atlas's <Code>docker-compose.yml</Code>
+    </>
+  );
+  if (/rejected the API token|HTTP 403/.test(error)) {
+    return (
+      <p>
+        Check <Code>ATLAS_PVE_TOKEN_ID</Code> and <Code>ATLAS_PVE_TOKEN_SECRET</Code> in {compose}, then run <Code>docker compose up -d</Code>.
+      </p>
+    );
+  }
+  if (/cannot reach|did not answer/.test(error)) {
+    return (
+      <p>
+        Check that Proxmox is on and that <Code>ATLAS_PVE_URL</Code> in {compose} has the right address. After a change, run{" "}
+        <Code>docker compose up -d</Code>.
+      </p>
+    );
+  }
+  return null;
+}
 
 const Code = ({ children }: { children: string }) => <code className="font-mono text-[0.92em]">{children}</code>;
 

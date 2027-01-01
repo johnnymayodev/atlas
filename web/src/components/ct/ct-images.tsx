@@ -3,6 +3,7 @@ import { StatusPill } from "@/components/status-pill";
 import type { CtView } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import type { Status } from "@/lib/status";
+import { cn } from "@/lib/utils";
 
 const IMAGE_STATUS: Record<string, Status> = {
   update: { tone: "warn", text: "Update" },
@@ -10,6 +11,9 @@ const IMAGE_STATUS: Record<string, Status> = {
   pinned: { tone: "idle", text: "Pinned" },
   unknown: { tone: "warn", text: "Couldn't check", alert: true },
 };
+
+/** Red is for what's broken. One that exited or is still starting may be fine. */
+const BROKEN = ["restarting", "dead", "unhealthy"];
 
 /** The CT's Docker containers, and whether their images are current. */
 export function CtImages({ ct }: { ct: CtView }) {
@@ -25,7 +29,10 @@ export function CtImages({ ct }: { ct: CtView }) {
             <p className="font-medium wrap-anywhere">
               {i.container}
               {(i.state !== "running" || (i.health && i.health !== "healthy")) && (
-                <span className="font-normal text-destructive"> {i.state !== "running" ? i.state : i.health}</span>
+                <span className={cn("font-normal", BROKEN.includes(i.state !== "running" ? i.state : (i.health ?? "")) ? "text-destructive" : "text-warning")}>
+                  {" "}
+                  {i.state !== "running" ? i.state : i.health}
+                </span>
               )}
             </p>
             <p className="font-mono text-xs/5 wrap-anywhere text-muted-foreground">{shortImage(i.image)}</p>

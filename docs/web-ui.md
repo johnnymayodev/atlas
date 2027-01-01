@@ -62,13 +62,17 @@ order. Usage starts with the highest. Containers without a value go last.
 Search looks at the name, ID, address and images. Every word has to match.
 "Needs attention" shows the containers with an update or a decision, an app that's
 unhealthy or not running, a critical container that's off, or a disk that's almost
-full. A job that only runs isn't one of them. With that filter on, the rows are worst
-first until a column is picked. The number in the menu is another count: what the
+full. A job that only runs isn't one of them. With that filter on, the rows are in
+order of how soon they need someone, until a column is picked: what's broken, then an
+almost full disk, then a decision, then an update. The number in the menu is another count: what the
 Updates page lists.
 
-The last cell of the strip above the table is the verdict: how many containers need
-attention, which turns the filter on when pressed, or "Nothing needs attention". It
-only says the latter after a check from the last 24 hours. Containers where something
+The last cell of the strip above the table is the verdict. It keeps problems apart
+from what only waits for a review: "2 problems, 6 more to review", "No problems, 8 to
+review" or "Nothing needs attention". A problem is something broken or a disk that's
+almost full; a review is an update or a decision. Pressing it turns the filter on. It
+only says there are no problems after a check from the last 24 hours, with Proxmox
+readable. Containers where something
 is broken are also named in a red line above every page ("Needs you now").
 
 Nothing checks by itself. When the last check is more than a day old, the page header
@@ -116,12 +120,13 @@ and highest value.
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
-| App unhealthy | The CT runs, and one of its running Docker containers said it was unhealthy at the last check |
-| App not running | The CT runs, and Docker keeps restarting one of its containers, or gave up on it (`restarting`, `dead`) |
+| Critical, and off | A CT in `ATLAS_CRITICAL_CTS` is stopped. Red, with a Start button in the row and the panel |
+| App unhealthy | One of its running Docker containers said it was unhealthy at the last check. Also shown while Proxmox can't be read: what the last check saw still counts |
+| App not running | Docker keeps restarting one of its containers, or gave up on it (`restarting`, `dead`), or none of its Docker containers ran at the last check. The panel shows a `pct exec … docker logs` command to copy. Atlas never runs it |
 | Update available / N updates | New images, with an Update button |
 | Update blocked | New images, but the CT is stopped or low on disk. It has its own icon and no Update button. The panel and the Updates page say why |
 | Couldn't check | A registry didn't answer for at least one image. Amber, with its own icon |
-| App stopped | Nothing else to say, but one of its Docker containers had exited. Amber and not counted as needing attention: one-time setup containers do that |
+| App stopped | Nothing else to say, but one of its Docker containers had exited while others ran. Amber and not counted as needing attention: one-time setup containers do that |
 | Up to date | None of the above |
 
 "Update blocked" is only a hint from the last check. atlas-ctl's preflight
@@ -137,6 +142,10 @@ and Roll back are off while a power action runs. For a managed container, Images
 before the usage charts. The log stays open after a job that failed. The words come from `ctSummary` in
 `lib/status.ts`. The steps of the running or last job come next. When a job
 starts, the panel scrolls up to them.
+
+After a power action went through, the panel says so, and that only a new check
+shows how the apps came back. When Proxmox is set up but can't be read, the notice
+above the page names what to check: the address, or the API token.
 
 Values Atlas can't read show as "–". A failed power action shows next to the power
 buttons and above every page until it's dismissed, because it can fail after you

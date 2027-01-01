@@ -1,6 +1,6 @@
 // Which containers the table shows, and in what order. No DOM here, so it can be tested.
 import type { CtView, DiskThresholds } from "../../../server/src/api-types";
-import { ctName, ctStatus, needsAttention, type Tone } from "./status";
+import { attentionRank, ctName, ctStatus, needsAttention, type Tone } from "./status";
 
 export type CtFilter = "all" | "running" | "stopped" | "attention";
 
@@ -64,3 +64,7 @@ export function sortCts(cts: CtView[], sort: Sort): CtView[] {
     return sort.desc ? -order : order;
   });
 }
+
+/** What needs attention, worst first. Equal ones stay in ID order. */
+export const sortByAttention = (cts: CtView[], limits: DiskThresholds): CtView[] =>
+  [...cts].sort((a, b) => attentionRank(a, limits) - attentionRank(b, limits) || a.id - b.id);

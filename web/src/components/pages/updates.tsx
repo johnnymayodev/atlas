@@ -23,7 +23,11 @@ export function UpdatesPage(props: PageProps) {
       {pending.length > 0 && <List {...props} cts={pending} />}
       {!pending.length && overview.dockerUpdatesEnabled && (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
-          {overview.lastCheck === null ? "Press Check now to look for new images." : "The last check found no newer images."}
+          {overview.lastCheck === null
+            ? "Press Check now to look for new images."
+            : unchecked.length
+              ? "No updates found, but some images couldn't be checked."
+              : "The last check found no newer images."}
         </p>
       )}
       {unchecked.length > 0 && (

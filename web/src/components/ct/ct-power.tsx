@@ -16,6 +16,8 @@ export const DOING: Record<PowerAction, string> = {
   reboot: "Rebooting…",
 };
 
+const DONE: Record<PowerAction, string> = { start: "Started.", shutdown: "Shut down.", stop: "Stopped.", reboot: "Rebooted." };
+
 /** The power buttons, or why there are none. */
 export function CtPower({ ct, atlas, onAction }: CtProps) {
   const power = atlas.power[ct.id];
@@ -29,8 +31,13 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
     );
   }
   const busy = isActive(ct.job);
+  const done = atlas.powered[ct.id];
   return (
     <div className="flex flex-wrap gap-2">
+      {/* What a check saw is from before. Only a new one says how the apps came back. */}
+      <p role="status" className="w-full text-sm text-muted-foreground empty:hidden">
+        {done && `${DONE[done]}${ct.managed && ct.status === "running" ? " Press Check now to see how its apps are." : ""}`}
+      </p>
       {power?.error && (
         <Notice
           tone="bad"

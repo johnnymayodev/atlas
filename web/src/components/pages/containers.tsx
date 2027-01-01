@@ -11,7 +11,7 @@ import type { Overview } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
 import type { CtFilter } from "@/lib/ct-list";
-import { checksOf, isBroken, isStale, needsAttention } from "@/lib/status";
+import { checksOf, isProblem, isStale, needsAttention } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function ContainersPage(props: PageProps & { open?: number }) {
@@ -77,25 +77,41 @@ const ToHost = ({ label, value, children }: { label: string; value: string; chil
 );
 
 const VERDICT = "flex items-center gap-1.5 font-semibold";
+const PRESS = "rounded-xs text-left hover:underline max-split:-my-2.5 max-split:min-h-11";
 
 /**
- * One line on all containers: how many need someone, or that none does. It only says "nothing" when a recent
- * check backs that up.
+ * One line on all containers: how many have a problem, and how many wait for a review, which is an update or a
+ * decision. It only says there are no problems when a recent check backs that up.
  */
 function Verdict({ overview, now, onAttention }: { overview: Overview; now: number; onAttention: () => void }) {
   const need = overview.cts.filter((c) => needsAttention(c, overview.disk.thresholds));
-  if (need.length) {
-    const broken = need.some(isBroken);
-    const Icon = broken ? CircleX : TriangleAlert;
+  const problems = need.filter((c) => isProblem(c, overview.disk.thresholds)).length;
+  const review = need.length - problems;
+  const checks = checksOf(overview);
+  const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError;
+  if (problems) {
     return (
-      <button type="button" onClick={onAttention} className={cn(VERDICT, "rounded-xs hover:underline", broken ? "text-destructive" : "text-warning")}>
-        <Icon aria-hidden className="size-4 shrink-0" />
-        {need.length} need{need.length === 1 ? "s" : ""} attention
+      <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-destructive")}>
+        <CircleX aria-hidden className="size-4 shrink-0" />
+        <span>
+          {problems} problem{problems === 1 ? "" : "s"}
+          {review > 0 && <span className="font-normal text-foreground">, {review} more to review</span>}
+        </span>
       </button>
     );
   }
-  const checks = checksOf(overview);
-  if (checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError) {
+  if (review) {
+    return (
+      <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning")}>
+        <TriangleAlert aria-hidden className="size-4 shrink-0" />
+        <span>
+          {fresh && <span className="font-normal text-foreground">No problems, </span>}
+          {review} to review
+        </span>
+      </button>
+    );
+  }
+  if (fresh) {
     return (
       <p className={cn(VERDICT, "text-success")}>
         <CircleCheck aria-hidden className="size-4 shrink-0" />
