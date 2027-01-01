@@ -4,7 +4,7 @@ import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, defaultSize, fullAfter } from "./shrink";
 import { sortByAttention } from "./ct-list";
-import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, undoneJob, updateLists } from "./status";
+import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, stillChecking, undoneJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -300,6 +300,29 @@ test("a CT that booted after the last check, or an app that's still starting, is
   const starting = ct({ images: [{ ...ct({}).managed!.images[0]!, health: "starting" }] });
   expect(ctStatus(starting)).toEqual({ tone: "info", text: "App starting" });
   expect(ctSummary(starting, "checked").text).toStartWith("gitea was still starting at the last check");
+});
+
+test("with a restore point open, keeping waits until the app was seen since it started", () => {
+  const kept = ct({ restore, job: { ...job("healthy"), finished: 100 }, checkedAt: 101_000 });
+  expect(decision(kept)?.wait).toBeUndefined();
+  const booted = { ...kept, managed: { ...kept.managed!, checkedSinceBoot: false } };
+  expect(ctStatus(booted)).toEqual({ tone: "info", text: "Checking the app…" });
+  expect(decision(booted)).toMatchObject({ wait: true, tone: "info", text: "was updated and has started again since. Atlas is checking how its app is now." });
+  expect(stillChecking(booted)).toBe(true);
+  const starting = ct({ restore, job: { ...job("healthy"), finished: 100 }, checkedAt: 101_000, images: [{ ...ct({}).managed!.images[0]!, health: "starting" }] });
+  expect(ctStatus(starting).text).toBe("App starting");
+  expect(decision(starting)).toMatchObject({ wait: true, text: "was updated, and gitea was still starting at the last check." });
+});
+
+test("an update found before a restart stays on the Updates page, and no containers seen needs attention", () => {
+  const held = ct({ checkedSinceBoot: false, updates: 1, images: [{ ...ct({}).managed!.images[0]!, status: "unknown" }] });
+  expect(updateLists([held])).toEqual({ pending: [held], unchecked: [] });
+  expect(ctSummary(held, "checked").text).toEndWith("The update found earlier is offered again after that.");
+  // Nothing was found for it, so it isn't under "Couldn't check" while Atlas looks again.
+  expect(updateLists([{ ...held, managed: { ...held.managed!, updates: 0 } }])).toEqual({ pending: [], unchecked: [] });
+  const limits = { warn: 80, critical: 90 };
+  expect(needsAttention(ct({ images: [] }), limits)).toBe(true);
+  expect(isProblem(ct({ images: [] }), limits)).toBe(false);
 });
 
 test("after a rollback, the same update is offered with a warning", () => {

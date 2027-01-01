@@ -20,6 +20,7 @@ import { navigate, useRoute } from "@/hooks/use-route";
 import { useWide } from "@/hooks/use-wide";
 import { api, type HistoryRange, setSignedOutHandler } from "@/lib/api";
 import { ctPath, PAGE_TITLE, pagePath } from "@/lib/route";
+import { cn } from "@/lib/utils";
 import { type ActionRequest, ctName, updateLists } from "@/lib/status";
 
 type Session = { authenticated: boolean; passwordSet: boolean };
@@ -125,7 +126,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           onSignOut={signOut}
           signOutError={signOutError}
         />
-        <main ref={main} id="main" tabIndex={-1} className="min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5">
+        <main ref={main} id="main" tabIndex={-1} className={cn("min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "xl:pr-[29rem]")}>
           <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
           {page === "containers" && <ContainersPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} open={openId} />}

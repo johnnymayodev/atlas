@@ -12,7 +12,7 @@ import type { Overview } from "@/lib/api";
 import { ago, bytes, percent } from "@/lib/format";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
 import type { CtFilter } from "@/lib/ct-list";
-import { checksOf, ctStatus, hasNote, isActive, isProblem, isStale, needsAttention, recheckPending, startingApps } from "@/lib/status";
+import { checksOf, ctStatus, hasNote, isActive, isProblem, isStale, needsAttention, noContainersSeen, stillChecking } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function ContainersPage(props: PageProps & { open?: number }) {
@@ -89,7 +89,9 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   const problems = need.filter((c) => isProblem(c, overview.disk.thresholds)).length;
   const review = need.length - problems;
   // Apps Atlas is looking at again, or that hadn't finished starting. Nobody knows yet whether they're fine.
-  const waiting = overview.cts.filter((c) => !isActive(c.job) && !c.restore && (recheckPending(c) || startingApps(c).length > 0)).length;
+  const waiting = overview.cts.filter(stillChecking).length;
+  const missing = overview.cts.filter(noContainersSeen).length;
+  const unmanaged = overview.cts.filter((c) => !c.managed && !c.self && c.status === "running").length;
   const checks = checksOf(overview);
   const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError && !away;
   // The disks of VMs and the storage aren't in the table, so they aren't in its counts. They get their own line, which leads to them.
@@ -121,6 +123,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
           <span>
             {problems} problem{problems === 1 ? "" : "s"}
             {review > 0 && <span className="font-normal text-foreground">, {review} more to review</span>}
+            {waiting > 0 && <span className="font-normal text-foreground">, still checking {waiting}</span>}
           </span>
         </button>
         {otherDisks}
@@ -134,8 +137,13 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
         <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning", otherDisks && "mt-1")}>
           <TriangleAlert aria-hidden className="size-4 shrink-0" />
           <span>
-            {fresh && !otherDisks && !waiting && <span className="font-normal text-foreground">No problems, </span>}
+            {fresh && !otherDisks && !waiting && !missing && <span className="font-normal text-foreground">No problems, </span>}
             {review} to review
+            {missing > 0 && (
+              <span className="font-normal text-foreground">
+                , {missing} app{missing === 1 ? "" : "s"} not found
+              </span>
+            )}
             {waiting > 0 && <span className="font-normal text-foreground">, still checking {waiting}</span>}
           </span>
         </button>
@@ -172,6 +180,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   }
   if (fresh) {
     return (
+      <>
       <p className={cn(VERDICT, "text-success")}>
         <CircleCheck aria-hidden className="size-4 shrink-0" />
         <span>
@@ -180,6 +189,13 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
           {now - overview.lastCheck! > 3600_000 && <span className="font-normal text-muted-foreground">, as of {ago(overview.lastCheck!, now)}</span>}
         </span>
       </p>
+      {/* Green is about the apps Atlas checks. The others only have their power state and disk behind it. */}
+      {unmanaged > 0 && (
+        <p className="mt-1 text-muted-foreground">
+          Apps in {unmanaged} running container{unmanaged === 1 ? " that isn't" : "s that aren't"} managed aren't checked
+        </p>
+      )}
+      </>
     );
   }
   return (

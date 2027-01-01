@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, startingApps, wasAt } from "@/lib/status";
+import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, startingApps, unseenSinceBoot, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -237,7 +237,9 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     description: `${
       problem
         ? `${wasAt(problem)}. `
-        : off
+        : d?.wait
+          ? `Atlas doesn't know yet whether the app works: ${unseenSinceBoot(ct) ? `it hasn't seen ${name}'s app since it started` : "its health check hadn't answered at the last check"}. `
+          : off
           ? `${name} is marked as critical, and it's off, so nobody has tried it since. `
           : failed
             ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
@@ -247,7 +249,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
-    destructive: failed || off || problem !== null,
+    destructive: failed || off || problem !== null || d?.wait === true,
     run: () => atlas.keep(ct.id),
   };
 }

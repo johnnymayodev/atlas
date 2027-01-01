@@ -18,14 +18,16 @@ const BROKEN = ["restarting", "dead", "unhealthy"];
 /** The CT's Docker containers, and whether their images are current. */
 export function CtImages({ ct }: { ct: CtView }) {
   if (!ct.managed) return <Empty>No images to show. Atlas lists them after a check, for the containers it manages.</Empty>;
-  if (!ct.managed.images.length) {
-    return <Empty>None seen at the last check{ct.status === "running" ? "" : ", because this container isn't running"}.</Empty>;
-  }
   // Atlas is looking again. Until then the list says which images there are, not how they are.
   const old = recheckPending(ct);
+  const before = ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job?.kind ?? "last job"}`;
+  if (!ct.managed.images.length) {
+    if (old) return <Empty>None seen before {before}. Atlas is checking again.</Empty>;
+    return <Empty>None seen at the last check{ct.status === "running" ? "" : ", because this container isn't running"}.</Empty>;
+  }
   return (
     <>
-    {old && <Empty>From before {ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job?.kind ?? "last job"}`}. Atlas is checking again.</Empty>}
+    {old && <Empty>From before {before}. Atlas is checking again.</Empty>}
     <ul className={cn("divide-y text-sm", old && "mt-2")}>
       {ct.managed.images.map((i) => (
         <li key={i.container} className="flex items-start gap-4 py-2.5 first:pt-0 last:pb-0">

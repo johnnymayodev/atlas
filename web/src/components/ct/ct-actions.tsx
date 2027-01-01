@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import type { CtView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
 import type { Atlas } from "@/hooks/use-atlas";
-import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, POWER_LABEL, powerActions, rolledBack, startingApps } from "@/lib/status";
+import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, noContainersSeen, POWER_LABEL, powerActions, rolledBack, startingApps } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
@@ -44,7 +44,7 @@ export function CtActions({ ct, atlas, onAction, inList }: CtProps & { inList?: 
     );
   }
   // Start comes first for a critical CT that's off: nothing can be judged before that.
-  const wait = criticalOff(ct);
+  const wait = criticalOff(ct) || d.wait === true;
   return (
     <>
       <Button
@@ -90,6 +90,10 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
         </RouteLink>
       ) : broken ? (
         <RouteLink to={ctPath(ct.id)} aria-label={`See what's wrong with ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
+          See why
+        </RouteLink>
+      ) : noContainersSeen(ct) ? (
+        <RouteLink to={ctPath(ct.id)} aria-label={`See why no containers were seen in ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
           See why
         </RouteLink>
       ) : hasActions(ct) ? (

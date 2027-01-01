@@ -79,7 +79,7 @@ below, with its name as a link to its box on the Host page ("Also almost full: n
 /srv"). An image that couldn't
 be checked or an app that exited keeps the line from going green ("No problems, 1 not
 fully checked"). So do apps Atlas is still looking at or that are still starting
-("No problems so far, still checking 2"). On a phone this cell comes first. Containers where something
+("No problems so far, still checking 2"; next to problems it reads "1 problem, 2 more to review, still checking 1"). Under a green line, a grey one says how many running containers aren't managed, because their apps aren't checked. On a desktop at least 1280 px wide, the page makes room for an open container panel, so the line, Check now and the row buttons stay in view. On a phone this cell comes first. Containers where something
 is broken are also named in a red line above every page ("Needs you now").
 
 Once the host is paired, Atlas checks by itself every `ATLAS_CHECK_HOURS` (24 by
@@ -131,13 +131,13 @@ and highest value.
 | Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
 | Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
-| Checking the app… | A job just ended, or the CT booted (also when it was restarted in Proxmox), and Atlas hasn't looked at the Docker containers since. What the check before saw isn't shown as the state now. Atlas looks again by itself, and Update isn't offered until it has |
+| Checking the app… | A job just ended, or the CT booted (also when it was restarted in Proxmox), and Atlas hasn't looked at the Docker containers since. What the check before saw isn't shown as the state now. Atlas looks again by itself, and Update isn't offered until it has. An update that was found before stays on the Updates page without its button. With a restore point open, Keep and Roll back are both quiet buttons until Atlas has seen the app again, and the Keep dialog says the app's state isn't known. The same goes while its health check is still starting |
 | App starting | A Docker container's health check hadn't answered yet at the last check. Blue, not green: it may still fail. Update is a quiet button then, and its dialog warns that the restore point may contain a broken app |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
 | Critical and off | A CT in `ATLAS_CRITICAL_CTS` is stopped. Red, with a Start button in the row and the panel. It wins over "Keep or roll back": Start is the main button until it runs |
 | App is off | A managed CT that's stopped and has no update. Grey, and not counted as needing attention. The verdict mentions it ("No problems, 1 managed container off") |
-| No containers seen | A managed CT runs, but the last check found no Docker container in it: Docker may be down, or the app was taken down. Amber, with a `pct exec … docker ps -a` command to copy |
+| No containers seen | A managed CT runs, but the last check found no Docker container in it: Docker may be down, or the app was taken down. Amber, with a `pct exec … docker ps -a` command to copy. It counts under Needs attention, has a See why button in its row, and the line above the table doesn't say "No problems" while there is one |
 | App unhealthy | One of its running Docker containers said it was unhealthy at the last check. Also shown while Proxmox can't be read: what the last check saw still counts |
 | App not running | Docker keeps restarting one of its containers, or gave up on it (`restarting`, `dead`), or none of its Docker containers ran at the last check. The panel shows a `pct exec … docker logs` command to copy. Atlas never runs it |
 | Update available / N updates | New images, with an Update button |

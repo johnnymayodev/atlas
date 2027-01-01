@@ -93,6 +93,9 @@ export const wasAt = (p: { names: string[]; was: string }) => `${p.names.join(",
 export const startingApps = (ct: CtView): string[] =>
   dockerContainers(ct).filter((i) => i.state === "running" && i.health === "starting").map((i) => i.container);
 
+/** It runs, and it booted after Atlas last looked at its apps. What that look saw says nothing about them now. */
+export const unseenSinceBoot = (ct: CtView) => ct.status === "running" && ct.managed?.checkedSinceBoot === false;
+
 const stillStarting = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "was" : "were"} still starting at the last check`;
 
 /** Until there was a check, nobody knows which CTs are in cts.conf, so none is called "Not managed". */
@@ -105,7 +108,11 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
       const problem = appProblem(ct);
       if (problem) return { tone: "bad", text: problem.title };
       // Nothing to keep or roll back is as urgent as a critical CT that's off.
-      return criticalOff(ct) ? CRITICAL_OFF : { tone: "info", text: "Keep or roll back" };
+      if (criticalOff(ct)) return CRITICAL_OFF;
+      // Not "keep" before Atlas has seen the app since it started.
+      if (unseenSinceBoot(ct)) return { tone: "info", text: "Checking the app…" };
+      if (startingApps(ct).length) return { tone: "info", text: "App starting" };
+      return { tone: "info", text: "Keep or roll back" };
     }
     if (job?.status === "rollback-failed") return { tone: "bad", text: "Rollback failed" };
     if (job?.status === "failed" || job?.status === "interrupted") return { tone: "bad", text: JOB_FAILED[job.kind] };
@@ -175,7 +182,16 @@ export function powerActions(ct: CtView): PowerAction[] {
 }
 
 /** `text` follows the CT's name. `next` is what the user can do about it. */
-export type Decision = { restore: RestorePoint; tone: Tone; text: string; next?: string; rollback: boolean; keepLabel: string };
+export type Decision = {
+  restore: RestorePoint;
+  tone: Tone;
+  text: string;
+  next?: string;
+  rollback: boolean;
+  keepLabel: string;
+  /** Nobody knows yet how the app is, so neither button is the obvious one. */
+  wait?: boolean;
+};
 
 const FIX_OR_ROLL_BACK = "Roll back to return to the restore point, or keep it as it is and fix it yourself.";
 
@@ -206,6 +222,22 @@ export function decision(ct: CtView): Decision | null {
           next: "Roll back, or look at the app's logs first.",
           rollback: true,
           keepLabel: "Keep smaller disk",
+        };
+      }
+      // It restarted since, or its health check hadn't answered. Keeping deletes the only way back, so that waits.
+      const starting = startingApps(ct);
+      if (!problem && (unseenSinceBoot(ct) || starting.length)) {
+        const done = shrink ? "has a smaller disk" : "was updated";
+        return {
+          restore,
+          tone: "info",
+          text: unseenSinceBoot(ct) ? `${done} and has started again since. Atlas is checking how its app is now.` : `${done}, and ${stillStarting(starting)}.`,
+          next: `Wait for that and try the app before you keep the ${what}. Keeping it deletes the restore point. ${
+            unseenSinceBoot(ct) ? "If this stays for more than a few minutes, press Check now." : "Press Check now to see how it is."
+          }`,
+          rollback: true,
+          keepLabel: shrink ? "Keep smaller disk" : "Keep update",
+          wait: true,
         };
       }
       if (shrink) {
@@ -283,7 +315,9 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
       title,
       text: `${
         m.checkedSinceBoot === false ? "It started after the last check" : ct.job?.kind === "rollback" ? "Rolled back" : "The job is done"
-      }. Atlas is checking how the app is now. If this stays for more than a few minutes, press Check now.`,
+      }. Atlas is checking how the app is now. If this stays for more than a few minutes, press Check now.${
+        m.updates > 0 && !ct.restore ? " The update found earlier is offered again after that." : ""
+      }`,
     };
   }
   const problem = appProblem(ct);
@@ -336,7 +370,7 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   const starting = startingApps(ct);
   if (starting.length) return { tone, title, text: `${stillStarting(starting)}, so nobody knows yet whether it's healthy. Press Check now to see how it is.` };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
-  if (unknown) return { tone, title, text: `${unknown} of ${m.images.length} images couldn't be checked. The image list says why.` };
+  if (unknown) return { tone, title, text: `${unknown} of ${m.images.length} images couldn't be checked. The image list says why. Press Check now to try again.` };
   const off = stoppedApps(ct);
   if (off.length) {
     return {
@@ -385,7 +419,18 @@ export const needsAttention = (ct: CtView, limits: DiskThresholds) =>
   decision(ct) !== null ||
   appProblem(ct) !== null ||
   criticalOff(ct) ||
+  noContainersSeen(ct) ||
   diskAlmostFull(ct, limits);
+
+/** A managed CT that runs, where the last check found no Docker containers. Its app is probably down. */
+export const noContainersSeen = (ct: CtView) => !isActive(ct.job) && ctStatus(ct).text === "No containers seen";
+
+/** Atlas is looking at its apps again, or their health check hadn't answered. Nobody knows yet whether they're fine. */
+export const stillChecking = (ct: CtView) =>
+  !isActive(ct.job) && (ct.restore ? decision(ct)?.wait === true : recheckPending(ct) || startingApps(ct).length > 0);
+
+/** An update that was found before Atlas started looking at the app again. It's offered again after that look. */
+export const updateOnHold = (ct: CtView) => !!ct.managed && ct.managed.updates > 0 && !ct.restore && recheckPending(ct);
 
 /** How full the root disk of a running CT is, when that's worth a warning. */
 export const diskLevel = (ct: CtView, limits: DiskThresholds) => (ct.status === "running" ? usageLevel(percent(ct.disk, ct.maxdisk), limits) : null);
@@ -413,7 +458,7 @@ export const isProblem = (ct: CtView, limits: DiskThresholds) => attentionRank(c
 export const isBroken = (ct: CtView) => !isActive(ct.job) && ctStatus(ct).tone === "bad";
 
 /** Something to decide or update, or a job that runs. The Updates page and the number in the menu. */
-export const needsAction = (ct: CtView) => canOfferUpdate(ct) || decision(ct) !== null || isActive(ct.job);
+export const needsAction = (ct: CtView) => canOfferUpdate(ct) || updateOnHold(ct) || decision(ct) !== null || isActive(ct.job);
 
 /** What the Updates page lists: CTs with something to do, and CTs a registry didn't answer for. */
 export function updateLists(cts: CtView[]) {
@@ -423,7 +468,7 @@ export function updateLists(cts: CtView[]) {
     return tone === "bad" ? 0 : tone === "info" ? 1 : 2;
   };
   const pending = cts.filter(needsAction).sort((a, b) => rank(a) - rank(b));
-  const unchecked = cts.filter((c) => !pending.includes(c) && c.managed?.images.some((i) => i.status === "unknown"));
+  const unchecked = cts.filter((c) => !pending.includes(c) && !recheckPending(c) && c.managed?.images.some((i) => i.status === "unknown"));
   return { pending, unchecked };
 }
 

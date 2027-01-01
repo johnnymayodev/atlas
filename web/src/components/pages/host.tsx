@@ -9,6 +9,7 @@ import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
 import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
+import { ctName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
@@ -173,7 +174,7 @@ function Ranking({ title, aside, cts, value, text, max, limits }: {
             return (
               <li key={ct.id} className="grid min-h-7 grid-cols-[6rem_minmax(0,1fr)_4rem] items-center gap-2.5 max-split:min-h-11">
                 <CtLink ct={ct} className="truncate font-normal" />
-                <Meter value={(v / most) * 100} label={title} plain={max === undefined} limits={limits} />
+                <Meter value={(v / most) * 100} label={`${title}: ${ctName(ct)}`} plain={max === undefined} limits={limits} />
                 <span className={cn("text-right text-xs", level && ["font-semibold", LEVEL_TEXT[level]])}>{text(v)}</span>
               </li>
             );

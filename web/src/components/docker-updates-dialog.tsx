@@ -104,7 +104,8 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
     if (!again && atlas.overview?.dockerUpdatesEnabled && !triggeredCheck.current) {
       triggeredCheck.current = true;
       setConnected(true);
-      void atlas.check();
+      // The server starts the first check when pairing ends. Only ask when that hasn't left a result yet.
+      if (atlas.overview.lastCheck === null) void atlas.check();
     }
   }, [again, atlas.overview?.dockerUpdatesEnabled, atlas.check]);
 
