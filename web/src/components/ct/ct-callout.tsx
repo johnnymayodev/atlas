@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { CopyBlock } from "@/components/copy-block";
 import { ago, bytes, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { appProblem, checksOf, criticalOff, ctStatus, diskLevel, ctSummary, decision, isActive } from "@/lib/status";
+import { appProblem, checksOf, criticalOff, ctStatus, diskLevel, ctSummary, decision, isActive, stoppedApps } from "@/lib/status";
 import { CtActions, hasActions, isPowering } from "./ct-actions";
 import type { CtProps } from "./types";
 
@@ -31,7 +31,8 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
   const diskFirst = level === "critical" && status.tone !== "bad";
   const diskLine = level && (
     <p className={cn("wrap-anywhere", level === "critical" ? "text-destructive" : "text-warning", diskFirst ? "mt-0.5" : "mt-2")}>
-      Its disk is {percent(ct.disk, ct.maxdisk)}% full{ct.disk !== null && ct.maxdisk ? `, with ${bytes(ct.maxdisk - ct.disk)} left` : ""}.
+      {/* A blocked update already gives the free space. */}
+      Its disk is {percent(ct.disk, ct.maxdisk)}% full{ct.disk !== null && ct.maxdisk && !text.includes("free inside") ? `, with ${bytes(ct.maxdisk - ct.disk)} left` : ""}.
       {/* A blocked update already says what to do. */}
       {!text.includes("make its disk larger") && " Free up space inside it, or make the disk larger in Proxmox."}
     </p>
@@ -72,6 +73,14 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
           <p className="text-muted-foreground">To see what Docker has in it, run this on your Proxmox host:</p>
           <CopyBlock label="Command that lists its Docker containers" text={`pct exec ${ct.id} -- docker ps -a`} />
         </div>
+      )}
+      {idle && !problem && status.text === "App stopped" && (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer rounded-xs text-muted-foreground">Command to see its logs</summary>
+          {stoppedApps(ct).map((name) => (
+            <CopyBlock key={name} label={`Command that shows the logs of ${name}`} text={`pct exec ${ct.id} -- docker logs --tail 50 ${name}`} />
+          ))}
+        </details>
       )}
       {problem && problem.names.length > 0 && (
         <div className="mt-3 text-sm">

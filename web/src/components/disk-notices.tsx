@@ -12,12 +12,17 @@ const LEVELS: { level: DiskLevel; title: string }[] = [
 ];
 
 /** Every disk that is getting full: one box, with a line per level, so a full host doesn't push the page away. */
-export function DiskNotices({ overview: { disk, cts } }: { overview: Overview }) {
-  if (!disk.warnings.length) return null;
+export function DiskNotices({ overview: { disk, cts }, brief }: {
+  overview: Overview;
+  /** On the Containers page: the rows, the Storage cell and the line on all containers already show the others. */
+  brief?: boolean;
+}) {
+  const warnings = brief ? disk.warnings.filter((w) => w.kind === "vm" && w.level === "warning") : disk.warnings;
+  if (!warnings.length) return null;
   return (
-    <Notice tone={disk.warnings.some((w) => w.level === "critical") ? "bad" : "warn"}>
+    <Notice tone={warnings.some((w) => w.level === "critical") ? "bad" : "warn"}>
       {LEVELS.map(({ level, title }) => {
-        const found = disk.warnings.filter((w) => w.level === level);
+        const found = warnings.filter((w) => w.level === level);
         return (
           found.length > 0 && (
             <p key={level}>

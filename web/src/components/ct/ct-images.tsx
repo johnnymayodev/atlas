@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { StatusPill } from "@/components/status-pill";
 import type { CtView } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
-import { recheckPending, type Status } from "@/lib/status";
+import { isActive, recheckPending, type Status } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const IMAGE_STATUS: Record<string, Status> = {
-  update: { tone: "warn", text: "Update" },
+  update: { tone: "warn", text: "Update available" },
   "up-to-date": { tone: "ok", text: "Up to date" },
   pinned: { tone: "idle", text: "Pinned" },
   unknown: { tone: "warn", text: "Couldn't check", alert: true },
@@ -19,15 +19,17 @@ const BROKEN = ["restarting", "dead", "unhealthy"];
 export function CtImages({ ct }: { ct: CtView }) {
   if (!ct.managed) return <Empty>No images to show. Atlas lists them after a check, for the containers it manages.</Empty>;
   // Atlas is looking again. Until then the list says which images there are, not how they are.
-  const old = recheckPending(ct);
-  const before = ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job?.kind ?? "last job"}`;
+  const running = isActive(ct.job);
+  const old = running || recheckPending(ct);
+  const before = !running && ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job?.kind ?? "last job"}`;
+  const again = running ? "Atlas checks again when it ends." : "Atlas is checking again.";
   if (!ct.managed.images.length) {
-    if (old) return <Empty>None seen before {before}. Atlas is checking again.</Empty>;
+    if (old) return <Empty>None seen before {before}. {again}</Empty>;
     return <Empty>None seen at the last check{ct.status === "running" ? "" : ", because this container isn't running"}.</Empty>;
   }
   return (
     <>
-    {old && <Empty>From before {before}. Atlas is checking again.</Empty>}
+    {old && <Empty>From before {before}. {again}</Empty>}
     <ul className={cn("divide-y text-sm", old && "mt-2")}>
       {ct.managed.images.map((i) => (
         <li key={i.container} className="flex items-start gap-4 py-2.5 first:pt-0 last:pb-0">

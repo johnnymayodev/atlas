@@ -312,7 +312,8 @@ export function createOps(db: Db, services: Services, opts: {
         const parts = [`${updates} update${updates === 1 ? "" : "s"} available`];
         if (unknown) parts.push(`${unknown} couldn't be checked`);
         logEvent(0, "check", `Checked ${inv.cts.length} CTs: ${parts.join(", ")}.`);
-        return overview();
+        // This is the check's own answer, so it's over for whoever reads it.
+        return { ...(await overview()), checking: false };
       })().finally(() => {
         checking = null;
       });
@@ -619,6 +620,7 @@ export function createOps(db: Db, services: Services, opts: {
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
       atlasCtl: atlasCtlView(),
       lastCheck: lastCheckAt(),
+      checking: checking !== null,
       events: recentEvents(20),
     };
   }

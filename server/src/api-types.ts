@@ -198,6 +198,8 @@ export type Overview = {
   atlasCtl: AtlasCtlView;
   /** Last Check now, ms. */
   lastCheck: number | null;
+  /** A check runs right now, whoever started it: this browser, another one, the schedule or the end of pairing. */
+  checking: boolean;
   events: EventView[];
 };
 

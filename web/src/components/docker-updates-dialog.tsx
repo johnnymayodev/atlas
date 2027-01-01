@@ -161,7 +161,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
-        <AlertDialogTitle>{again ? AGAIN[reason].title : "Enable Docker updates"}</AlertDialogTitle>
+        <AlertDialogTitle>{!again ? "Enable updates" : reason === "ctl" && atlas.overview?.atlasCtl.state !== "outdated" ? "Host setup command" : AGAIN[reason].title}</AlertDialogTitle>
         {!updated && !connected && (
           <AlertDialogDescription>
             {again

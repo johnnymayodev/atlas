@@ -14,6 +14,7 @@ import { HostPage } from "@/components/pages/host";
 import { UpdatesPage } from "@/components/pages/updates";
 import { ShrinkDialog } from "@/components/shrink-dialog";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
 import { navigate, useRoute } from "@/hooks/use-route";
@@ -21,7 +22,7 @@ import { useWide } from "@/hooks/use-wide";
 import { api, type HistoryRange, setSignedOutHandler } from "@/lib/api";
 import { ctPath, PAGE_TITLE, pagePath } from "@/lib/route";
 import { cn } from "@/lib/utils";
-import { type ActionRequest, ctName, updateLists } from "@/lib/status";
+import { type ActionRequest, ctName, isBroken, updateLists } from "@/lib/status";
 
 type Session = { authenticated: boolean; passwordSet: boolean };
 
@@ -56,6 +57,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const now = useNow(30_000);
   const [range, setRange] = useState<HistoryRange>("day");
   const [action, setAction] = useState<ActionRequest | null>(null);
+  // What the last action did, when its row went away with it.
+  const [done, setDone] = useState<string | null>(null);
+  // It's about the page it happened on.
+  useEffect(() => setDone(null), [page]);
   const [setup, setSetup] = useState<SetupReason | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -72,10 +77,16 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const closePanel = useCallback(() => navigate(pagePath(page)), [page]);
 
   // When the panel goes, the keyboard goes back to the container it was about.
+  // The page gets narrower next to the panel, and a notice about a failed job pushes it down. Both can move the open row out of view.
+  const openCt = overview?.cts.find((c) => c.id === openId);
+  const openBroken = openCt ? isBroken(openCt) : false;
   useEffect(() => {
     if (openId === undefined) return;
-    // The page gets narrower next to the panel, which can move the row that was pressed out of view.
     requestAnimationFrame(() => main.current?.querySelector(`[data-slot=ct-list] a[href="${ctPath(openId)}"]`)?.closest("tr, li")?.scrollIntoView({ block: "nearest" }));
+  }, [openId, openBroken]);
+
+  useEffect(() => {
+    if (openId === undefined) return;
     return () => {
       requestAnimationFrame(() => {
         if (document.activeElement !== document.body || document.querySelector("[data-slot=ct-panel]")) return;
@@ -103,7 +114,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     now,
     range,
     onRange: setRange,
-    onAction: setAction,
+    onAction: (a) => {
+      setDone(null);
+      setAction(a);
+    },
     onEnableUpdates: () => setSetup("updates"),
     onUpdateCtl: () => setSetup("ctl"),
   };
@@ -131,7 +145,12 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           signOutError={signOutError}
         />
         <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[86rem]:pr-[29rem]")}>
-          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
+          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} page={page} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
+          {done && (
+            <Notice tone="ok" role="status" className="mb-4" actions={<Button variant="secondary" onClick={() => setDone(null)}>Dismiss</Button>}>
+              {done}
+            </Notice>
+          )}
           {page === "containers" && <ContainersPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} open={openId} />}
           {page === "activity" && <ActivityPage {...props} />}
@@ -151,7 +170,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           }}
         />
       ) : (
-        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />
+        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} onDone={setDone} />
       )}
       {setup && <DockerUpdatesDialog atlas={atlas} reason={setup} onClose={() => setSetup(null)} />}
     </>

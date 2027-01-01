@@ -104,7 +104,9 @@ Above every page there is one box with a line for disks that are almost full and
 line for those getting full. Each names the containers, VM filesystems and storage
 with their percent. A container's name opens its panel, the others lead to the Host
 page, and pointing at one shows its used and total size. The box can't be dismissed:
-it goes when there is space again. `api.md` says what counts.
+it goes when there is space again. `api.md` says what counts. On the Containers page
+the box only names VM disks that are getting full: the rows, the Storage cell and the
+line on all containers already show the rest there.
 
 The storage bar on the Containers page also says when the guests are allotted more
 than the storage holds. VMs are only on the Host page: how full they are when their
@@ -131,7 +133,7 @@ and highest value.
 | Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
 | Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
-| Checking the app… | A job just ended, or the CT booted (also when it was restarted in Proxmox), and Atlas hasn't looked at the Docker containers since. What the check before saw isn't shown as the state now. Atlas looks again by itself, and Update isn't offered until it has. An update that was found before stays on the Updates page without its button. With a restore point open, Keep and Roll back are both quiet buttons until Atlas has seen the app again, and the Keep dialog says the app's state isn't known. The same goes while its health check is still starting, and when the last check found no Docker containers in it ("No containers seen"). Keep is also a quiet button while the container is off |
+| Checking the app… | A job just ended, or the CT booted (also when it was restarted in Proxmox), and Atlas hasn't looked at the Docker containers since. What the check before saw isn't shown as the state now. Atlas looks again by itself, and Update isn't offered until it has. An update that was found before stays on the Updates page without its button. With a restore point open, Keep and Roll back are both quiet buttons until Atlas has seen the app again, and the Keep dialog says the app's state isn't known. The same goes while its health check is still starting, and when the last check found no Docker containers in it ("No containers seen"). Keep is also a quiet button while the container is off. After Keep, a green line says that the restore point was deleted, because on the Updates page the row goes away with it |
 | App starting | A Docker container's health check hadn't answered yet at the last check. Blue, not green: it may still fail. Update is a quiet button then, and its dialog warns that the restore point may contain a broken app |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |

@@ -377,6 +377,8 @@ test("needs attention: updates, decisions, unhealthy apps and disks that are alm
   const sick = ct({ images: [{ ...image, health: "unhealthy" }] });
   expect([ct({ updates: 1 }), ct({ restore, job: job("healthy") }), sick, ct({}, { disk: 19, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([true, true, true, true]);
   expect([ct({}), ct({ job: job("running") }), ct({}, { disk: 17, maxdisk: 20 })].map((c) => needsAttention(c, limits))).toEqual([false, false, false]);
+  // An unhealthy app that's being rolled back: its health is from before the job.
+  expect(needsAttention({ ...sick, job: job("running", "rollback") }, limits)).toBe(false);
   // An app that keeps restarting, and a critical CT that's off. Not an app that exited, or any other CT that's off.
   const critical = { status: "stopped", outageWarning: "CT 201 is marked as critical." } as const;
   expect([ct({ images: [{ ...image, state: "restarting" }] }), ct({}, critical)].map((c) => needsAttention(c, limits))).toEqual([true, true]);

@@ -60,7 +60,7 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
             </Button>
           }
         >
-          {POWER_LABEL[power.action]} failed: {power.error}
+          {POWER_LABEL[power.action]} failed: {power.error} The full log is in Proxmox, under this container's Task History.
         </Notice>
       )}
       {busy && <Hint className="w-full">Power is locked until the {ct.job?.kind} finishes.</Hint>}

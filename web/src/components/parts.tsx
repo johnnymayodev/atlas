@@ -10,9 +10,10 @@ import { cn } from "@/lib/utils";
 /** The title of a page, what's new, and what to do on it. */
 export function PageHeader({ title, sub, action }: { title: string; sub?: ReactNode; action?: ReactNode }) {
   return (
-    <header className="mb-4 flex min-h-8 flex-wrap items-center gap-x-3.5 gap-y-2">
-      <h1 className="text-xl/7 font-semibold max-split:w-full">{title}</h1>
-      <p className="mr-auto text-xs text-muted-foreground split:ml-auto split:mr-0">{sub}</p>
+    <header className="mb-4 flex min-h-8 flex-wrap items-center justify-between gap-x-3.5 gap-y-2">
+      {/* Alone on its line on a phone only when a line of text follows it. */}
+      <h1 className={cn("text-xl/7 font-semibold", sub != null && sub !== false && "max-split:w-full")}>{title}</h1>
+      {sub != null && sub !== false && <p className="mr-auto text-xs text-muted-foreground empty:hidden split:ml-auto split:mr-0">{sub}</p>}
       {action}
     </header>
   );

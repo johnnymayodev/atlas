@@ -14,8 +14,8 @@ export function CheckButton({ overview, atlas, variant }: Pick<PageProps, "overv
   const fresh = overview.lastCheck !== null && !isStale(overview.lastCheck, Date.now());
   return (
     // It keeps the keyboard's focus while it's off, so the next Tab doesn't start at the top of the page.
-    <Button variant={variant ?? (fresh ? "secondary" : "default")} disabled={atlas.checking} focusableWhenDisabled onClick={atlas.check}>
-      {atlas.checking ? "Checking…" : "Check now"}
+    <Button variant={variant ?? (fresh ? "secondary" : "default")} disabled={atlas.checking || overview.checking} focusableWhenDisabled onClick={atlas.check}>
+      {atlas.checking || overview.checking ? "Checking…" : "Check now"}
     </Button>
   );
 }
@@ -33,7 +33,7 @@ export function EnableNotice({ overview, onEnableUpdates, className }: { overvie
 /** When the last check was. Atlas checks by itself, but that can be off or fail, so an old one says that its results may be out of date. */
 export function CheckedText({ overview: o, now }: { overview: Overview; now: number }) {
   if (!o.dockerUpdatesEnabled) return null;
-  if (o.lastCheck === null) return "Apps and updates not checked yet";
+  if (o.lastCheck === null) return o.checking ? "Checking apps and updates for the first time…" : "Apps and updates not checked yet";
   if (!isStale(o.lastCheck, now)) return `Apps and updates checked ${ago(o.lastCheck, now)}`;
   return (
     <span className="inline-flex items-center gap-1.5 font-medium text-warning">

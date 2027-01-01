@@ -28,13 +28,16 @@ type Spec = {
   /** Must be ticked before confirming. */
   outage?: string | null;
   run: () => Promise<void>;
+  /** What to say once it went through, when nothing else on the page would. */
+  done?: string;
 };
 
-export function ActionDialog({ request, cts, atlas, onClose }: {
+export function ActionDialog({ request, cts, atlas, onClose, onDone }: {
   request: ConfirmRequest;
   cts: CtView[];
   atlas: Atlas;
   onClose: () => void;
+  onDone?: (text: string) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +55,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
     try {
       await spec.run();
       onClose();
+      if (spec.done) onDone?.(spec.done);
       // A job's steps are in the panel. The button that started it is gone, so the keyboard goes there too.
       const job = request.kind === "update" || request.kind === "rollback";
       if (job) navigate(ctPath(request.id));
@@ -98,7 +102,8 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
 export function focusPanel(always = false) {
   setTimeout(() => {
     if (always || document.activeElement === null || document.activeElement === document.body) {
-      document.getElementById("panel-title")?.focus({ preventScroll: true });
+      // Without a panel, the page itself: the row that had the button may be gone.
+      (document.getElementById("panel-title") ?? document.getElementById("main"))?.focus({ preventScroll: true });
     }
   }, 50);
 }
@@ -251,6 +256,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
+    done: `${name}: ${d && !d.rollback ? "" : failed ? "kept as it is, " : `${what} kept, `}restore point deleted.`,
     destructive: failed || off || problem !== null || d?.wait === true || (healthy && ct.status === "stopped"),
     run: () => atlas.keep(ct.id),
   };

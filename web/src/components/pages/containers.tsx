@@ -131,6 +131,12 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
           <span>
             {problems} problem{problems === 1 ? "" : "s"}
             {review > 0 && <span className="font-normal text-foreground">, {review} more to review</span>}
+            {missing > 0 && (
+              <span className="font-normal text-foreground">
+                {" "}
+                ({missing} app{missing === 1 ? "" : "s"} not found)
+              </span>
+            )}
             {alsoWaiting > 0 && <span className="font-normal text-foreground">, still checking {alsoWaiting}</span>}
             {/* Before a check, the count is only about power and disks. */}
             {checks !== "checked" && <span className="font-normal text-foreground">, apps not checked</span>}
@@ -164,7 +170,6 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
       </>
     );
   }
-  if (otherDisks) return otherDisks;
   // Not problems, but not a green line either: amber notes, and apps Atlas is still looking at.
   const noted = overview.cts.filter(hasNote);
   const texts = noted.map((c) => ctStatus(c).text);
@@ -187,14 +192,17 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     const Icon = !calm ? TriangleAlert : waiting ? Clock : CircleDashed;
     return (
       <>
-        <p className={cn(VERDICT, "font-normal")}>
+        {otherDisks}
+        <p className={cn(VERDICT, "font-normal", otherDisks && "mt-1")}>
           <Icon aria-hidden className={cn("size-4 shrink-0", !calm ? "text-warning" : waiting ? "text-info" : "text-muted-foreground")} />
-          {waiting ? "No problems so far" : "No problems"}, {notes}
+          {/* Not "No problems" under a disk that's almost full. */}
+          {otherDisks ? `${notes[0]!.toUpperCase()}${notes.slice(1)}` : `${waiting ? "No problems so far" : "No problems"}, ${notes}`}
         </p>
-        {unmanagedNote}
+        {!otherDisks && unmanagedNote}
       </>
     );
   }
+  if (fresh && otherDisks) return otherDisks;
   if (fresh) {
     return (
       <>
@@ -211,9 +219,12 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     );
   }
   return (
-    <p className={cn(VERDICT, "font-normal text-muted-foreground")}>
+    <>
+    {otherDisks}
+    <p className={cn(VERDICT, "font-normal text-muted-foreground", otherDisks && "mt-1")}>
       <CircleDashed aria-hidden className="size-4 shrink-0" />
       {overview.proxmoxError ? "Can't read Proxmox" : checks === "unpaired" ? "Apps aren't checked yet" : checks === "unchecked" ? "Not checked yet" : "The last check is old"}
     </p>
+    </>
   );
 }

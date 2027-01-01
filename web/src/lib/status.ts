@@ -443,12 +443,9 @@ export const jobWhy = (message: string) => sentence(message.replace(/;\s*restore
  * that's off, or a disk that's almost full. Not a job that runs, which needs nobody.
  */
 export const needsAttention = (ct: CtView, limits: DiskThresholds) =>
-  canOfferUpdate(ct) ||
-  decision(ct) !== null ||
-  appProblem(ct) !== null ||
-  criticalOff(ct) ||
-  noContainersSeen(ct) ||
-  diskAlmostFull(ct, limits);
+  diskAlmostFull(ct, limits) ||
+  // While a job runs, what the last check saw is about the app from before it.
+  (!isActive(ct.job) && (canOfferUpdate(ct) || decision(ct) !== null || appProblem(ct) !== null || criticalOff(ct) || noContainersSeen(ct)));
 
 /** A managed CT that runs, where the last check found no Docker containers. Its app is probably down. */
 export const noContainersSeen = (ct: CtView) => !isActive(ct.job) && ctStatus(ct).text === "No containers seen";

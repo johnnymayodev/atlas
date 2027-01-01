@@ -29,7 +29,7 @@ export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates
         </Box>
         <Ranking title="Memory by container" aside="In use" cts={running} value={(c) => c.mem} text={bytes} />
         <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} limits={disk.thresholds} />
-        <Box id="host-details" title="Details" className="@min-[50rem]:col-span-2">
+        <Box id="host-details" title="Details" className="@min-[35rem]:col-span-2">
           {host?.storage && (
             <div className="border-b pb-3">
               <UsageBar
