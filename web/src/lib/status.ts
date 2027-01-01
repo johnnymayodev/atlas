@@ -65,6 +65,8 @@ export function appProblem(ct: CtView): { title: string; names: string[]; was: s
 /** A CT marked as critical that's off. */
 export const criticalOff = (ct: CtView) => ct.status === "stopped" && !!ct.outageWarning;
 
+const CRITICAL_OFF: Status = { tone: "bad", text: "Critical and off" };
+
 export const wasAt = (p: { names: string[]; was: string }) => `${p.names.join(", ")} ${p.names.length === 1 ? "was" : "were"} ${p.was} at the last check`;
 
 /** Until there was a check, nobody knows which CTs are in cts.conf, so none is called "Not managed". */
@@ -75,13 +77,15 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
     if (job?.status === "healthy") {
       // The health check passed back then. What the last check saw counts for more.
       const problem = appProblem(ct);
-      return problem ? { tone: "bad", text: problem.title } : { tone: "info", text: "Keep or roll back" };
+      if (problem) return { tone: "bad", text: problem.title };
+      // Nothing to keep or roll back is as urgent as a critical CT that's off.
+      return criticalOff(ct) ? CRITICAL_OFF : { tone: "info", text: "Keep or roll back" };
     }
     if (job?.status === "rollback-failed") return { tone: "bad", text: "Rollback failed" };
     if (job?.status === "failed" || job?.status === "interrupted") return { tone: "bad", text: JOB_FAILED[job.kind] };
-    return { tone: "info", text: "Restore point open" };
+    return criticalOff(ct) ? CRITICAL_OFF : { tone: "info", text: "Restore point open" };
   }
-  if (criticalOff(ct)) return { tone: "bad", text: "Critical, and off" };
+  if (criticalOff(ct)) return CRITICAL_OFF;
   if (ct.self && !m) return { tone: "idle", text: "This app" };
   if (checks !== "checked" && !m?.images.length) return { tone: "idle", text: NOT_CHECKED[checks] };
   if (!m) return { tone: "idle", text: "Not managed" };
@@ -91,6 +95,8 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
     if (blockedReason(ct)) return { tone: "warn", text: "Update blocked", blocked: true };
     return { tone: "warn", text: m.updates === 1 ? "Update available" : `${m.updates} updates` };
   }
+  // What the last check saw says nothing about apps in a CT that's off now.
+  if (ct.status === "stopped") return { tone: "idle", text: "App is off" };
   if (!m.images.length) return { tone: "idle", text: "No containers seen" };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
   if (unknown) return { tone: "warn", text: "Couldn't check", alert: true };
@@ -148,6 +154,17 @@ export function decision(ct: CtView): Decision | null {
   switch (job?.status) {
     case "healthy": {
       const problem = appProblem(ct);
+      const what = shrink ? "smaller disk" : "update";
+      if (criticalOff(ct)) {
+        return {
+          restore,
+          tone: "bad",
+          text: "is marked as critical, and it's off.",
+          next: `Start it and try the app, then keep the ${what} or roll back.`,
+          rollback: true,
+          keepLabel: shrink ? "Keep smaller disk" : "Keep update",
+        };
+      }
       if (shrink && problem) {
         return {
           restore,
@@ -177,7 +194,7 @@ export function decision(ct: CtView): Decision | null {
         restore,
         tone: "info",
         text: "was updated and passed its health check.",
-        next: "Try the app, then keep the update or roll back. Keeping it deletes the restore point.",
+        next: `${ct.status === "stopped" ? "Start it and try the app" : "Try the app"}, then keep the update or roll back. Keeping it deletes the restore point.`,
         rollback: true,
         keepLabel: "Keep update",
       };
@@ -240,7 +257,10 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   if (canOfferUpdate(ct)) {
     const restore = m?.restoreMethod === "vzdump" ? "a full backup" : m?.restoreMethod === "snapshot" ? "a snapshot" : "a restore point";
     const off = stoppedApps(ct);
-    const also = off.length ? ` ${off.join(", ")} had stopped at the last check.` : "";
+    const unknown = m?.images.filter((i) => i.status === "unknown").length ?? 0;
+    const also = `${off.length ? ` ${off.join(", ")} had stopped at the last check.` : ""}${
+      unknown ? ` ${unknown} image${unknown === 1 ? "" : "s"} couldn't be checked.` : ""
+    }`;
     return {
       tone,
       title,
@@ -260,7 +280,8 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   if (!m) {
     return { tone, title, text: "Atlas doesn't update this container, because it isn't in /etc/atlas/cts.conf. Status and power still work." };
   }
-  if (!m.images.length) return { tone, title, text: "The last check found no Docker containers in it." };
+  if (ct.status === "stopped") return { tone, title, text: `${ctName(ct)} is off, so its apps are off too. Start it to bring them back.` };
+  if (!m.images.length) return { tone, title, text: "The last check found no Docker containers in it. If it was off then, press Check now." };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
   if (unknown) return { tone, title, text: `${unknown} of ${m.images.length} images couldn't be checked. The image list says why.` };
   const off = stoppedApps(ct);
@@ -310,7 +331,13 @@ export const needsAttention = (ct: CtView, limits: DiskThresholds) =>
   criticalOff(ct) ||
   diskAlmostFull(ct, limits);
 
-const diskAlmostFull = (ct: CtView, limits: DiskThresholds) => ct.status === "running" && usageLevel(percent(ct.disk, ct.maxdisk), limits) === "critical";
+/** How full the root disk of a running CT is, when that's worth a warning. */
+export const diskLevel = (ct: CtView, limits: DiskThresholds) => (ct.status === "running" ? usageLevel(percent(ct.disk, ct.maxdisk), limits) : null);
+
+export const diskAlmostFull = (ct: CtView, limits: DiskThresholds) => diskLevel(ct, limits) === "critical";
+
+/** Apps that are amber without needing anyone: an image nobody could check, or one container that exited. */
+export const hasNote = (ct: CtView) => !isActive(ct.job) && ctStatus(ct).alert === true && ctStatus(ct).tone === "warn";
 
 /**
  * How soon a CT that needs attention needs it: what's broken, then an almost full disk, then a decision or a

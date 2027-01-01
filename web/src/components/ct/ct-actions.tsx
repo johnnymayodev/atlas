@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import type { CtView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
 import type { Atlas } from "@/hooks/use-atlas";
-import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, isActive, POWER_LABEL, powerActions } from "@/lib/status";
+import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, POWER_LABEL, powerActions } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
@@ -27,19 +27,22 @@ export function CtActions({ ct, atlas, onAction }: CtProps) {
     const n = ct.managed?.updates ?? 0;
     return (
       hasActions(ct) && (
-        <Button disabled={busy} onClick={() => onAction({ kind: "update", id: ct.id })}>
+        // With a broken app, the logs come before an update.
+        <Button variant={appProblem(ct) ? "secondary" : "default"} disabled={busy} onClick={() => onAction({ kind: "update", id: ct.id })}>
           Update {n} image{n === 1 ? "" : "s"}
         </Button>
       )
     );
   }
+  // Start comes first for a critical CT that's off: nothing can be judged before that.
+  const wait = criticalOff(ct);
   return (
     <>
-      <Button variant={d.tone === "info" ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "keep", id: ct.id })}>
+      <Button variant={d.tone === "info" && !wait ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "keep", id: ct.id })}>
         {d.keepLabel}
       </Button>
       {d.rollback && (
-        <Button variant={d.tone === "bad" ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
+        <Button variant={d.tone === "bad" && !wait ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
           Roll back
         </Button>
       )}
@@ -53,15 +56,22 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
   const powering = isPowering(atlas, ct.id);
   const busy = isActive(ct.job) || powering;
   const powers = powerActions(ct);
+  // The panel says what's wrong and has the logs command. An update from there is still possible.
+  const broken = appProblem(ct) !== null && !isActive(ct.job) && !decision(ct);
+  const full = atlas.overview !== null && diskAlmostFull(ct, atlas.overview.disk.thresholds);
   return (
     <div className="flex justify-end gap-1">
-      {criticalOff(ct) && !decision(ct) && !isActive(ct.job) ? (
+      {criticalOff(ct) && !isActive(ct.job) ? (
         <Button aria-label={`Start ${name}`} disabled={powering} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
           Start
         </Button>
       ) : decision(ct) ? (
         <RouteLink to={ctPath(ct.id)} aria-label={`Review ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
           Review
+        </RouteLink>
+      ) : broken ? (
+        <RouteLink to={ctPath(ct.id)} aria-label={`See what's wrong with ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
+          See why
         </RouteLink>
       ) : hasActions(ct) ? (
         <Button aria-label={`Update ${name}`} disabled={powering} onClick={() => onAction({ kind: "update", id: ct.id })}>
@@ -72,9 +82,8 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
           See why
         </RouteLink>
       ) : (
-        appProblem(ct) &&
-        !isActive(ct.job) && (
-          <RouteLink to={ctPath(ct.id)} aria-label={`See what's wrong with ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
+        full && (
+          <RouteLink to={ctPath(ct.id)} aria-label={`See what to do about the disk of ${name}`} className={cn(buttonVariants({ variant: "secondary" }))}>
             See why
           </RouteLink>
         )

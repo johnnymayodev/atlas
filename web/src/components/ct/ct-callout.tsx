@@ -1,8 +1,10 @@
 import { StatusPill } from "@/components/status-pill";
 import { CheckButton } from "@/components/check-updates";
 import { Button } from "@/components/ui/button";
-import { ago } from "@/lib/format";
-import { appProblem, checksOf, criticalOff, ctStatus, ctSummary, decision, isActive } from "@/lib/status";
+import { CopyBlock } from "@/components/copy-block";
+import { ago, bytes, percent } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { appProblem, checksOf, criticalOff, ctStatus, diskLevel, ctSummary, decision, isActive } from "@/lib/status";
 import { CtActions, hasActions, isPowering } from "./ct-actions";
 import type { CtProps } from "./types";
 
@@ -16,6 +18,8 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
   const canSetUpSelf = ct.self && !ct.managed && atlas.overview?.dockerUpdatesEnabled && atlas.overview.lastCheck !== null;
   const idle = !isActive(ct.job);
   const problem = idle ? appProblem(ct) : null;
+  const start = criticalOff(ct) && idle;
+  const level = atlas.overview ? diskLevel(ct, atlas.overview.disk.thresholds) : null;
   return (
     <div>
       <StatusPill status={ctStatus(ct, checks)} className="text-sm font-semibold" />
@@ -26,22 +30,28 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
           {restore.created !== null && ` from ${ago(restore.created * 1000, now)}`} is on disk.
         </p>
       )}
-      {hasActions(ct) && (
+      {level && (
+        <p className={cn("mt-2 wrap-anywhere", level === "critical" ? "text-destructive" : "text-warning")}>
+          Its disk is {percent(ct.disk, ct.maxdisk)}% full{ct.disk !== null && ct.maxdisk ? `, with ${bytes(ct.maxdisk - ct.disk)} left` : ""}. Free up space
+          inside it, or make the disk larger in Proxmox.
+        </p>
+      )}
+      {(hasActions(ct) || start) && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {start && (
+            <Button disabled={isPowering(atlas, ct.id)} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
+              Start
+            </Button>
+          )}
           <CtActions ct={ct} atlas={atlas} onAction={onAction} />
         </div>
       )}
-      {criticalOff(ct) && idle && (
-        <Button className="mt-3" disabled={isPowering(atlas, ct.id)} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
-          Start
-        </Button>
-      )}
-      {problem && problem.names[0] && (
+      {problem && problem.names.length > 0 && (
         <div className="mt-3 text-sm">
-          <p className="text-muted-foreground">To see its logs, run this on your Proxmox host:</p>
-          <pre tabIndex={0} aria-label="Command that shows the logs" className={PRE}>
-            {`pct exec ${ct.id} -- docker logs --tail 50 ${problem.names[0]}`}
-          </pre>
+          <p className="text-muted-foreground">To see {problem.names.length === 1 ? "its" : "their"} logs, run this on your Proxmox host:</p>
+          {problem.names.map((name) => (
+            <CopyBlock key={name} label={`Command that shows the logs of ${name}`} text={`pct exec ${ct.id} -- docker logs --tail 50 ${name}`} />
+          ))}
         </div>
       )}
       {/* The text says to press it, and the panel covers the one on the page. */}
@@ -65,8 +75,6 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
   );
 }
 
-const PRE = "mt-2 overflow-x-auto rounded-md border bg-background p-3 font-mono text-xs/5 select-all focus-visible:-outline-offset-2";
-
 /** What to add on the host so Atlas updates this container too. */
 function AddToConf({ id, atlas }: { id: number; atlas: CtProps["atlas"] }) {
   return (
@@ -76,9 +84,7 @@ function AddToConf({ id, atlas }: { id: number; atlas: CtProps["atlas"] }) {
         If it runs a Docker Compose app, add these lines to <span className="font-mono text-xs">/etc/atlas/cts.conf</span> on the Proxmox host, with
         the folder of its compose file. Then press Check now.
       </p>
-      <pre tabIndex={0} aria-label="Lines for cts.conf" className={PRE}>
-        {`[${id}]\nrecipe = compose\ndir = /path/to/app`}
-      </pre>
+      <CopyBlock label="Lines for cts.conf" text={`[${id}]\nrecipe = compose\ndir = /path/to/app`} />
       {atlas.overview && (
         <div className="mt-3">
           <CheckButton overview={atlas.overview} atlas={atlas} variant="secondary" />

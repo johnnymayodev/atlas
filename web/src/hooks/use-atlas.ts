@@ -52,6 +52,7 @@ export function useAtlas() {
       requests.current++;
       setOverview(next);
       setLoadError(null);
+      setPowered({});
     } catch (err) {
       setCheckError(message(err));
     } finally {

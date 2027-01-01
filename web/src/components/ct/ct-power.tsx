@@ -1,5 +1,6 @@
 import { type LucideIcon, Play, Power, PowerOff, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { CheckButton } from "@/components/check-updates";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { PowerAction } from "@/lib/api";
@@ -32,12 +33,19 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
   }
   const busy = isActive(ct.job);
   const done = atlas.powered[ct.id];
+  const recheck = done !== undefined && !!ct.managed && ct.status === "running";
   return (
     <div className="flex flex-wrap gap-2">
       {/* What a check saw is from before. Only a new one says how the apps came back. */}
       <p role="status" className="w-full text-sm text-muted-foreground empty:hidden">
-        {done && `${DONE[done]}${ct.managed && ct.status === "running" ? " Press Check now to see how its apps are." : ""}`}
+        {done && `${DONE[done]}${recheck ? " Press Check now to see how its apps are." : ""}`}
       </p>
+      {/* The panel covers the one on the page. */}
+      {recheck && atlas.overview && (
+        <div className="w-full">
+          <CheckButton overview={atlas.overview} atlas={atlas} variant="secondary" />
+        </div>
+      )}
       {power?.error && (
         <Notice
           tone="bad"

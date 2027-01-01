@@ -72,11 +72,17 @@ from what only waits for a review: "2 problems, 6 more to review", "No problems,
 review" or "Nothing needs attention". A problem is something broken or a disk that's
 almost full; a review is an update or a decision. Pressing it turns the filter on. It
 only says there are no problems after a check from the last 24 hours, with Proxmox
-readable. Containers where something
+readable. An almost full VM disk or storage counts as a problem too ("1 disk almost
+full", which leads to the Host page when it's the only one). An image that couldn't
+be checked or an app that exited keeps the line from going green ("No problems, 1 not
+fully checked"). On a phone this cell comes first. Containers where something
 is broken are also named in a red line above every page ("Needs you now").
 
-Nothing checks by itself. When the last check is more than a day old, the page header
-says so in amber, because app health and updates may have changed since.
+Once the host is paired, Atlas checks by itself every `ATLAS_CHECK_HOURS` (24 by
+default, 0 for never). It does what Check now does, and only reads. Every 15 minutes
+it looks whether a check is due, so a failed one is tried again then. When the last
+check is still more than a day old, the page header says so in amber, because app
+health and updates may have changed since.
 
 A click anywhere on a row opens the panel. Its button is Update, Review when
 the panel has a choice to make, or See why when the update is blocked. The menu next to it has the power actions. Usage
@@ -120,7 +126,8 @@ and highest value.
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
-| Critical, and off | A CT in `ATLAS_CRITICAL_CTS` is stopped. Red, with a Start button in the row and the panel |
+| Critical and off | A CT in `ATLAS_CRITICAL_CTS` is stopped. Red, with a Start button in the row and the panel. It wins over "Keep or roll back": Start is the main button until it runs |
+| App is off | A managed CT that's stopped and has no update. Grey, and not counted as needing attention |
 | App unhealthy | One of its running Docker containers said it was unhealthy at the last check. Also shown while Proxmox can't be read: what the last check saw still counts |
 | App not running | Docker keeps restarting one of its containers, or gave up on it (`restarting`, `dead`), or none of its Docker containers ran at the last check. The panel shows a `pct exec … docker logs` command to copy. Atlas never runs it |
 | Update available / N updates | New images, with an Update button |
@@ -137,7 +144,9 @@ decides, and the dialog shows its reason if it refuses.
 It starts with a callout. That says what state the CT is in and why, and has the
 buttons for it: Update, Roll back or Keep. While the host isn't paired, the button
 is Enable updates. When the text says to press Check now, that button is there too,
-and a container that isn't managed shows the lines to add to `cts.conf`. Update, Keep
+and a container that isn't managed shows the lines to add to `cts.conf`. A disk that's
+getting full gets a line that says what to do, and no Shrink disk button. Commands to
+run elsewhere have a Copy button; Atlas never runs them. Update, Keep
 and Roll back are off while a power action runs. For a managed container, Images come
 before the usage charts. The log stays open after a job that failed. The words come from `ctSummary` in
 `lib/status.ts`. The steps of the running or last job come next. When a job

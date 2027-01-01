@@ -1,3 +1,4 @@
+import { sentence } from "@/lib/status";
 import { type FormEvent, useState } from "react";
 import { Brand } from "@/components/brand";
 import { StartScreen } from "@/components/start-screen";
@@ -48,8 +49,9 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
       onSignedIn();
     } catch (err) {
       const text = (err as Error).message;
-      setError(text === "wrong password" ? "That password isn't right." : `${text[0]?.toUpperCase()}${text.slice(1)}`);
       setPending(false);
+      // After the button is back on, or the focus would be lost with it.
+      setTimeout(() => fail("password", text === "wrong password" ? "That password isn't right." : sentence(text) || "Couldn't sign in."));
     }
   };
 
@@ -57,7 +59,7 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
     <StartScreen>
       <Brand className="text-xl" />
       {!passwordSet && (
-        <p className="mt-2 text-sm text-muted-foreground">Create an admin password to finish setting up Atlas.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Create an admin password. After that, you can turn on updates for your containers.</p>
       )}
       <form onSubmit={submit} noValidate className="mt-6 flex flex-col gap-3">
         {/* Lets password managers save the entry under a name. */}

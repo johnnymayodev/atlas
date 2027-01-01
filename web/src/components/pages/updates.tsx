@@ -13,7 +13,7 @@ import { shortImage } from "@/lib/format";
 import { blockedReason, canOfferUpdate, checksOf, ctStatus, ctSummary, isActive, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-export function UpdatesPage(props: PageProps) {
+export function UpdatesPage(props: PageProps & { open?: number }) {
   const { overview, now } = props;
   const { pending, unchecked } = updateLists(overview.cts);
   return (
@@ -21,6 +21,11 @@ export function UpdatesPage(props: PageProps) {
       <PageHeader title={PAGE_TITLE.updates} sub={<CheckedText overview={overview} now={now} />} action={<CheckButton {...props} />} />
       <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
       {pending.length > 0 && <List {...props} cts={pending} />}
+      {!overview.dockerUpdatesEnabled && (!overview.proxmoxSetUp || overview.proxmoxError) && (
+        <p className={cn(boxClass, "p-4 text-muted-foreground")}>
+          {overview.proxmoxSetUp ? "Atlas can't set up updates until it can read Proxmox." : "Connect Atlas to Proxmox first. Then you can enable updates here."}
+        </p>
+      )}
       {!pending.length && overview.dockerUpdatesEnabled && (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
           {overview.lastCheck === null
@@ -49,7 +54,7 @@ function newImages(ct: CtView): string[] {
   });
 }
 
-const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] }) => (
+const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtView[]; open?: number }) => (
   <ul className={cn(boxClass, "divide-y")}>
     {cts.map((ct) => (
       <li key={ct.id} className="flex flex-wrap items-start gap-x-3.5 gap-y-3 p-4">
@@ -63,7 +68,8 @@ const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] })
           </p>
           {canOfferUpdate(ct) && <p className="font-mono text-xs wrap-anywhere">{newImages(ct).join(", ")}</p>}
           <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, checksOf(overview)).text}</p>
-          {isActive(ct.job) && (
+          {/* The open panel shows the same steps. */}
+          {isActive(ct.job) && ct.id !== open && (
             <div className="mt-3 max-w-md">
               <CtJob ct={ct} error={atlas.jobErrors[ct.id]} />
             </div>

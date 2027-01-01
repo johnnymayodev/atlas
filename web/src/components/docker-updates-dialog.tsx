@@ -14,33 +14,13 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import { api, type PairingStart } from "@/lib/api";
+import { copyText } from "@/lib/copy";
 import { appProblem, canOfferUpdate, sentence } from "@/lib/status";
 
 const POLL_MS = 2_500;
 
 /** Names that mean "this computer", which is a different one on the Proxmox host. */
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
-
-async function copyText(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to execCommand fallback (plain HTTP on LAN is not a secure context).
-    }
-  }
-  const el = document.createElement("textarea");
-  el.value = text;
-  el.setAttribute("readonly", "");
-  el.style.position = "fixed";
-  el.style.opacity = "0";
-  document.body.appendChild(el);
-  el.select();
-  const ok = document.execCommand("copy");
-  document.body.removeChild(el);
-  return ok;
-}
 
 /** Why the command is shown: for updates, because atlas-ctl is too old to shrink disks, or to update it for its own sake. */
 export type SetupReason = "updates" | "shrink" | "ctl";
@@ -157,6 +137,9 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
     }
   };
 
+  const local = LOCAL.test(location.hostname);
+  // "Done" only once the first check has said what it found.
+  const done = updated || (connected && !atlas.checking && atlas.overview?.lastCheck != null);
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
@@ -165,7 +148,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
           <AlertDialogDescription>
             {again
               ? AGAIN[reason].text
-              : "Run this command once as root on your Proxmox host. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
+              : "Run this command once as root on your Proxmox host: in the Proxmox web UI, select your node, open Shell, and paste it there. Don't run it inside a container. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
           </AlertDialogDescription>
         )}
 
@@ -187,27 +170,51 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
               </Notice>
             ) : (
               <>
-                {LOCAL.test(location.hostname) && (
+                {local && (
                   <Notice tone="warn">
                     You opened Atlas as {location.hostname}, which your Proxmox host can't reach. Open Atlas by its IP address, then{" "}
                     {again ? "get the command" : "enable updates"} from there.
                   </Notice>
                 )}
+                {local ? (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer rounded-sm py-2 text-muted-foreground hover:text-foreground">Show the command anyway</summary>
+                    <div className="mt-2 flex flex-col gap-3">
                 {/* Wraps, so people can read all of what they run as root. */}
                 <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
                   {pairing.command}
                 </pre>
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                  <Button type="button" onClick={copy}>
+                  <Button type="button" variant={local ? "secondary" : "default"} onClick={copy}>
                     {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
                     {copied ? "Copied" : "Copy command"}
                   </Button>
                   <span className="text-sm text-muted-foreground">
-                    {(!again || reason !== "updates") && "Waiting for your Proxmox host. "}
+                    {(!again || reason !== "updates") && !local && "Waiting for your Proxmox host. "}
                     {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
                   </span>
                 </div>
-                {!LOCAL.test(location.hostname) && (
+                    </div>
+                  </details>
+                ) : (
+                  <>
+                {/* Wraps, so people can read all of what they run as root. */}
+                <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
+                  {pairing.command}
+                </pre>
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                  <Button type="button" variant={local ? "secondary" : "default"} onClick={copy}>
+                    {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
+                    {copied ? "Copied" : "Copy command"}
+                  </Button>
+                  <span className="text-sm text-muted-foreground">
+                    {(!again || reason !== "updates") && !local && "Waiting for your Proxmox host. "}
+                    {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
+                  </span>
+                </div>
+                  </>
+                )}
+                {!local && (
                   <p className="text-sm text-muted-foreground">
                     Your Proxmox host has to be able to open <span className="font-mono text-xs">{location.origin}</span>. If curl can't connect, open
                     Atlas by its IP address and get a new command there.
@@ -258,8 +265,8 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
         )}
 
         <AlertDialogActions>
-          <Button variant={connected || updated ? "default" : "secondary"} onClick={onClose}>
-            {connected || updated ? "Done" : "Close"}
+          <Button variant={done ? "default" : "secondary"} onClick={onClose}>
+            {done ? "Done" : "Close"}
           </Button>
           {again && reason === "updates" && (
             <Button

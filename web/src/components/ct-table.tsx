@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 import { CtRowActions } from "@/components/ct/ct-actions";
@@ -22,7 +23,7 @@ import { cn } from "@/lib/utils";
 const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "name", label: "Container", className: "pl-4" },
   { key: "status", label: "Status" },
-  { key: "updates", label: "Updates" },
+  { key: "updates", label: "Apps and updates" },
   { key: "cpu", label: "CPU" },
   { key: "mem", label: "Memory" },
   { key: "disk", label: "Disk", className: "hidden @4xl:table-cell" },
@@ -97,7 +98,16 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
       </div>
 
       {rows.length === 0 ? (
-        <p className="border-t p-4 text-muted-foreground">No containers match. Clear the search or pick another filter.</p>
+        filter === "attention" && !query.trim() ? (
+          <p className="flex flex-wrap items-center gap-3 border-t p-4 text-muted-foreground">
+            No containers need attention.
+            <Button variant="secondary" onClick={() => onFilter("all")}>
+              Show all
+            </Button>
+          </p>
+        ) : (
+          <p className="border-t p-4 text-muted-foreground">No containers match. Clear the search or pick another filter.</p>
+        )
       ) : (
         <table className="w-full">
           <thead className="hidden border-y bg-muted text-left text-xs text-muted-foreground @3xl:table-header-group">

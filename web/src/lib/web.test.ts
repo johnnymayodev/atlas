@@ -129,8 +129,11 @@ describe("CT status", () => {
     // Proxmox can't say whether the CT runs. What the last check saw still counts.
     ["App not running", ct({ images: [{ ...image, state: "restarting" }] }, { status: null })],
     ["App unhealthy", ct(null, { restore, job: job("healthy", "shrink"), managed: { ...ct({ images: [{ ...image, health: "unhealthy" }] }).managed! } })],
-    ["Critical, and off", ct({}, { status: "stopped", outageWarning: "CT 201 is marked as critical." })],
-    ["Up to date", ct({ images: [{ ...image, health: "unhealthy" }] }, { status: "stopped" })],
+    ["Critical and off", ct({}, { status: "stopped", outageWarning: "CT 201 is marked as critical." })],
+    // A CT that's off says so, and not what the last check saw.
+    ["App is off", ct({ images: [{ ...image, health: "unhealthy" }] }, { status: "stopped" })],
+    // An open restore point doesn't hide a critical CT that's off.
+    ["Critical and off", ct({ restore, job: job("healthy") }, { status: "stopped", outageWarning: "CT 201 is marked as critical." })],
   ])("%s", (text, view) => {
     expect(ctStatus(view).text).toBe(text);
   });
@@ -250,7 +253,7 @@ describe("CT summary", () => {
     ["bad", "App not running", "gitea was restarting at the last check.", ct({ images: [{ ...image, state: "restarting" }] })],
     ["warn", "App stopped", "gitea had stopped at the last check, while the others ran.", ct({ images: [other, { ...image, state: "exited" }] })],
     ["bad", "App not running", "gitea was stopped at the last check.", ct({ images: [{ ...image, state: "exited" }] })],
-    ["bad", "Critical, and off", "it's off. Start it", ct({}, { status: "stopped", outageWarning: "CT 201 is marked as critical." })],
+    ["bad", "Critical and off", "it's off. Start it", ct({}, { status: "stopped", outageWarning: "CT 201 is marked as critical." })],
     ["warn", "Update available", "takes a snapshot first", ct({ updates: 1 })],
     ["warn", "2 updates", "takes a full backup first", ct({ updates: 2, restoreMethod: "vzdump" })],
     ["warn", "Update blocked", "Only 1.0 GiB free", ct({ updates: 1, freeBytes: GiB })],

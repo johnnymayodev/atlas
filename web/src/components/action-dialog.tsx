@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { appProblem, type ConfirmRequest, ctName, decision, POWER_LABEL, sentence, wasAt } from "@/lib/status";
+import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, sentence, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -216,22 +216,26 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
   }
 
   const d = decision(ct);
-  const failed = d?.tone === "bad";
+  const healthy = ct.job?.status === "healthy";
+  const failed = d?.tone === "bad" && !healthy;
+  const off = healthy && criticalOff(ct);
   // The job went through, and the app broke after it. "Didn't end well" would be wrong about the job.
-  const problem = ct.job?.status === "healthy" ? appProblem(ct) : null;
+  const problem = healthy ? appProblem(ct) : null;
   const what = ct.job?.kind === "shrink" ? "smaller disk" : "update";
   return {
-    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed && !problem ? `Keep ${name} as it is?` : `Keep the ${what} of ${name}?`,
+    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : `Keep the ${what} of ${name}?`,
     description: `${
       problem
         ? `${wasAt(problem)}. `
-        : failed
-          ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
-          : ""
+        : off
+          ? `${name} is marked as critical, and it's off, so nobody has tried it since. `
+          : failed
+            ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
+            : ""
     }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
-    destructive: failed,
+    destructive: failed || off || problem !== null,
     run: () => atlas.keep(ct.id),
   };
 }

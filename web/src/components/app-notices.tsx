@@ -1,5 +1,6 @@
 import { DiskNotices } from "@/components/disk-notices";
 import { JobNotices } from "@/components/job-notices";
+import { CopyBlock } from "@/components/copy-block";
 import { CtLink } from "@/components/route-link";
 import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
@@ -53,6 +54,15 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl
               {sentenceAfterColon(overview.proxmoxError)} Set <Code>ATLAS_PVE_URL</Code> and <Code>ATLAS_PVE_TOKEN_SECRET</Code> under{" "}
               <Code>environment</Code> in Atlas's <Code>docker-compose.yml</Code>, then run <Code>docker compose up -d</Code>.
             </p>
+            <details className="mt-1">
+              <summary className="cursor-pointer rounded-sm py-1 max-split:py-3">How to get the address and the token</summary>
+              <p className="mt-1">
+                <Code>ATLAS_PVE_URL</Code> is the address of the Proxmox web UI, like <Code>https://192.0.2.10:8006</Code>. For the token, run this once as
+                root on your Proxmox host. It can only read status and start, stop and reboot containers. The last but one line prints the secret, and
+                Proxmox shows it only once.
+              </p>
+              <CopyBlock label="Commands that create the API token" text={TOKEN_COMMANDS} />
+            </details>
           </Notice>
         ))}
       <BrokenNotice overview={overview} openId={openId} />
@@ -111,6 +121,13 @@ function ProxmoxFix({ error }: { error: string }) {
   }
   return null;
 }
+
+/** The same as in docs/host-setup.md. */
+const TOKEN_COMMANDS = `pveum role add AtlasOps --privs "VM.Audit,VM.PowerMgmt,Sys.Audit,Datastore.Audit"
+pveum user add atlas@pve --comment "Atlas"
+pveum acl modify / --users atlas@pve --roles AtlasOps
+pveum user token add atlas@pve app --privsep 1
+pveum acl modify / --tokens 'atlas@pve!app' --roles AtlasOps`;
 
 const Code = ({ children }: { children: string }) => <code className="font-mono text-[0.92em]">{children}</code>;
 
