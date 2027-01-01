@@ -41,13 +41,12 @@ print_inspect() { # fmt id
   [[ -n $line ]] || { echo "no such container $2" >&2; return 1; }
   IFS='|' read -r cid name ref img state health <<<"$line"
   case $1 in
-    '{{.Image}}') echo "$img" ;;
     '{{.Config.Image}} {{.Image}}'*) echo "$ref $img $state $health" ;;
-    '{"name":'*)
+    '{{.Image}} {"name":'*)
       local h=null
       [[ $health != - ]] && h="\"$health\""
-      printf '{"name":"/%s","image":"%s","image_id":"%s","state":"%s","health":%s,"compose_project":"","compose_service":"%s"' \
-        "$name" "$ref" "$img" "$state" "$h" "$name"
+      printf '%s {"name":"/%s","image":"%s","image_id":"%s","state":"%s","health":%s,"compose_project":"","compose_service":"%s"' \
+        "$img" "$name" "$ref" "$img" "$state" "$h" "$name"
       echo
       ;;
     *) echo "stub docker: unknown format $1" >&2; return 1 ;;
@@ -91,7 +90,10 @@ case $cmd in
     [[ $1 == --format ]] || exit 99
     fmt=$2
     shift 2
-    for c in "$@"; do print_inspect "$fmt" "$c" || exit 1; done
+    # Like docker: print what exists, and fail if anything doesn't.
+    rc=0
+    for c in "$@"; do print_inspect "$fmt" "$c" || rc=1; done
+    exit "$rc"
     ;;
   image)
     sub=$1
@@ -105,7 +107,11 @@ case $cmd in
           [[ -n $img ]] || exit 1
           echo "$img"
         else
-          echo "[\"repo@$ref\"]"
+          # no_image: IDs of images that were deleted from under a container.
+          shift 2
+          for ref in "$@"; do
+            grep -Fqx -- "$ref" "$d/no_image" 2>/dev/null || echo "$ref [\"repo@$ref\"]"
+          done
         fi
         ;;
       prune) echo "Total reclaimed space: 0B" ;;

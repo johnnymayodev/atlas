@@ -28,6 +28,13 @@ Inventory lines:
 bind mount) and `quiesce` say what an update would do. The UI shows them before
 the user confirms.
 
+Starting `pct` is the slow part of an inventory, so it runs as few of them as it
+can: one `pct list` for every CT's state, then one `pct exec` per running CT
+that reads the free space, containers and image digests together. Bind mounts
+come from `/etc/pve/lxc/<id>.conf`. Up to 4 CTs are read at the same time. If
+one of them can't be read, the whole inventory fails instead of leaving it out,
+because Atlas drops CTs that aren't listed.
+
 `status` job object: `kind` (`update` or `rollback`), `status`, `started` and
 `finished` (Unix seconds, `finished` is `null` while running), `message`, and
 `resolution` (`kept`, `rolled-back` or `null`). The restore object is

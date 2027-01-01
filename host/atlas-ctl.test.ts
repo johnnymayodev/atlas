@@ -22,7 +22,7 @@ type Run = { code: number; stdout: string; stderr: string };
 
 let root: string;
 let stub: string;
-let dirs: { state: string; log: string; lock: string; dump: string; work: string };
+let dirs: { state: string; log: string; lock: string; dump: string; work: string; lxc: string; tmp: string };
 
 const CONF = `
 # test allowlist
@@ -62,8 +62,10 @@ beforeEach(() => {
     lock: join(root, "lock"),
     dump: join(root, "dump"),
     work: join(root, "work"),
+    lxc: join(root, "lxc"),
+    tmp: join(root, "tmp"),
   };
-  for (const d of [stub, dirs.dump, dirs.work]) mkdirSync(d, { recursive: true });
+  for (const d of [stub, dirs.dump, dirs.work, dirs.lxc, dirs.tmp]) mkdirSync(d, { recursive: true });
 });
 
 afterEach(() => {
@@ -106,7 +108,11 @@ async function ct(
         .join(""),
     );
   }
-  if (opts.config) await Bun.write(join(d, "config"), opts.config);
+  if (opts.config) {
+    // What `pct config` prints, and the file Proxmox keeps it in.
+    await Bun.write(join(d, "config"), opts.config);
+    await Bun.write(join(dirs.lxc, `${id}.conf`), opts.config);
+  }
   if (opts.status) await Bun.write(join(d, "status"), `${opts.status}\n`);
   if (opts.dfAvailKb !== undefined) await Bun.write(join(d, "df_avail_kb"), `${opts.dfAvailKb}\n`);
 }
@@ -123,12 +129,14 @@ function run(args: string[], extraEnv: Record<string, string> = {}): Run {
   const env: Record<string, string> = {
     PATH: `${STUBS}:${process.env.PATH ?? "/usr/bin:/bin"}`,
     HOME: root,
+    TMPDIR: dirs.tmp,
     STUB_DIR: stub,
     ATLAS_CTL_CONF: join(root, "cts.conf"),
     ATLAS_CTL_STATE_DIR: dirs.state,
     ATLAS_CTL_LOG_DIR: dirs.log,
     ATLAS_CTL_LOCK_DIR: dirs.lock,
     ATLAS_CTL_DUMP_DIR: dirs.dump,
+    ATLAS_CTL_LXC_DIR: dirs.lxc,
     ATLAS_CTL_HEALTH_INTERVAL: "0.2",
     ...extraEnv,
   };
@@ -725,6 +733,81 @@ describe("inventory, log and housekeeping", () => {
       },
     ]);
     expect(await calls()).not.toContainEqual(expect.stringMatching(/^pct exec 208/));
+  });
+
+  // pct takes about half a second to start, so each extra call is felt in Check now.
+  test("inventory starts pct once, and once more per running CT", async () => {
+    await ct(207, { containers: [giteaOld, { ...giteaOld, id: "aa02", name: "gitea2" }, { ...backupOld, id: "aa03" }] });
+    await ct(210, { containers: [backupOld], config: BIND_CONFIG });
+    await ct(208, { containers: [], status: "stopped" });
+    expect(ssh("inventory").code).toBe(0);
+    const made = await calls();
+    const pct = made.flatMap((l) => l.match(/^pct \w+( \d+)?/)?.[0] ?? []);
+    expect(pct.sort()).toEqual(["pct exec 207", "pct exec 210", "pct list"]);
+    expect(made.filter((l) => l.startsWith("ct207 docker")).length).toBe(3);
+  });
+
+  test("inventory reads CTs at the same time and prints them in the order of cts.conf", async () => {
+    const ids = [206, 201, 205, 202, 204, 203];
+    await writeConf(ids.map((id) => `[${id}]\nrecipe = compose\n`).join(""));
+    for (const id of ids) await ct(id, { containers: [{ ...giteaOld, name: `app${id}` }] });
+    await flag("exec_together", "4");
+    const r = ssh("inventory");
+    expect(r.code).toBe(0);
+    const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.map((l) => [l.type, l.ct, l.name])).toEqual(
+      ids.flatMap((id) => [["ct", id, undefined], ["container", id, `/app${id}`]]),
+    );
+    expect(lines.filter((l) => l.type === "ct").every((l) => l.free_bytes > 0)).toBe(true);
+  });
+
+  test("inventory gives each container the digests of its own image", async () => {
+    await writeConf("[207]\nrecipe = compose\n");
+    const gone = { id: "cc01", name: "gone", ref: "nginx:stable", image: "sha256:gone" };
+    await ct(207, { containers: [giteaOld, gone, backupOld, { ...giteaOld, id: "aa02", name: "gitea2" }] });
+    await ctFlag(207, "no_image", "sha256:gone\n");
+    const containers = ssh("inventory").stdout.trim().split("\n").slice(1).map((l) => JSON.parse(l));
+    expect(containers.map((c) => [c.name, c.repo_digests])).toEqual([
+      ["/gitea", ["repo@sha256:old"]],
+      ["/gone", null],
+      ["/backup", ["repo@sha256:g1"]],
+      ["/gitea2", ["repo@sha256:old"]],
+    ]);
+  });
+
+  test("inventory asks for each CT's state when pct list fails or doesn't know it", async () => {
+    await ct(207, { containers: [giteaOld] });
+    await ct(210, { containers: [backupOld] });
+    await ct(208, { containers: [], status: "stopped" });
+    await flag("fail_list");
+    const r = ssh("inventory");
+    expect(r.code).toBe(0);
+    const cts = r.stdout.trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.type === "ct");
+    expect(cts.map((c) => [c.ct, c.state])).toEqual([[207, "running"], [210, "running"], [208, "stopped"]]);
+  });
+
+  test("inventory counts a bind mount that waits for a restart, but not one in a snapshot", async () => {
+    const plain = "arch: amd64\nrootfs: local-lvm:vm-1-disk-0,size=8G\n";
+    const mount = "mp0: /mnt/data/files,mp=/mnt/files\n";
+    const snapshot = `\n[atlas_20261221093000]\narch: amd64\n`;
+    await ct(207, { containers: [giteaOld], config: `${plain}\n[pve:pending]\n${mount}${snapshot}` });
+    await ct(210, { containers: [backupOld], config: `${plain}${snapshot}${mount}` });
+    await ct(208, { containers: [], status: "stopped" });
+    const cts = ssh("inventory").stdout.trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.type === "ct");
+    expect(cts.map((c) => [c.ct, c.restore_method])).toEqual([[207, "vzdump"], [210, "snapshot"], [208, "snapshot"]]);
+  });
+
+  // Atlas forgets CTs that are missing from the output.
+  test("inventory fails as a whole when one CT can't be read, and cleans up", async () => {
+    for (const id of [207, 210, 208]) await ct(id, { containers: [giteaOld] });
+    expect(ssh("inventory").code).toBe(0);
+    expect(readdirSync(dirs.tmp)).toEqual([]);
+    await Bun.write(join(dirs.state, "210.restore"), "kind=nonsense\n");
+    const r = ssh("inventory");
+    expect(r.code).toBe(3);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("bad restore record");
+    expect(readdirSync(dirs.tmp)).toEqual([]);
   });
 
   test("log and status are empty before any job", async () => {

@@ -37,6 +37,11 @@ without a request. Redirects are refused. One client is used per check run:
 it reuses tokens until 10 s before they expire and looks each reference up
 once, so an image used by several containers costs one request.
 
+Almost all of a check's time goes to the inventory on the Proxmox host (see
+`update-flow.md`). The registries are asked about every image at once. If checks
+take long, the host may still have an older `atlas-ctl`: see "Update Atlas" in
+`host-setup.md`.
+
 Tests (`server/src/registry.test.ts`) run against responses recorded from
 Docker Hub and GHCR for some well-known images
 (`server/src/registry.fixtures.ts`). They make no network requests.
