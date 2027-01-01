@@ -27,17 +27,22 @@ readonly SSH_CMD_RE="^(${PUBLIC_VERBS})( [1-9][0-9]{0,8})?$"
 readonly SNAP_PREFIX=atlas_
 readonly LOG_KEEP_DAYS=30
 readonly QUEUED_GRACE_SECS=60
+# CTs the inventory reads at the same time. Each one starts pct, which is mostly
+# CPU work, so this stays low enough for a small host.
+readonly INV_JOBS=4
 
 # Path overrides exist for the test suite. They are ignored over SSH (sshd only
 # passes LANG/LC_* through anyway) and systemd-run jobs never inherit them.
 if [[ -n ${SSH_CONNECTION:-} ]]; then
   unset ATLAS_CTL_CONF ATLAS_CTL_STATE_DIR ATLAS_CTL_LOG_DIR ATLAS_CTL_LOCK_DIR \
-    ATLAS_CTL_DUMP_DIR ATLAS_CTL_HEALTH_INTERVAL
+    ATLAS_CTL_DUMP_DIR ATLAS_CTL_LXC_DIR ATLAS_CTL_HEALTH_INTERVAL
 fi
 CONF=${ATLAS_CTL_CONF:-/etc/atlas/cts.conf}
 STATE_DIR=${ATLAS_CTL_STATE_DIR:-/var/lib/atlas-ctl}
 LOG_DIR=${ATLAS_CTL_LOG_DIR:-/var/log/atlas}
 LOCK_DIR=${ATLAS_CTL_LOCK_DIR:-/run/lock}
+# Where Proxmox keeps <id>.conf for the CTs on this node.
+LXC_DIR=${ATLAS_CTL_LXC_DIR:-/etc/pve/lxc}
 # dump_storage and dump_dir in cts.conf change these two.
 DUMP_STORAGE=local
 DUMP_DIR=${ATLAS_CTL_DUMP_DIR:-/var/lib/vz/dump}
@@ -45,18 +50,21 @@ HEALTH_INTERVAL=${ATLAS_CTL_HEALTH_INTERVAL:-5}
 
 SELF="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")"
 
-# Docker templates. The inventory one deliberately has no closing brace: the
-# in-CT script appends repo_digests and the brace.
+# Docker templates. The inventory one starts with the image ID and deliberately
+# has no closing brace: container_lines appends repo_digests and the brace.
 readonly INSPECT_FMT='{{.Config.Image}} {{.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}'
-readonly INV_FMT='{"name":{{json .Name}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}}'
+readonly INV_FMT='{{.Image}} {"name":{{json .Name}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}}'
+# Everything the inventory needs from inside a CT, in one pct exec: df's table,
+# then "<image id> {…" per container, then "<image id> <repo digests>" per image.
+# Docker prints what it finds even when one of the IDs is gone by then.
 # shellcheck disable=SC2016  # expanded by sh inside the CT, not here
-readonly INV_SCRIPT='for c in $(docker ps -aq); do
-  line=$(docker inspect --format "$1" "$c") || continue
-  img=$(docker inspect --format "{{.Image}}" "$c") || continue
-  rd=$(docker image inspect --format "{{json .RepoDigests}}" "$img" 2>/dev/null) || rd=null
-  [ -n "$rd" ] || rd=null
-  printf "%s,\"repo_digests\":%s}\n" "$line" "$rd"
-done'
+readonly INV_SCRIPT='df -Pk /
+ids=$(docker ps -aq)
+[ -n "$ids" ] || exit 0
+found=$(docker inspect --format "$1" $ids)
+[ -n "$found" ] || exit 0
+printf "%s\n" "$found"
+docker image inspect --format "{{.Id}} {{json .RepoDigests}}" $(printf "%s\n" "$found" | cut -d " " -f 1 | sort -u)'
 
 # ---------------------------------------------------------------- helpers
 
@@ -349,14 +357,19 @@ ct_state() {
   printf '%s' "${out:-unknown}"
 }
 
-ct_free_kb() {
-  ct "$1" df -Pk / | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }'
+# Available KiB from the table `df -Pk /` prints first.
+avail_kb() { awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }'; }
+
+ct_free_kb() { ct "$1" df -Pk / | avail_kb; }
+
+# pct snapshot refuses any CT with a bind mount (mpN: /host/path). Reads a CT
+# config: from `pct config`, or the file, which also lists changes that wait for
+# a restart (pct config has those merged in) and then the snapshots.
+lists_bind_mount() {
+  awk '/^\[pve:pending\]/ { next } /^\[/ { exit } /^(rootfs|mp[0-9]+): \// { found = 1 } END { exit !found }'
 }
 
-# pct snapshot refuses any CT with a bind mount (mpN: /host/path).
-has_bind_mount() {
-  pct config "$1" </dev/null | awk '/^\[/ { exit } /^(rootfs|mp[0-9]+): \// { found = 1 } END { exit !found }'
-}
+has_bind_mount() { pct config "$1" </dev/null | lists_bind_mount; }
 
 # The storage a CT's root disk is on. A rollback restores onto the same one.
 rootfs_storage() {
@@ -824,32 +837,60 @@ job_status_now() {
   printf '%s' "$status"
 }
 
+# container_lines <id>: INV_SCRIPT's output to one JSON line per container.
+container_lines() {
+  awk -v ct="$1" '
+    { id = $1; rest = substr($0, length(id) + 2) }
+    rest ~ /^\{"name":/ { n++; image[n] = id; line[n] = substr(rest, 2) }
+    rest ~ /^(\[|null$)/ { digests[id] = rest }
+    END {
+      for (i = 1; i <= n; i++) {
+        rd = (image[i] in digests) ? digests[image[i]] : "null"
+        print "{\"type\":\"container\",\"ct\":" ct "," line[i] ",\"repo_digests\":" rd "}"
+      }
+    }'
+}
+
+# inventory_ct <id> <state>: the CT's line, then one per container in it.
+# pct takes long to start, so this runs it once and reads the config itself.
+inventory_ct() {
+  local id=$1 state=$2 inside="" kb free=null method=snapshot quiesce=false restore
+  if [[ $state == running ]]; then
+    inside=$(ct "$id" sh -c "$INV_SCRIPT" sh "$INV_FMT" 2>/dev/null || true)
+    kb=$(avail_kb <<<"$inside")
+    if [[ $kb =~ ^[0-9]+$ ]]; then free=$((kb * 1024)); fi
+  fi
+  # What an update would do, so Atlas can say it before the user confirms.
+  if [[ -r $LXC_DIR/$id.conf ]] && lists_bind_mount <"$LXC_DIR/$id.conf"; then method=vzdump; fi
+  if [[ $(cfg "$id" quiesce no) == yes ]]; then quiesce=true; fi
+  restore=$(restore_json "$id")
+  printf '{"type":"ct","ct":%s,"recipe":%s,"state":%s,"free_bytes":%s,"min_free_gib":%s,"restore_method":"%s","quiesce":%s,"restore":%s}\n' \
+    "$id" "$(json_str "$(cfg "$id" recipe)")" "$(json_str "$state")" "$free" \
+    "$(cfg "$id" min_free_gib 2)" "$method" "$quiesce" "$restore"
+  container_lines "$id" <<<"$inside"
+}
+
+INV_TMP=""
+
 cmd_inventory() {
-  local id state kb free line method quiesce
-  for id in ${CT_IDS[@]+"${CT_IDS[@]}"}; do
-    state=$(ct_state "$id")
-    free=null
-    if [[ $state == running ]]; then
-      kb=$(ct_free_kb "$id" 2>/dev/null || true)
-      if [[ $kb =~ ^[0-9]+$ ]]; then free=$((kb * 1024)); fi
-    fi
-    # What an update would do, so Atlas can say it before the user confirms.
-    method=snapshot
-    if has_bind_mount "$id"; then method=vzdump; fi
-    quiesce=false
-    if [[ $(cfg "$id" quiesce no) == yes ]]; then quiesce=true; fi
-    printf '{"type":"ct","ct":%s,"recipe":%s,"state":%s,"free_bytes":%s,"min_free_gib":%s,"restore_method":"%s","quiesce":%s,"restore":%s}\n' \
-      "$id" "$(json_str "$(cfg "$id" recipe)")" "$(json_str "$state")" "$free" \
-      "$(cfg "$id" min_free_gib 2)" "$method" "$quiesce" "$(restore_json "$id")"
-    if [[ $state == running ]]; then
-      { ct "$id" sh -c "$INV_SCRIPT" sh "$INV_FMT" 2>/dev/null || true; } |
-        while IFS= read -r line; do
-          if [[ $line == '{"name":'* ]]; then
-            printf '{"type":"container","ct":%s,%s\n' "$id" "${line#\{}"
-          fi
-        done
-    fi
+  local n=${#CT_IDS[@]} states id state w i pid rc=0 pids=()
+  states=$(pct list </dev/null 2>/dev/null) || states=""
+  INV_TMP=$(mktemp -d)
+  trap 'rm -rf -- "$INV_TMP"' EXIT
+  for ((w = 0; w < INV_JOBS && w < n; w++)); do
+    (
+      for ((i = w; i < n; i += INV_JOBS)); do
+        id=${CT_IDS[i]}
+        state=$(awk -v id="$id" '$1 == id { print $2 }' <<<"$states")
+        inventory_ct "$id" "${state:-$(ct_state "$id")}" >"$INV_TMP/$id"
+      done
+    ) &
+    pids+=("$!")
   done
+  # Atlas forgets CTs that aren't in the output, so a partial one is a failure.
+  for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || rc=$?; done
+  if ((rc != 0)); then exit "$rc"; fi
+  for id in ${CT_IDS[@]+"${CT_IDS[@]}"}; do cat -- "$INV_TMP/$id"; done
 }
 
 cmd_update() {

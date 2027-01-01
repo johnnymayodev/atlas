@@ -9,6 +9,15 @@ case $sub in
   status)
     printf 'status: %s\n' "$(cat "$d/status" 2>/dev/null || echo running)"
     ;;
+  list)
+    [[ -e $STUB_DIR/fail_list ]] && { echo "stub: pct list failed" >&2; exit 1; }
+    printf '%-10s %-10s %-12s %-20s\n' VMID Status Lock Name
+    for d in "$STUB_DIR"/ct*/; do
+      id=${d%/}
+      id=${id##*/ct}
+      printf '%-10s %-10s %-12s %-20s\n' "$id" "$(cat "$d/status" 2>/dev/null || echo running)" "" "name-$id"
+    done
+    ;;
   config)
     if [[ -f $d/config ]]; then cat "$d/config"; else
       printf 'arch: amd64\nrootfs: local-lvm:vm-%s-disk-0,size=8G\n' "$id"
@@ -18,6 +27,15 @@ case $sub in
     shift 2
     [[ ${1:-} == -- ]] && shift
     export STUB_CT=$id
+    # exec_together: wait until that many CTs have been entered, or fail.
+    if [[ -f $STUB_DIR/exec_together ]]; then
+      touch "$d/entered"
+      for ((i = 0; i < 100; i++)); do
+        (($(ls -d "$STUB_DIR"/ct*/entered | wc -l) >= $(cat "$STUB_DIR/exec_together"))) && break
+        sleep 0.05
+      done
+      ((i < 100)) || { echo "stub: pct exec ran alone" >&2; exit 1; }
+    fi
     exec "$@"
     ;;
   snapshot | delsnapshot | rollback | stop | start | restore)
