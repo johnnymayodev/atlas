@@ -124,7 +124,8 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
   }
   // What the last check saw says nothing about apps in a CT that's off now.
   if (ct.status === "stopped") return { tone: "idle", text: "App is off" };
-  if (!m.images.length) return { tone: "idle", text: "No containers seen" };
+  // It's in cts.conf, so an app should run here. Docker may be down, or the app was taken down.
+  if (!m.images.length) return { tone: "warn", text: "No containers seen", alert: true };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
   // Not green before its health check has passed.
   if (startingApps(ct).length) return { tone: "info", text: "App starting" };
@@ -144,9 +145,12 @@ export function blockedReason(ct: CtView): string | null {
   return null;
 }
 
-/** Offer "Update": something is new, no job runs, and no restore point is open. It can still be blocked. */
+/**
+ * Offer "Update": something is new, no job runs, and no restore point is open. It can still be blocked. Not while
+ * Atlas is looking at the apps again: nobody knows then what a restore point would contain.
+ */
 export function canOfferUpdate(ct: CtView): boolean {
-  return !!ct.managed && ct.managed.updates > 0 && !ct.restore && !isActive(ct.job);
+  return !!ct.managed && ct.managed.updates > 0 && !ct.restore && !isActive(ct.job) && !recheckPending(ct);
 }
 
 /**
@@ -322,7 +326,13 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
     return { tone, title, text: "Atlas doesn't update this container, because it isn't in /etc/atlas/cts.conf. Status and power still work." };
   }
   if (ct.status === "stopped") return { tone, title, text: `${ctName(ct)} is off, so its apps are off too. Start it to bring them back.` };
-  if (!m.images.length) return { tone, title, text: "The last check found no Docker containers in it. If it was off then, press Check now." };
+  if (!m.images.length) {
+    return {
+      tone,
+      title,
+      text: "The last check found no Docker containers in it, so its app is probably down. See if Docker runs and the app is started, then press Check now.",
+    };
+  }
   const starting = startingApps(ct);
   if (starting.length) return { tone, title, text: `${stillStarting(starting)}, so nobody knows yet whether it's healthy. Press Check now to see how it is.` };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
@@ -335,7 +345,8 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
       text: `${off.join(", ")} had stopped at the last check, while the others ran. That's fine if it only runs once. If not, look at its logs. No newer images were found.`,
     };
   }
-  return { tone, title, text: "No newer images were found at the last check." };
+  const n = m.images.length;
+  return { tone, title, text: `Its Docker container${n === 1 ? " was" : "s were all"} running, and no newer images were found at the last check.` };
 }
 
 const DAY_MS = 24 * 3600_000;

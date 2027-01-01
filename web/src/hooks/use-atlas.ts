@@ -109,12 +109,12 @@ export function useAtlas() {
       const id = Number(key);
       const task = await api.task(p.upid ?? "");
       if (task.status !== "stopped") continue;
+      // The new state first, so "Rebooted." never stands next to what was true before.
+      await refresh();
       if (task.ok) {
         setPower(({ [id]: _, ...rest }) => rest);
         setPowered((s) => ({ ...s, [id]: p.action }));
-      }
-      else setPower((s) => ({ ...s, [id]: { ...p, error: task.exitstatus ?? "the task failed" } }));
-      await refresh();
+      } else setPower((s) => ({ ...s, [id]: { ...p, error: task.exitstatus ?? "the task failed" } }));
     }
   });
 

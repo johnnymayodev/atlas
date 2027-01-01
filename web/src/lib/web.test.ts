@@ -260,11 +260,11 @@ describe("CT summary", () => {
     ["warn", "Update blocked", "Start it first", ct({ updates: 1 }, { status: "stopped" })],
     ["idle", "This app", "Atlas runs here", ct(null, { self: true })],
     ["warn", "Update available", "It restarts during the update.", ct({ updates: 1 }, { self: true })],
-    ["ok", "Up to date", "No newer images", ct({}, { self: true })],
+    ["ok", "Up to date", "no newer images", ct({}, { self: true })],
     ["idle", "Not managed", "isn't in /etc/atlas/cts.conf", ct(null)],
-    ["idle", "No containers seen", "found no Docker containers", ct({ images: [] })],
+    ["warn", "No containers seen", "found no Docker containers", ct({ images: [] })],
     ["warn", "Couldn't check", "1 of 2 images", ct({ images: [image, { ...image, status: "unknown" }] })],
-    ["ok", "Up to date", "No newer images", ct({})],
+    ["ok", "Up to date", "no newer images", ct({})],
   ])("%s: %s, %s", (tone, title, text, view) => {
     const summary = ctSummary(view, "checked");
     expect([summary.tone as string, summary.title]).toEqual([tone, title]);
@@ -292,8 +292,10 @@ test("after a job, what the last check saw doesn't count until Atlas has looked 
 });
 
 test("a CT that booted after the last check, or an app that's still starting, isn't shown as fine", () => {
-  const booted = ct({ checkedSinceBoot: false });
+  const booted = ct({ checkedSinceBoot: false, updates: 1 });
   expect(ctStatus(booted)).toEqual({ tone: "info", text: "Checking the app…" });
+  // Nobody knows what a restore point would contain.
+  expect(canOfferUpdate(booted)).toBe(false);
   expect(ctSummary(booted, "checked").text).toStartWith("It started after the last check.");
   const starting = ct({ images: [{ ...ct({}).managed!.images[0]!, health: "starting" }] });
   expect(ctStatus(starting)).toEqual({ tone: "info", text: "App starting" });

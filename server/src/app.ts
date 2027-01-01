@@ -62,6 +62,8 @@ export function createApp(
     built?.reload();
     // The setup script has just replaced atlas-ctl.
     void ops.checkAtlasCtl();
+    // The first check doesn't wait for the dialog that showed the command: it may be closed by now.
+    if (ops.lastCheckAt() === null) void ops.check().catch((err: Error) => console.error(`first check failed: ${err.message}`));
   };
   installPairingRoutes(app, createPairing(config, db, onPaired, { now: opts.now, atlasCtlPath }));
 

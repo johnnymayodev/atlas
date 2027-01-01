@@ -61,6 +61,12 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
           <CtActions ct={ct} atlas={atlas} onAction={onAction} />
         </div>
       )}
+      {idle && status.text === "No containers seen" && (
+        <div className="mt-3 text-sm">
+          <p className="text-muted-foreground">To see what Docker has in it, run this on your Proxmox host:</p>
+          <CopyBlock label="Command that lists its Docker containers" text={`pct exec ${ct.id} -- docker ps -a`} />
+        </div>
+      )}
       {problem && problem.names.length > 0 && (
         <div className="mt-3 text-sm">
           <p className="text-muted-foreground">To see {problem.names.length === 1 ? "its" : "their"} logs, run this on your Proxmox host:</p>

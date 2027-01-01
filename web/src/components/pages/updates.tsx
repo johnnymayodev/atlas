@@ -55,7 +55,7 @@ function newImages(ct: CtView): string[] {
 }
 
 const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtView[]; open?: number }) => (
-  <ul className={cn(boxClass, "divide-y")}>
+  <ul className={cn(boxClass, "divide-y overflow-hidden")}>
     {cts.map((ct) => (
       <li key={ct.id} className={cn("flex flex-wrap items-start gap-x-3.5 gap-y-3 p-4", isBroken(ct) && "shadow-[inset_3px_0_0_var(--destructive-fill)]")}>
         <span className="grid size-9 shrink-0 place-items-center rounded-md bg-track text-muted-foreground">

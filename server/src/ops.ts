@@ -110,7 +110,7 @@ const KEPT: Record<Job["kind"], string> = {
 
 /** What managed_cts has on a CT, apart from what cts.conf gives it. */
 /** When Atlas looks at a CT's apps again after a start: the wait before the first look, and before each later one. */
-const FOLLOW_UP_MS = [30_000, 60_000, 90_000];
+const FOLLOW_UP_MS = [30_000, 60_000, 90_000, 300_000, 600_000, 600_000];
 /** The overview doesn't begin that again for the same CT before this. */
 const FOLLOW_AGAIN_MS = 5 * 60_000;
 /** Power tasks are followed for ten minutes. */
@@ -143,6 +143,8 @@ export function createOps(db: Db, services: Services, opts: {
   /** CTs whose apps Atlas is looking at again, and when it last began to. */
   const following = new Set<number>();
   const followed = new Map<number, number>();
+  /** When each managed CT was last looked at, also when no Docker container was found in it. */
+  const lookedAt = new Map<number, number>();
   const ipCache = new Map<number, { ip: string | null; at: number }>();
   const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
   const vmReads = new Map<number, Promise<void>>();
@@ -212,6 +214,7 @@ export function createOps(db: Db, services: Services, opts: {
     const at = new Date(now());
     db.transaction((tx) => {
       for (const ct of cts) {
+        lookedAt.set(ct.ct, at.getTime());
         const row = {
           ctId: ct.ct,
           recipe: ct.recipe,
@@ -343,8 +346,8 @@ export function createOps(db: Db, services: Services, opts: {
   }
 
   /**
-   * Look at a CT's apps again once they had time to come up, and twice more while one is still starting or not
-   * running: at 30 seconds, 90 seconds and 3 minutes. `onlyIfDue` is for what the overview notices by itself, so a
+   * Look at a CT's apps again once they had time to come up, and again while one is still starting or not
+   * running: at 30 seconds, 90 seconds and 3 minutes, then for about half an hour. `onlyIfDue` is for what the overview notices by itself, so a
    * host that doesn't answer isn't asked again with every poll.
    */
   function followUp(ct: number, onlyIfDue = false) {
@@ -397,9 +400,9 @@ export function createOps(db: Db, services: Services, opts: {
       db.update(managedCts).set({ jobLoggedStarted: job.started }).where(eq(managedCts.ctId, ct)).run();
       logEvent(ct, job.kind, resultMessage(job));
       if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") {
-        // An update waited until its apps were healthy. A rollback only started the CT, so its apps need a moment.
-        if (job.status === "healthy") inBackground(refreshCt(ct));
-        else followUp(ct);
+        // An update waited for its apps, healthy or not. A rollback only started the CT, so its apps need a moment.
+        if (job.kind === "rollback" || job.status === "rolled-back") followUp(ct);
+        else inBackground(refreshCt(ct));
       }
     }
     return status;
@@ -489,6 +492,7 @@ export function createOps(db: Db, services: Services, opts: {
 
   function knownCts() {
     const checks = db.select().from(imageChecks).all();
+    const lastCheck = lastCheckAt();
     const map = new Map<number, Known>();
     for (const r of db.select().from(managedCts).all()) {
       const mine = checks.filter((c) => c.ctId === r.ctId);
@@ -515,7 +519,8 @@ export function createOps(db: Db, services: Services, opts: {
                 restoreMethod: r.restoreMethod === "snapshot" || r.restoreMethod === "vzdump" ? r.restoreMethod : null,
                 quiesce: r.quiesce,
                 images,
-                checkedAt: mine.length ? Math.max(...mine.map((c) => c.checkedAt.getTime())) : null,
+                // Without a Docker container there's no row to tell. The last check of the host looked at it at the latest.
+                checkedAt: mine.length ? Math.max(...mine.map((c) => c.checkedAt.getTime())) : (lookedAt.get(r.ctId) ?? lastCheck),
                 updates: images.filter((i) => i.status === "update").length,
               },
         restore:
@@ -722,6 +727,7 @@ export function createOps(db: Db, services: Services, opts: {
     overview,
     history,
     check,
+    lastCheckAt,
     autoCheck,
     ctDetail,
     jobStatus,

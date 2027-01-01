@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import type { CtView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
 import type { Atlas } from "@/hooks/use-atlas";
-import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, POWER_LABEL, powerActions, rolledBack } from "@/lib/status";
+import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, POWER_LABEL, powerActions, rolledBack, startingApps } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
@@ -33,7 +33,7 @@ export function CtActions({ ct, atlas, onAction, inList }: CtProps & { inList?: 
       hasActions(ct) && (
         // With a broken app, the logs come before an update. After a rollback, the same update may fail again.
         <Button
-          variant={inList || appProblem(ct) || rolledBack(ct) ? "secondary" : "default"}
+          variant={inList || appProblem(ct) || rolledBack(ct) || startingApps(ct).length ? "secondary" : "default"}
           aria-label={inList ? `Update ${n} image${n === 1 ? "" : "s"} of ${name}` : undefined}
           disabled={busy}
           onClick={() => onAction({ kind: "update", id: ct.id })}

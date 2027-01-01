@@ -65,7 +65,7 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
   };
 
   return (
-    <section aria-label="Containers" className={cn(boxClass, "@container")}>
+    <section aria-label="Containers" className={cn(boxClass, "@container overflow-hidden")}>
       <div id="ct-filters" className="flex scroll-mt-4 flex-wrap items-center gap-3 p-3">
         <label className="relative w-full split:w-65">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

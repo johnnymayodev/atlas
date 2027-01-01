@@ -41,7 +41,7 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
   return (
     <div className="flex flex-wrap gap-2">
       <p role="status" className="w-full text-sm text-muted-foreground empty:hidden">
-        {done && `${DONE[done]}${!recheck ? "" : rechecked ? ` Atlas has checked its apps again.${starting.length ? ` ${starting.join(", ")} ${starting.length === 1 ? "is" : "are"} still starting, and Atlas looks again in a minute or two.` : ""}` : " Atlas checks its apps again in about half a minute."}`}
+        {done && `${DONE[done]}${!recheck ? "" : rechecked ? ` Atlas has checked its apps again.${starting.length ? ` ${starting.join(", ")} ${starting.length === 1 ? "is" : "are"} still starting. Atlas keeps looking for about half an hour.` : ""}` : " Atlas checks its apps again in about half a minute."}`}
       </p>
       {/* The panel covers the one on the page. The callout has its own when its text says to press it. */}
       {recheck && !rechecked && atlas.overview && !ctSummary(ct, checksOf(atlas.overview)).text.includes("Check now") && (

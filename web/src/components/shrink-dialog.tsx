@@ -127,7 +127,7 @@ export function ShrinkDialog({ ct, atlas, onClose, onSetup }: {
               </Notice>
             )}
           </div>
-          {outage && <OutageCheck text={outage} checked={accepted} disabled={pending} onChange={setAccepted} />}
+          {outage && <OutageCheck text={outage} ct={ct} checked={accepted} disabled={pending} onChange={setAccepted} />}
           {error && (
             <Notice
               tone="bad"

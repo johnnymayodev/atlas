@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, wasAt } from "@/lib/status";
+import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, startingApps, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -68,7 +68,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogTitle>{spec.title}</AlertDialogTitle>
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
-        {spec.outage && <OutageCheck text={ct?.name ? spec.outage.replace(/^CT \d+ is/, `${ct.name} (CT ${ct.id}) is`) : spec.outage} checked={accepted} disabled={pending} onChange={setAccepted} />}
+        {spec.outage && <OutageCheck text={spec.outage} ct={ct} checked={accepted} disabled={pending} onChange={setAccepted} />}
         {error && (
           <Notice tone="bad" role="alert" className="mt-4">
             {error}
@@ -104,8 +104,10 @@ export function focusPanel(always = false) {
 }
 
 /** The second confirm, for a critical CT. */
-export function OutageCheck({ text, checked, disabled, onChange }: {
+export function OutageCheck({ text, ct, checked, disabled, onChange }: {
   text: string;
+  /** The server's text has only the ID. With the CT, it gets the name too. */
+  ct?: CtView;
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
@@ -119,7 +121,7 @@ export function OutageCheck({ text, checked, disabled, onChange }: {
         onChange={(e) => onChange(e.target.checked)}
         className="mt-0.5 size-4 shrink-0 cursor-pointer accent-destructive"
       />
-      <span>{text} I understand.</span>
+      <span>{ct?.name ? text.replace(/^CT \d+ is/, `${ct.name} (CT ${ct.id}) is`) : text} I understand.</span>
     </label>
   );
 }
@@ -133,6 +135,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     if (!m) return null;
     const images = m.images.filter((i) => i.status === "update");
     const problem = appProblem(ct);
+    const starting = startingApps(ct);
     return {
       title: `Update ${name}?`,
       description: "Atlas takes a restore point, pulls the new images and recreates the containers.",
@@ -176,6 +179,12 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
           {problem && (
             <Notice tone="warn">
               {wasAt(problem)}. The restore point will contain that problem, so rolling back won't fix it.
+            </Notice>
+          )}
+          {starting.length > 0 && (
+            <Notice tone="warn">
+              Atlas doesn't know yet whether {starting.join(", ")} {starting.length === 1 ? "is" : "are"} healthy. If it's broken now, the restore
+              point will contain that problem, so rolling back won't fix it.
             </Notice>
           )}
           {rolledBack(ct) && <Notice tone="warn">{ROLLED_BACK}</Notice>}

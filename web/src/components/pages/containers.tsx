@@ -1,4 +1,4 @@
-import { CircleCheck, CircleDashed, CircleX, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleDashed, CircleX, Clock, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { CheckButton, CheckedText, EnableNotice } from "@/components/check-updates";
 import { CtTable } from "@/components/ct-table";
@@ -12,7 +12,7 @@ import type { Overview } from "@/lib/api";
 import { ago, bytes, percent } from "@/lib/format";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
 import type { CtFilter } from "@/lib/ct-list";
-import { checksOf, ctStatus, hasNote, isProblem, isStale, needsAttention } from "@/lib/status";
+import { checksOf, ctStatus, hasNote, isActive, isProblem, isStale, needsAttention, recheckPending, startingApps } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function ContainersPage(props: PageProps & { open?: number }) {
@@ -88,6 +88,8 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   const need = overview.cts.filter((c) => needsAttention(c, overview.disk.thresholds));
   const problems = need.filter((c) => isProblem(c, overview.disk.thresholds)).length;
   const review = need.length - problems;
+  // Apps Atlas is looking at again, or that hadn't finished starting. Nobody knows yet whether they're fine.
+  const waiting = overview.cts.filter((c) => !isActive(c.job) && !c.restore && (recheckPending(c) || startingApps(c).length > 0)).length;
   const checks = checksOf(overview);
   const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError && !away;
   // The disks of VMs and the storage aren't in the table, so they aren't in its counts. They get their own line, which leads to them.
@@ -132,24 +134,39 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
         <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning", otherDisks && "mt-1")}>
           <TriangleAlert aria-hidden className="size-4 shrink-0" />
           <span>
-            {fresh && !otherDisks && <span className="font-normal text-foreground">No problems, </span>}
+            {fresh && !otherDisks && !waiting && <span className="font-normal text-foreground">No problems, </span>}
             {review} to review
+            {waiting > 0 && <span className="font-normal text-foreground">, still checking {waiting}</span>}
           </span>
         </button>
       </>
     );
   }
   if (otherDisks) return otherDisks;
-  // Amber, but nothing to do: still not a green line.
+  // Not problems, but not a green line either: amber notes, and apps Atlas is still looking at.
   const noted = overview.cts.filter(hasNote);
-  const unchecked = noted.filter((c) => ctStatus(c).text === "Couldn't check").length;
-  const stopped = noted.length - unchecked;
-  const notes = [unchecked && `${unchecked} not fully checked`, stopped && `${stopped} app${stopped === 1 ? "" : "s"} stopped`].filter(Boolean).join(", ");
+  const texts = noted.map((c) => ctStatus(c).text);
+  const count = (text: string) => texts.filter((t) => t === text).length;
+  const unchecked = count("Couldn't check");
+  const notFound = count("No containers seen");
+  const stopped = noted.length - unchecked - notFound;
+  const off = overview.cts.filter((c) => !isActive(c.job) && ctStatus(c).text === "App is off").length;
+  const notes = [
+    unchecked && `${unchecked} not fully checked`,
+    notFound && `${notFound} app${notFound === 1 ? "" : "s"} not found`,
+    stopped && `${stopped} app${stopped === 1 ? "" : "s"} stopped`,
+    off && `${off} managed container${off === 1 ? "" : "s"} off`,
+    waiting && `still checking ${waiting}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   if (fresh && notes) {
+    const calm = !noted.length;
+    const Icon = !calm ? TriangleAlert : waiting ? Clock : CircleDashed;
     return (
       <p className={cn(VERDICT, "font-normal")}>
-        <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
-        No problems, {notes}
+        <Icon aria-hidden className={cn("size-4 shrink-0", !calm ? "text-warning" : waiting ? "text-info" : "text-muted-foreground")} />
+        {waiting ? "No problems so far" : "No problems"}, {notes}
       </p>
     );
   }

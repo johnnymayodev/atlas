@@ -58,7 +58,7 @@ shrink routes work on every CT but Atlas's own.
   what an update would do, for the confirm dialog: `minFreeGib` (free disk it
   needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
   stops while the restore point is taken). `checkedAt` is when Atlas last
-  looked at its Docker containers, in ms, or null. `checkedSinceBoot` is false
+  looked at its Docker containers, in ms, or null before the first check. `checkedSinceBoot` is false
   when the CT booted after that.
 - **vms**: every VM but templates, with `maxdisk` (the size of its boot disk),
   `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
@@ -172,6 +172,6 @@ to 10 minutes. When it ends, a failed one writes "… failed: <reason>.", and a
 start or reboot of a managed CT that went through makes Atlas re-check that CT
 about 30 seconds later, once its apps had time to come up. While a Docker
 container is still starting or not running, it looks again 60 and then 90
-seconds after that. The same happens after a rollback, and when the overview
+seconds after that, and then three more times over about 25 minutes. The same happens after a rollback, and when the overview
 sees a managed CT that booted after its last check (at most once in 5 minutes
 per CT).

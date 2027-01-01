@@ -40,12 +40,12 @@ export function CtImages({ ct }: { ct: CtView }) {
               )}
             </p>
             <p className="font-mono text-xs/5 wrap-anywhere text-muted-foreground">{shortImage(i.image)}</p>
-            {i.status === "update" && i.remoteDigest && (
+            {!old && i.status === "update" && i.remoteDigest && (
               <p className="font-mono text-xs/5 text-muted-foreground">
                 {shortDigest(i.imageId)} → <span className="text-warning">{shortDigest(i.remoteDigest)}</span>
               </p>
             )}
-            {i.reason && <p className="text-xs/5 text-muted-foreground">{i.reason}</p>}
+            {!old && i.reason && <p className="text-xs/5 text-muted-foreground">{i.reason}</p>}
           </div>
           {!old && IMAGE_STATUS[i.status] && <StatusPill status={IMAGE_STATUS[i.status]!} />}
         </li>
