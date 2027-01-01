@@ -4,7 +4,7 @@ import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, defaultSize, fullAfter } from "./shrink";
 import { sortByAttention } from "./ct-list";
-import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, selfJob, undoneJob, updateLists } from "./status";
+import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, undoneJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -276,6 +276,26 @@ describe("CT summary", () => {
     expect(ctSummary(ct(null), "unpaired")).toMatchObject({ title: "Updates not set up", text: expect.stringContaining("Enable updates") });
     expect(ctSummary(ct(null, { self: true }), "unchecked").title).toBe("This app");
   });
+});
+
+test("after a job, what the last check saw doesn't count until Atlas has looked again", () => {
+  const exited = { ...ct({}).managed!.images[0]!, state: "exited" };
+  const done = { ...job("rolled-back", "rollback"), finished: 100 };
+  const before = ct({ images: [exited], checkedAt: 99_000, job: done });
+  expect(recheckPending(before)).toBe(true);
+  expect(ctStatus(before)).toEqual({ tone: "info", text: "Checking the app…" });
+  const after = ct({ images: [exited], checkedAt: 101_000, job: done });
+  expect(recheckPending(after)).toBe(false);
+  expect(ctStatus(after).tone).toBe("bad");
+  // A job that changed nothing leaves the check as good as it was.
+  expect(recheckPending(ct({ checkedAt: 99_000, job: { ...job("up-to-date"), finished: 100 } }))).toBe(false);
+});
+
+test("after a rollback, the same update is offered with a warning", () => {
+  const back = ct({ updates: 1, checkedAt: 101_000, job: { ...job("rolled-back", "rollback"), finished: 100 } });
+  expect(rolledBack(back)).toBe(true);
+  expect(ctSummary(back, "checked").text).toContain("the same update may fail again");
+  expect(rolledBack(ct({ updates: 1, job: { ...job("healthy"), finished: 100, resolution: "kept" } }))).toBe(false);
 });
 
 test("the Updates page lists what waits for someone, runs, or couldn't be checked", () => {

@@ -116,14 +116,21 @@ const UNLISTED = "";
 
 const active = (status: string | null | undefined) => status === "queued" || status === "running";
 
+/** As the buttons say. */
+const POWER_NAME: Record<PowerAction, string> = { start: "Start", reboot: "Reboot", shutdown: "Shut down", stop: "Force stop" };
+
 export function createOps(db: Db, services: Services, opts: {
   now?: () => number;
   version?: string;
   /** Checksum of the atlas-ctl that belongs to this Atlas. */
   atlasCtlSha256?: string;
   vmDisksWaitMs?: number;
+  /** How long after a start or reboot Atlas looks at the CT's apps again. */
+  recheckAfterPowerMs?: number;
 } = {}) {
   const now = opts.now ?? Date.now;
+  /** Power tasks whose end hasn't been seen yet. */
+  const powerTasks = new Map<string, { ct: number; action: PowerAction }>();
   const ipCache = new Map<number, { ip: string | null; at: number }>();
   const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
   const vmReads = new Map<number, Promise<void>>();
@@ -142,7 +149,8 @@ export function createOps(db: Db, services: Services, opts: {
 
   function recentEvents(limit: number, ct?: number): EventView[] {
     const q = db.select().from(events);
-    const rows = (ct === undefined ? q : q.where(inArray(events.ctId, [ct, 0])))
+    // A CT's own list leaves out the checks of all CTs, which would push its history out.
+    const rows = (ct === undefined ? q : q.where(eq(events.ctId, ct)))
       .orderBy(desc(events.at), desc(events.id))
       .limit(limit)
       .all();
@@ -429,8 +437,8 @@ export function createOps(db: Db, services: Services, opts: {
     const checks = db.select().from(imageChecks).all();
     const map = new Map<number, Known>();
     for (const r of db.select().from(managedCts).all()) {
-      const images = checks
-        .filter((c) => c.ctId === r.ctId)
+      const mine = checks.filter((c) => c.ctId === r.ctId);
+      const images = mine
         .map((c) => ({
           container: c.container,
           image: c.image,
@@ -453,6 +461,7 @@ export function createOps(db: Db, services: Services, opts: {
                 restoreMethod: r.restoreMethod === "snapshot" || r.restoreMethod === "vzdump" ? r.restoreMethod : null,
                 quiesce: r.quiesce,
                 images,
+                checkedAt: mine.length ? Math.max(...mine.map((c) => c.checkedAt.getTime())) : null,
                 updates: images.filter((i) => i.status === "update").length,
               },
         restore:
@@ -609,12 +618,27 @@ export function createOps(db: Db, services: Services, opts: {
 
   async function power(ct: number, action: PowerAction, confirmOutage: boolean): Promise<string> {
     const upid = await need(services.proxmox).power(ct, action, { confirmOutage });
-    logEvent(ct, "power", `${action[0]!.toUpperCase()}${action.slice(1)} requested.`);
+    logEvent(ct, "power", `${POWER_NAME[action]} requested.`);
+    powerTasks.set(upid, { ct, action });
     return upid;
   }
 
+  /** How a task is doing. The first time a power task is seen to have ended, that's logged or followed up. */
   async function task(upid: string): Promise<TaskStatus> {
-    return need(services.proxmox).taskStatus(upid);
+    const status = await need(services.proxmox).taskStatus(upid);
+    const started = powerTasks.get(upid);
+    if (started && status.status === "stopped") {
+      powerTasks.delete(upid);
+      const { ct, action } = started;
+      if (!status.ok) {
+        logEvent(ct, "power", `${POWER_NAME[action]} failed: ${status.exitstatus ?? "the task failed"}.`);
+      } else if ((action === "start" || action === "reboot") && isManaged(ct) && !(services.atlasCtl instanceof NotConfiguredError)) {
+        // Its apps need a moment to come up. Then look at them, so nobody has to press Check now.
+        const timer = setTimeout(() => inBackground(refreshCt(ct)), opts.recheckAfterPowerMs ?? 30_000);
+        timer.unref?.();
+      }
+    }
+    return status;
   }
 
   /** Past CPU and memory use of a CT, or of the host for null. Proxmox keeps it; Atlas stores none. */

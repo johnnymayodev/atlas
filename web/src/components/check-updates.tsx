@@ -10,9 +10,11 @@ import { isStale } from "@/lib/status";
 export function CheckButton({ overview, atlas, variant }: Pick<PageProps, "overview" | "atlas"> & { variant?: "default" | "secondary" }) {
   // The notice below the header has the button then.
   if (!overview.dockerUpdatesEnabled) return null;
+  // After a recent check it's one option among others. It's the thing to press when there is none, or an old one.
+  const fresh = overview.lastCheck !== null && !isStale(overview.lastCheck, Date.now());
   return (
     // It keeps the keyboard's focus while it's off, so the next Tab doesn't start at the top of the page.
-    <Button variant={variant} disabled={atlas.checking} focusableWhenDisabled onClick={atlas.check}>
+    <Button variant={variant ?? (fresh ? "secondary" : "default")} disabled={atlas.checking} focusableWhenDisabled onClick={atlas.check}>
       {atlas.checking ? "Checking…" : "Check now"}
     </Button>
   );

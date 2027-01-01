@@ -1,3 +1,4 @@
+import { CircleX } from "lucide-react";
 import { StatusPill } from "@/components/status-pill";
 import { CheckButton } from "@/components/check-updates";
 import { Button } from "@/components/ui/button";
@@ -20,9 +21,28 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
   const problem = idle ? appProblem(ct) : null;
   const start = criticalOff(ct) && idle;
   const level = atlas.overview ? diskLevel(ct, atlas.overview.disk.thresholds) : null;
+  const status = ctStatus(ct, checks);
+  // A disk that's almost full is the first thing to read, unless the app is already broken.
+  const diskFirst = level === "critical" && status.tone !== "bad";
+  const diskLine = level && (
+    <p className={cn("wrap-anywhere", level === "critical" ? "text-destructive" : "text-warning", diskFirst ? "mt-0.5" : "mt-2")}>
+      Its disk is {percent(ct.disk, ct.maxdisk)}% full{ct.disk !== null && ct.maxdisk ? `, with ${bytes(ct.maxdisk - ct.disk)} left` : ""}.
+      {/* A blocked update already says what to do. */}
+      {!text.includes("make its disk larger") && " Free up space inside it, or make the disk larger in Proxmox."}
+    </p>
+  );
   return (
     <div>
-      <StatusPill status={ctStatus(ct, checks)} className="text-sm font-semibold" />
+      {diskFirst && (
+        <div className="mb-3">
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-destructive">
+            <CircleX aria-hidden className="size-4 shrink-0" />
+            Disk almost full
+          </p>
+          {diskLine}
+        </div>
+      )}
+      <StatusPill status={status} className="text-sm font-semibold" />
       <p className="mt-0.5 wrap-anywhere text-muted-foreground">{text}</p>
       {restore && (
         <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
@@ -30,12 +50,7 @@ export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps
           {restore.created !== null && ` from ${ago(restore.created * 1000, now)}`} is on disk.
         </p>
       )}
-      {level && (
-        <p className={cn("mt-2 wrap-anywhere", level === "critical" ? "text-destructive" : "text-warning")}>
-          Its disk is {percent(ct.disk, ct.maxdisk)}% full{ct.disk !== null && ct.maxdisk ? `, with ${bytes(ct.maxdisk - ct.disk)} left` : ""}. Free up space
-          inside it, or make the disk larger in Proxmox.
-        </p>
-      )}
+      {!diskFirst && diskLine}
       {(hasActions(ct) || start) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {start && (

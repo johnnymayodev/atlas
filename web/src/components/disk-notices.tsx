@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { CtLink } from "@/components/route-link";
 import { Notice } from "@/components/ui/notice";
 import type { DiskLevel, DiskWarning, Overview } from "@/lib/api";
@@ -25,7 +25,7 @@ export function DiskNotices({ overview: { disk, cts } }: { overview: Overview })
               {found.map((w, i) => (
                 <span key={`${w.kind} ${w.id} ${w.mount}`} title={[diskName(w).detail, diskAmount(w)].filter(Boolean).join(": ")}>
                   {i > 0 && ", "}
-                  <Disk warning={w} cts={cts} /> {w.percent}%
+                  <DiskLink warning={w} cts={cts} /> {w.percent}%
                 </span>
               ))}
             </p>
@@ -37,7 +37,7 @@ export function DiskNotices({ overview: { disk, cts } }: { overview: Overview })
 }
 
 /** A container opens its panel. VMs and the storage are on the Host page, with their sizes: the link goes to their box there. */
-function Disk({ warning: w, cts }: { warning: DiskWarning; cts: Overview["cts"] }) {
+export function DiskLink({ warning: w, cts, children }: { warning: DiskWarning; cts: Overview["cts"]; children?: ReactNode }) {
   const ct = w.kind === "ct" ? cts.find((c) => c.id === w.id) : undefined;
   if (ct) return <CtLink ct={ct} className="underline" />;
   const box = w.kind === "vm" ? "vm-disks" : "host-details";
@@ -53,8 +53,8 @@ function Disk({ warning: w, cts }: { warning: DiskWarning; cts: Overview["cts"] 
     }, 50);
   };
   return (
-    <a href={pagePath("host")} onClick={follow} className="rounded-xs font-semibold underline">
-      {[diskName(w).name, w.mount].filter(Boolean).join(" ")}
+    <a href={pagePath("host")} onClick={follow} className="rounded-xs font-semibold underline max-split:inline-block max-split:py-2">
+      {children ?? [diskName(w).name, w.mount].filter(Boolean).join(" ")}
     </a>
   );
 }

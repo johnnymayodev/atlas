@@ -2,6 +2,7 @@ import { CircleCheck, CircleDashed, CircleX, TriangleAlert } from "lucide-react"
 import { type ReactNode, useState } from "react";
 import { CheckButton, CheckedText, EnableNotice } from "@/components/check-updates";
 import { CtTable } from "@/components/ct-table";
+import { DiskLink } from "@/components/disk-notices";
 import type { PageProps } from "@/components/page";
 import { boxClass, PageHeader, UsageBar } from "@/components/parts";
 import { RouteLink } from "@/components/route-link";
@@ -89,9 +90,20 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   const review = need.length - problems;
   const checks = checksOf(overview);
   const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError && !away;
-  // The disks of VMs and the storage aren't in the table. Each VM or storage counts once.
-  const disks = new Set(overview.disk.warnings.filter((w) => w.level === "critical" && w.kind !== "ct").map((w) => `${w.kind} ${w.id ?? w.name}`)).size;
-  const fullDisks = disks > 0 && `${disks} disk${disks === 1 ? "" : "s"} almost full`;
+  // The disks of VMs and the storage aren't in the table, so they aren't in its counts. They get their own line, which leads to them.
+  const others = overview.disk.warnings.filter((w) => w.level === "critical" && w.kind !== "ct");
+  const places = new Set(others.map((w) => `${w.kind} ${w.id ?? w.name}`)).size;
+  const otherDisks = others.length > 0 && (
+    <p className={cn(VERDICT, "text-destructive", problems > 0 && "mt-1 font-normal")}>
+      {!problems && <CircleX aria-hidden className="size-4 shrink-0" />}
+      <span>
+        {problems ? "Also almost full: " : "Almost full: "}
+        <DiskLink warning={others[0]!} cts={overview.cts}>
+          {places > 1 ? `${places} disks outside the containers` : undefined}
+        </DiskLink>
+      </span>
+    </p>
+  );
   if (away) {
     return (
       <p className={cn(VERDICT, "font-normal text-muted-foreground")}>
@@ -100,40 +112,35 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
       </p>
     );
   }
-  if (!problems && fullDisks) {
-    return (
-      <RouteLink to={pagePath("host")} className={cn(VERDICT, PRESS, "text-destructive")}>
-        <CircleX aria-hidden className="size-4 shrink-0" />
-        <span>
-          {fullDisks}
-          {review > 0 && <span className="font-normal text-foreground">, {review} to review</span>}
-        </span>
-      </RouteLink>
-    );
-  }
   if (problems) {
     return (
-      <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-destructive")}>
-        <CircleX aria-hidden className="size-4 shrink-0" />
-        <span>
-          {problems} problem{problems === 1 ? "" : "s"}
-          {fullDisks && `, ${fullDisks}`}
-          {review > 0 && <span className="font-normal text-foreground">, {review} more to review</span>}
-        </span>
-      </button>
+      <>
+        <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-destructive")}>
+          <CircleX aria-hidden className="size-4 shrink-0" />
+          <span>
+            {problems} problem{problems === 1 ? "" : "s"}
+            {review > 0 && <span className="font-normal text-foreground">, {review} more to review</span>}
+          </span>
+        </button>
+        {otherDisks}
+      </>
     );
   }
   if (review) {
     return (
-      <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning")}>
-        <TriangleAlert aria-hidden className="size-4 shrink-0" />
-        <span>
-          {fresh && <span className="font-normal text-foreground">No problems, </span>}
-          {review} to review
-        </span>
-      </button>
+      <>
+        {otherDisks}
+        <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning", otherDisks && "mt-1")}>
+          <TriangleAlert aria-hidden className="size-4 shrink-0" />
+          <span>
+            {fresh && !otherDisks && <span className="font-normal text-foreground">No problems, </span>}
+            {review} to review
+          </span>
+        </button>
+      </>
     );
   }
+  if (otherDisks) return otherDisks;
   // Amber, but nothing to do: still not a green line.
   const noted = overview.cts.filter(hasNote);
   const unchecked = noted.filter((c) => ctStatus(c).text === "Couldn't check").length;

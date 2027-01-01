@@ -57,15 +57,16 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, onUpdateCtl
             <details className="mt-1">
               <summary className="cursor-pointer rounded-sm py-1 max-split:py-3">How to get the address and the token</summary>
               <p className="mt-1">
-                <Code>ATLAS_PVE_URL</Code> is the address of the Proxmox web UI, like <Code>https://192.0.2.10:8006</Code>. For the token, run this once as
-                root on your Proxmox host. It can only read status and start, stop and reboot containers. The last but one line prints the secret, and
-                Proxmox shows it only once.
+                <Code>ATLAS_PVE_URL</Code> is the address of the Proxmox web UI, like <Code>https://192.0.2.10:8006</Code>. For the token, select your node in
+                the Proxmox web UI, open Shell, and run these commands there, not inside a container. The token can only read status and start, stop
+                and reboot containers. The <Code>pveum user token add</Code> command prints the secret next to <Code>value</Code>. Copy it right away,
+                because Proxmox shows it only once.
               </p>
               <CopyBlock label="Commands that create the API token" text={TOKEN_COMMANDS} />
             </details>
           </Notice>
         ))}
-      <BrokenNotice overview={overview} openId={openId} />
+      <BrokenNotice overview={overview} />
       <DiskNotices overview={overview} />
       {overview.atlasCtl.state === "outdated" && (
         <Notice tone="warn" role="status" actions={<Button onClick={onUpdateCtl}>Show the command</Button>}>
@@ -133,10 +134,10 @@ const Code = ({ children }: { children: string }) => <code className="font-mono 
 
 /**
  * The containers where something is broken, by name, above every page: a row far down a long table is easy to
- * miss. Not the one whose panel is open.
+ * miss. The one whose panel is open stays in it, so the page doesn't move when a panel opens.
  */
-function BrokenNotice({ overview, openId }: { overview: Overview; openId?: number }) {
-  const broken = overview.cts.filter((c) => c.id !== openId && isBroken(c));
+function BrokenNotice({ overview }: { overview: Overview }) {
+  const broken = overview.cts.filter(isBroken);
   if (!broken.length) return null;
   return (
     <Notice tone="bad">

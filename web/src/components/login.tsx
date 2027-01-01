@@ -9,6 +9,8 @@ import { api } from "@/lib/api";
 
 const MIN_PASSWORD_LENGTH = 12;
 
+const WRONG = "That password isn't right.";
+
 export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSignedIn: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -51,7 +53,7 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
       const text = (err as Error).message;
       setPending(false);
       // After the button is back on, or the focus would be lost with it.
-      setTimeout(() => fail("password", text === "wrong password" ? "That password isn't right." : sentence(text) || "Couldn't sign in."));
+      setTimeout(() => fail("password", text === "wrong password" ? WRONG : sentence(text) || "Couldn't sign in."));
     }
   };
 
@@ -102,6 +104,12 @@ export function Login({ passwordSet, onSignedIn }: { passwordSet: boolean; onSig
           <Notice id="login-error" tone="bad" role="alert">
             {error}
           </Notice>
+        )}
+        {passwordSet && error === WRONG && (
+          <p className="text-xs text-muted-foreground">
+            Forgot it? You can set a new one on the server with <code className="font-mono">ATLAS_PASSWORD_HASH</code>. The setup guide shows how,
+            under "Forgot the admin password".
+          </p>
         )}
         <Button type="submit" className="mt-2" disabled={pending}>
           {passwordSet ? (pending ? "Signing in…" : "Sign in") : pending ? "Saving…" : "Create password"}

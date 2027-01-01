@@ -94,6 +94,8 @@ export type CtView = {
     /** The stack is stopped while the restore point is taken. */
     quiesce: boolean;
     images: ImageView[];
+    /** When Atlas last looked at its Docker containers, in ms. Null when it saw none. A job that ended later changed them since. */
+    checkedAt?: number | null;
     /** Containers whose image has an update. */
     updates: number;
   } | null;

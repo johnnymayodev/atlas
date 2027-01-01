@@ -29,11 +29,20 @@ export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates
         <Ranking title="Memory by container" aside="In use" cts={running} value={(c) => c.mem} text={bytes} />
         <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} limits={disk.thresholds} />
         <Box id="host-details" title="Details" className="lg:col-span-2">
+          {host?.storage && (
+            <div className="mb-3 border-b pb-3">
+              <UsageBar
+                label={host.storage.name ?? "Storage"}
+                text={`${bytes(host.storage.used)} of ${bytes(host.storage.total)} (${percent(host.storage.used, host.storage.total)}%)`}
+                pct={percent(host.storage.used, host.storage.total)}
+                limits={disk.thresholds}
+              />
+            </div>
+          )}
           <Facts
             items={[
               ["Uptime", host && duration(host.uptime)],
               ["Containers", host && `${running.length} of ${cts.length} running`],
-              [host?.storage?.name ?? "Storage", host?.storage && `${bytes(host.storage.used)} of ${bytes(host.storage.total)}`],
               ["Allotted to guests", disk.overcommit && `${bytes(disk.overcommit.allocated)}, more than the storage holds`],
               ["Processor", host?.cpuModel],
               ["Proxmox", host?.pveVersion],

@@ -133,11 +133,28 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
       await atlas.refresh();
     } catch (err) {
       fail((err as Error).message);
+    } finally {
       setSavingManual(false);
     }
   };
 
   const local = LOCAL.test(location.hostname);
+  const command = pairing && (
+    <>
+      {/* Wraps, so people can read all of what they run as root. */}
+      <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap select-all">{pairing.command}</pre>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <Button type="button" variant={local ? "secondary" : "default"} onClick={copy}>
+          {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
+          {copied ? "Copied" : "Copy command"}
+        </Button>
+        <span className="text-sm text-muted-foreground">
+          {(!again || reason !== "updates") && !local && "Waiting for your Proxmox host. "}
+          {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
+        </span>
+      </div>
+    </>
+  );
   // "Done" only once the first check has said what it found.
   const done = updated || (connected && !atlas.checking && atlas.overview?.lastCheck != null);
   return (
@@ -179,40 +196,10 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
                 {local ? (
                   <details className="text-sm">
                     <summary className="cursor-pointer rounded-sm py-2 text-muted-foreground hover:text-foreground">Show the command anyway</summary>
-                    <div className="mt-2 flex flex-col gap-3">
-                {/* Wraps, so people can read all of what they run as root. */}
-                <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
-                  {pairing.command}
-                </pre>
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                  <Button type="button" variant={local ? "secondary" : "default"} onClick={copy}>
-                    {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
-                    {copied ? "Copied" : "Copy command"}
-                  </Button>
-                  <span className="text-sm text-muted-foreground">
-                    {(!again || reason !== "updates") && !local && "Waiting for your Proxmox host. "}
-                    {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
-                  </span>
-                </div>
-                    </div>
+                    <div className="mt-2 flex flex-col gap-3">{command}</div>
                   </details>
                 ) : (
-                  <>
-                {/* Wraps, so people can read all of what they run as root. */}
-                <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all">
-                  {pairing.command}
-                </pre>
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                  <Button type="button" variant={local ? "secondary" : "default"} onClick={copy}>
-                    {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
-                    {copied ? "Copied" : "Copy command"}
-                  </Button>
-                  <span className="text-sm text-muted-foreground">
-                    {(!again || reason !== "updates") && !local && "Waiting for your Proxmox host. "}
-                    {lifetime !== null && `The command works for ${Math.round(lifetime / 60_000)} minutes.`}
-                  </span>
-                </div>
-                  </>
+                  command
                 )}
                 {!local && (
                   <p className="text-sm text-muted-foreground">
@@ -270,6 +257,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
           </Button>
           {again && reason === "updates" && (
             <Button
+              variant="secondary"
               onClick={() => {
                 void atlas.check();
                 onClose();
@@ -312,9 +300,9 @@ function FirstCheck({ atlas }: { atlas: Atlas }) {
   ].filter((x): x is string => !!x);
   if (!managed) {
     return (
-      <Notice tone="warn" role="status" className="mt-4">
-        Connected, but Atlas found no Docker Compose apps to update. Add them to <span className="font-mono text-xs">/etc/atlas/cts.conf</span> on your
-        Proxmox host, then press Check now.
+      <Notice tone="warn" role="status" className="mt-4" actions={<Button variant="secondary" onClick={atlas.check}>Check now</Button>}>
+        Connected, but Atlas found no Docker Compose apps. Close this and open the container your app runs in: it shows the lines to add on your
+        Proxmox host. Then press Check now.
       </Notice>
     );
   }

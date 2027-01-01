@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, sentence, wasAt } from "@/lib/status";
+import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -178,6 +178,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
               {wasAt(problem)}. The restore point will contain that problem, so rolling back won't fix it.
             </Notice>
           )}
+          {rolledBack(ct) && <Notice tone="warn">{ROLLED_BACK}</Notice>}
           {ct.self && <Notice tone="info">Atlas runs here. This page loses its connection while Atlas restarts, and reconnects by itself.</Notice>}
         </>
       ),
@@ -231,7 +232,9 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
           ? `${name} is marked as critical, and it's off, so nobody has tried it since. `
           : failed
             ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
-            : ""
+            : healthy && ct.status === "stopped"
+              ? `${name} is off, so it hasn't been tried since. `
+              : ""
     }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",

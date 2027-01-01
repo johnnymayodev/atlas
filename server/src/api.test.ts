@@ -180,13 +180,14 @@ function fakes() {
   return { calls, state, services: { power, storage: "local-lvm", disk, proxmox, atlasCtl, registry } satisfies Services };
 }
 
-async function setup(services?: Services) {
+async function setup(services?: Services, opts: { recheckAfterPowerMs?: number } = {}) {
   let now = 1_800_000_000_000;
   const f = fakes();
   const db = openDb(":memory:");
   const app = createApp(loadConfig({ ATLAS_PASSWORD_HASH: HASH }), db, {
     now: () => now,
     services: services ?? f.services,
+    ...opts,
   });
   const login = await app.request(
     "/api/login",
@@ -253,6 +254,7 @@ describe("overview and Check now", () => {
     const o = (await res.json()) as Json;
     const gitea = o.cts.find((c: Json) => c.id === 207);
     expect(gitea.managed).toEqual({
+      checkedAt: 1_800_000_000_000,
       recipe: "compose",
       freeBytes: 2147483648,
       minFreeGib: 2,
@@ -826,6 +828,31 @@ describe("power", () => {
     expect(((await task.json()) as Json).ok).toBe(true);
     const ev = (await (await get("/api/events?ct=207")).json()) as Json;
     expect(ev.events[0].message).toBe("Reboot requested.");
+  });
+
+  test("after a reboot went through, Atlas looks at the CT's apps again", async () => {
+    const { post, get, calls } = await setup(undefined, { recheckAfterPowerMs: 0 });
+    await post("/api/check");
+    const runs = () => calls.filter((c) => c === "inventory").length;
+    const before = runs();
+    const { upid } = (await (await post("/api/cts/207/power", { action: "reboot" })).json()) as Json;
+    await get(`/api/tasks/${encodeURIComponent(upid)}`);
+    await Bun.sleep(20);
+    expect(runs()).toBe(before + 1);
+    // Asked about again, the task doesn't start another check.
+    await get(`/api/tasks/${encodeURIComponent(upid)}`);
+    await Bun.sleep(20);
+    expect(runs()).toBe(before + 1);
+  });
+
+  test("a power task that failed is in the CT's activity, and a check of the host isn't", async () => {
+    const f = await setup();
+    await f.post("/api/check");
+    f.services.proxmox.taskStatus = async (upid) => ({ upid, type: "vzstart", status: "stopped", exitstatus: "startup for container '207' failed", ok: false });
+    const { upid } = (await (await f.post("/api/cts/207/power", { action: "start" })).json()) as Json;
+    await f.get(`/api/tasks/${encodeURIComponent(upid)}`);
+    const ev = (await (await f.get("/api/events?ct=207")).json()) as Json;
+    expect(ev.events.map((e: Json) => e.message)).toEqual(["Start failed: startup for container '207' failed.", "Start requested."]);
   });
 
   test("Atlas's own CT can't be stopped", async () => {

@@ -33,8 +33,24 @@ export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) =>
 const DOING_JOB: Record<JobKind, string> = { update: "Updating", rollback: "Rolling back", shrink: "Shrinking disk" };
 const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback: "Rollback failed", shrink: "Shrink failed" };
 
+/**
+ * A job changed the apps after Atlas last looked at them. Atlas looks again right after a job, so until then what
+ * it saw before is out of date: the health from before a rollback isn't the health after it.
+ */
+export function recheckPending(ct: CtView): boolean {
+  const { job, managed } = ct;
+  if (!job || isActive(job) || job.finished === null || managed?.checkedAt == null) return false;
+  // These changed nothing, so nothing is looked at again.
+  if (job.status === "up-to-date" || job.status === "error") return false;
+  return job.finished * 1000 > managed.checkedAt;
+}
+
 // Also when Proxmox can't say whether the CT runs: what the last check saw still stands, and the words say "at the last check".
-const dockerContainers = (ct: CtView) => (ct.status === "running" || ct.status === null ? (ct.managed?.images ?? []) : []);
+const dockerContainers = (ct: CtView) =>
+  (ct.status === "running" || ct.status === null) && !recheckPending(ct) ? (ct.managed?.images ?? []) : [];
+
+/** The user rolled the last update back, and the same images are still on offer. */
+export const rolledBack = (ct: CtView) => !!ct.job && ct.job.kind !== "shrink" && ct.job.status === "rolled-back" && canOfferUpdate(ct);
 
 /** The names of a running CT's Docker containers that say they're unhealthy. */
 export const unhealthy = (ct: CtView): string[] =>
@@ -65,6 +81,8 @@ export function appProblem(ct: CtView): { title: string; names: string[]; was: s
 /** A CT marked as critical that's off. */
 export const criticalOff = (ct: CtView) => ct.status === "stopped" && !!ct.outageWarning;
 
+export const ROLLED_BACK = "This container was rolled back after its last update. If the image hasn't changed since, the same update may fail again.";
+
 const CRITICAL_OFF: Status = { tone: "bad", text: "Critical and off" };
 
 export const wasAt = (p: { names: string[]; was: string }) => `${p.names.join(", ")} ${p.names.length === 1 ? "was" : "were"} ${p.was} at the last check`;
@@ -89,6 +107,7 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
   if (ct.self && !m) return { tone: "idle", text: "This app" };
   if (checks !== "checked" && !m?.images.length) return { tone: "idle", text: NOT_CHECKED[checks] };
   if (!m) return { tone: "idle", text: "Not managed" };
+  if (recheckPending(ct)) return { tone: "info", text: "Checking the app…" };
   const problem = appProblem(ct);
   if (problem) return { tone: "bad", text: problem.title };
   if (m.updates) {
@@ -244,6 +263,13 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   if (criticalOff(ct)) {
     return { tone, title, text: `${ctName(ct)} is marked as critical, and it's off. Start it, or other services may not work.` };
   }
+  if (recheckPending(ct) && m) {
+    return {
+      tone,
+      title,
+      text: `${ct.job?.kind === "rollback" ? "Rolled back" : "The job is done"}. Atlas is checking how the app is now. If this stays for more than a minute, press Check now.`,
+    };
+  }
   const problem = appProblem(ct);
   if (problem && m) {
     const blocked = blockedReason(ct);
@@ -264,7 +290,9 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
     return {
       tone,
       title,
-      text: `${blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.${ct.self ? " It restarts during the update." : ""}`}${also}`,
+      text: `${blockedReason(ct) ?? `Atlas takes ${restore} first, so you can roll back.${ct.self ? " It restarts during the update." : ""}`}${also}${
+        rolledBack(ct) ? ` ${ROLLED_BACK}` : ""
+      }`,
     };
   }
   if (ct.self && !m) {

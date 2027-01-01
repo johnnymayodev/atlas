@@ -27,7 +27,7 @@ export function useAtlas() {
   const [ctlError, setCtlError] = useState<string | null>(null);
   const [jobErrors, setJobErrors] = useState<Record<number, string>>({});
   const [power, setPower] = useState<Record<number, PowerState>>({});
-  const [powered, setPowered] = useState<Record<number, PowerAction>>({});
+  const [powered, setPowered] = useState<Record<number, { action: PowerAction; at: number }>>({});
   const requests = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -111,7 +111,7 @@ export function useAtlas() {
       if (task.status !== "stopped") continue;
       if (task.ok) {
         setPower(({ [id]: _, ...rest }) => rest);
-        setPowered((s) => ({ ...s, [id]: p.action }));
+        setPowered((s) => ({ ...s, [id]: { action: p.action, at: Date.now() } }));
       }
       else setPower((s) => ({ ...s, [id]: { ...p, error: task.exitstatus ?? "the task failed" } }));
       await refresh();

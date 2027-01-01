@@ -22,7 +22,7 @@ from 1 to 9999. Proxmox gets one of four power actions.
 | `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), `dockerUpdatesEnabled`, last check time, the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `POST /api/atlas-ctl/check` | Ask the host which `atlas-ctl` it has. Answers with `atlasCtl` as in the [overview](#overview), also when the host can't be reached |
-| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
+| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, only that CT's events, without the host-wide checks |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed or has a job or restore point, and its 50 latest events |
 | `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
 | `GET /api/cts/:id/history?range=day` | The same for one CT |
@@ -57,7 +57,8 @@ shrink routes work on every CT but Atlas's own.
   (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also
   what an update would do, for the confirm dialog: `minFreeGib` (free disk it
   needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
-  stops while the restore point is taken).
+  stops while the restore point is taken). `checkedAt` is when Atlas last
+  looked at its Docker containers, in ms, or null.
 - **vms**: every VM but templates, with `maxdisk` (the size of its boot disk),
   `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
   `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
@@ -164,4 +165,8 @@ Each action writes an event: `check` (CT 0, the whole host), `update`, `shrink`,
 `rollback`, `finalize` and `power`. A job's result (healthy, failed, rolled
 back…) is logged the first time Atlas reads the finished job's status, and
 only once. After an update or rollback finishes with changes, Atlas re-checks
-that CT's images in the background.
+that CT's images in the background. A power action writes "… requested." when
+Proxmox takes it. When `GET /api/tasks/:upid` first sees that its task has
+ended, a failed one writes "… failed: <reason>.", and a start or reboot of a
+managed CT that went through makes Atlas re-check that CT about 30 seconds
+later, once its apps had time to come up.

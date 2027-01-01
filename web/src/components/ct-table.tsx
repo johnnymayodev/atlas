@@ -16,7 +16,7 @@ import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey
 import { LEVEL_TEXT, USAGE_LIMITS, usageLevel } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { type Checks, ctStatus } from "@/lib/status";
+import { type Checks, ctStatus, isBroken } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** Columns that go away as the table gets narrower. The narrowest shows them under the name. */
@@ -140,6 +140,8 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
               const on = ct.status === "running";
               const disk = on ? percent(ct.disk, ct.maxdisk) : null;
               const low = usageLevel(disk, limits);
+              // The edge is red for anything broken, not only a full disk.
+              const mark = isBroken(ct) ? "critical" : low;
               const state = <RunState ct={ct} doing={power && !power.error ? power.action : null} />;
               const updates = <StatusPill status={ctStatus(ct, checks)} />;
               return (
@@ -148,7 +150,7 @@ export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, on
                   onClick={(e) => openRow(e, ct.id)}
                   className={cn("h-11.5 cursor-pointer hover:bg-muted", ct.id === open && "bg-selected hover:bg-selected")}
                 >
-                  <td className={cn("py-1.5 pr-2.5 pl-4", low && ROW_MARK[low])}>
+                  <td className={cn("py-1.5 pr-2.5 pl-4", mark && ROW_MARK[mark])}>
                     <div className="flex items-center gap-2.5">
                       <CtIcon ct={ct} className="size-4 text-muted-foreground" />
                       <div className="min-w-0">

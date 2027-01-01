@@ -112,6 +112,21 @@ Everything below is optional — Atlas works out of the box without any of it.
 
 Atlas is for your LAN only. Don't expose it to the public internet.
 
+### Forgot the admin password
+
+Make a new hash, and give it to Atlas as `ATLAS_PASSWORD_HASH`. It wins over
+the password you created in the browser.
+
+```sh
+docker run --rm -it ghcr.io/johnnymayodev/atlas:v0 bun server/src/main.ts hash-password
+```
+
+The command asks for the new password and prints one line. Save that line,
+with its single quotes, in a file named `atlas.env` next to Atlas's
+`docker-compose.yml`. Add `env_file: atlas.env` to the `atlas` service, then
+run `docker compose up -d`. Don't put the hash under `environment:`, where
+Compose would read its `$` signs as variables.
+
 ### See how full VM disks are
 
 Proxmox can't look inside a VM, so without this Atlas only shows the size of its

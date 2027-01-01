@@ -72,8 +72,10 @@ from what only waits for a review: "2 problems, 6 more to review", "No problems,
 review" or "Nothing needs attention". A problem is something broken or a disk that's
 almost full; a review is an update or a decision. Pressing it turns the filter on. It
 only says there are no problems after a check from the last 24 hours, with Proxmox
-readable. An almost full VM disk or storage counts as a problem too ("1 disk almost
-full", which leads to the Host page when it's the only one). An image that couldn't
+readable. The counts are only about containers, so they match what the filter shows.
+An almost full VM disk or storage isn't in the table and gets its own red line
+below, with its name as a link to its box on the Host page ("Also almost full: nas
+/srv"). An image that couldn't
 be checked or an app that exited keeps the line from going green ("No problems, 1 not
 fully checked"). On a phone this cell comes first. Containers where something
 is broken are also named in a red line above every page ("Needs you now").
@@ -85,10 +87,13 @@ check is still more than a day old, the page header says so in amber, because ap
 health and updates may have changed since.
 
 A click anywhere on a row opens the panel. Its button is Update, Review when
-the panel has a choice to make, or See why when the update is blocked. The menu next to it has the power actions. Usage
+the panel has a choice to make, or See why when the update is blocked, an app is
+broken or the disk is almost full. Only Start on a critical container that's off is
+a filled button there: the rest are quiet, so that row stands out. Check now is
+filled only while there's no check from the last 24 hours. The menu next to it has the power actions. Usage
 bars turn amber from 80% and red from 90%. For disks, those limits are
 `ATLAS_DISK_WARN_PERCENT` and `ATLAS_DISK_CRITICAL_PERCENT`, and such a row also
-has a colored edge. Where the table is too narrow for the disk column, the percent
+has a colored edge. A row where something is broken has a red edge too. Where the table is too narrow for the disk column, the percent
 is below the name.
 
 ## Disk warnings
@@ -124,6 +129,7 @@ and highest value.
 | Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
 | Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
+| Checking the app… | A job just ended and Atlas hasn't looked at the Docker containers since. What the check before the job saw isn't shown as the state now |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button |
 | Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
 | Critical and off | A CT in `ATLAS_CRITICAL_CTS` is stopped. Red, with a Start button in the row and the panel. It wins over "Keep or roll back": Start is the main button until it runs |
@@ -145,7 +151,12 @@ It starts with a callout. That says what state the CT is in and why, and has the
 buttons for it: Update, Roll back or Keep. While the host isn't paired, the button
 is Enable updates. When the text says to press Check now, that button is there too,
 and a container that isn't managed shows the lines to add to `cts.conf`. A disk that's
-getting full gets a line that says what to do, and no Shrink disk button. Commands to
+getting full gets a line that says what to do, and no Shrink disk button. When it's
+almost full and nothing is broken, that line comes first, under "Disk almost full".
+After a rollback, Update is a quiet button, and its dialog warns that the same update
+may fail again. After a start or a reboot, Atlas checks the container's apps again by
+itself about half a minute later. The panel's activity lists only what happened to
+this container, not the checks of the whole host. Commands to
 run elsewhere have a Copy button; Atlas never runs them. Update, Keep
 and Roll back are off while a power action runs. For a managed container, Images come
 before the usage charts. The log stays open after a job that failed. The words come from `ctSummary` in

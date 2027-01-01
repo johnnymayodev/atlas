@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import type { CtView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
 import type { Atlas } from "@/hooks/use-atlas";
-import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, POWER_LABEL, powerActions } from "@/lib/status";
+import { appProblem, blockedReason, canOfferUpdate, criticalOff, ctName, decision, diskAlmostFull, isActive, POWER_LABEL, powerActions, rolledBack } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { POWER_ICON } from "./ct-power";
 import type { CtProps } from "./types";
@@ -27,8 +27,8 @@ export function CtActions({ ct, atlas, onAction }: CtProps) {
     const n = ct.managed?.updates ?? 0;
     return (
       hasActions(ct) && (
-        // With a broken app, the logs come before an update.
-        <Button variant={appProblem(ct) ? "secondary" : "default"} disabled={busy} onClick={() => onAction({ kind: "update", id: ct.id })}>
+        // With a broken app, the logs come before an update. After a rollback, the same update may fail again.
+        <Button variant={appProblem(ct) || rolledBack(ct) ? "secondary" : "default"} disabled={busy} onClick={() => onAction({ kind: "update", id: ct.id })}>
           Update {n} image{n === 1 ? "" : "s"}
         </Button>
       )
@@ -74,7 +74,8 @@ export function CtRowActions({ ct, atlas, onAction }: CtProps) {
           See why
         </RouteLink>
       ) : hasActions(ct) ? (
-        <Button aria-label={`Update ${name}`} disabled={powering} onClick={() => onAction({ kind: "update", id: ct.id })}>
+        // Quiet in the table, so a row that's broken or has to be started stands out. The dialog it opens has the filled button.
+        <Button variant="secondary" aria-label={`Update ${name}`} disabled={powering} onClick={() => onAction({ kind: "update", id: ct.id })}>
           Update
         </Button>
       ) : canOfferUpdate(ct) ? (

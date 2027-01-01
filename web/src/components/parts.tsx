@@ -85,7 +85,7 @@ export function UsageBar({ label, text, pct, plain, limits, note }: {
 
 /** `cts` adds the name of the container each event is about, as a link if it's still there. */
 export function History({ events, now, cts }: { events: EventView[]; now: number; cts?: CtView[] }) {
-  if (!events.length) return <p className="text-muted-foreground">Nothing yet. Checks, updates and power actions show up here.</p>;
+  if (!events.length) return <p className="text-muted-foreground">Nothing yet. {cts ? "Checks, updates" : "Updates"} and power actions show up here.</p>;
   return (
     <ul className="divide-y">
       {events.map((e) => {
