@@ -9,7 +9,7 @@ import { RouteLink } from "@/components/route-link";
 import { ChartHead, Sparkline } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
 import type { Overview } from "@/lib/api";
-import { bytes, percent } from "@/lib/format";
+import { ago, bytes, percent } from "@/lib/format";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
 import type { CtFilter } from "@/lib/ct-list";
 import { checksOf, ctStatus, hasNote, isProblem, isStale, needsAttention } from "@/lib/status";
@@ -45,7 +45,7 @@ function HostStrip({ overview, now, away, onAttention }: { overview: Overview; n
   const storage = host?.storage;
   const running = cts.filter((c) => c.status === "running").length;
   return (
-    <section aria-label="Host" className={cn(boxClass, "mb-4 grid grid-cols-2 overflow-hidden *:border-border *:px-4 *:py-3 max-lg:*:nth-[even]:border-l max-lg:*:nth-[n+3]:border-t lg:grid-cols-4 lg:*:not-first:border-l max-split:[&_p]:flex-col max-split:[&_p]:gap-0 max-split:[&_p>span]:text-left max-split:*:nth-[-n+2]:border-t max-split:*:nth-3:col-span-2 max-split:*:last:order-first max-split:*:last:col-span-2 max-split:*:last:border-t-0! max-split:*:last:border-l-0!")}>
+    <section aria-label="Host" className={cn(boxClass, "mb-4 grid grid-cols-2 overflow-hidden *:border-border *:px-4 *:py-3 max-lg:*:nth-[even]:border-l max-lg:*:nth-[n+3]:border-t lg:grid-cols-4 lg:*:not-first:border-l max-split:[&_p.justify-between]:flex-col max-split:[&_p.justify-between]:gap-0 max-split:[&_p.justify-between>span]:text-left max-split:*:nth-[-n+2]:border-t max-split:*:nth-3:col-span-2 max-split:*:last:order-first max-split:*:last:col-span-2 max-split:*:last:border-t-0! max-split:*:last:border-l-0!")}>
       <ToHost label="CPU" value={host ? `${Math.round(host.cpu * 100)}% of ${host.cpus} cores` : "–"}>
         <Sparkline history={history} metric="cpu" />
       </ToHost>
@@ -92,14 +92,13 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError && !away;
   // The disks of VMs and the storage aren't in the table, so they aren't in its counts. They get their own line, which leads to them.
   const others = overview.disk.warnings.filter((w) => w.level === "critical" && w.kind !== "ct");
-  const places = new Set(others.map((w) => `${w.kind} ${w.id ?? w.name}`)).size;
   const otherDisks = others.length > 0 && (
     <p className={cn(VERDICT, "text-destructive", problems > 0 && "mt-1 font-normal")}>
       {!problems && <CircleX aria-hidden className="size-4 shrink-0" />}
       <span>
         {problems ? "Also almost full: " : "Almost full: "}
         <DiskLink warning={others[0]!} cts={overview.cts}>
-          {places > 1 ? `${places} disks outside the containers` : undefined}
+          {others.length > 1 ? `${others.length} disks outside the containers` : undefined}
         </DiskLink>
       </span>
     </p>
@@ -158,7 +157,11 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     return (
       <p className={cn(VERDICT, "text-success")}>
         <CircleCheck aria-hidden className="size-4 shrink-0" />
-        Nothing needs attention
+        <span>
+          Nothing needs attention
+          {/* App health is only as new as the last check. */}
+          {now - overview.lastCheck! > 3600_000 && <span className="font-normal text-muted-foreground">, as of {ago(overview.lastCheck!, now)}</span>}
+        </span>
       </p>
     );
   }

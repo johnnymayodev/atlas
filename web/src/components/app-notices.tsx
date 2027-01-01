@@ -147,7 +147,7 @@ function BrokenNotice({ overview }: { overview: Overview }) {
         return (
           <span key={ct.id}>
             {i > 0 && ", "}
-            <CtLink ct={ct} className="underline" /> {text[0]!.toLowerCase()}
+            <CtLink ct={ct} className="underline max-split:inline-block max-split:py-2" /> {text[0]!.toLowerCase()}
             {text.slice(1)}
           </span>
         );

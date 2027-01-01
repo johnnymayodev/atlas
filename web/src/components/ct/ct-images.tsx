@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { StatusPill } from "@/components/status-pill";
 import type { CtView } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
-import type { Status } from "@/lib/status";
+import { recheckPending, type Status } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const IMAGE_STATUS: Record<string, Status> = {
@@ -21,14 +21,18 @@ export function CtImages({ ct }: { ct: CtView }) {
   if (!ct.managed.images.length) {
     return <Empty>None seen at the last check{ct.status === "running" ? "" : ", because this container isn't running"}.</Empty>;
   }
+  // Atlas is looking again. Until then the list says which images there are, not how they are.
+  const old = recheckPending(ct);
   return (
-    <ul className="divide-y text-sm">
+    <>
+    {old && <Empty>From before {ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job?.kind ?? "last job"}`}. Atlas is checking again.</Empty>}
+    <ul className={cn("divide-y text-sm", old && "mt-2")}>
       {ct.managed.images.map((i) => (
         <li key={i.container} className="flex items-start gap-4 py-2.5 first:pt-0 last:pb-0">
           <div className="min-w-0 flex-1">
             <p className="font-medium wrap-anywhere">
               {i.container}
-              {(i.state !== "running" || (i.health && i.health !== "healthy")) && (
+              {!old && (i.state !== "running" || (i.health && i.health !== "healthy")) && (
                 <span className={cn("font-normal", BROKEN.includes(i.state !== "running" ? i.state : (i.health ?? "")) ? "text-destructive" : "text-warning")}>
                   {" "}
                   {i.state !== "running" ? i.state : i.health}
@@ -43,10 +47,11 @@ export function CtImages({ ct }: { ct: CtView }) {
             )}
             {i.reason && <p className="text-xs/5 text-muted-foreground">{i.reason}</p>}
           </div>
-          {IMAGE_STATUS[i.status] && <StatusPill status={IMAGE_STATUS[i.status]!} />}
+          {!old && IMAGE_STATUS[i.status] && <StatusPill status={IMAGE_STATUS[i.status]!} />}
         </li>
       ))}
     </ul>
+    </>
   );
 }
 

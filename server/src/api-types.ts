@@ -96,6 +96,8 @@ export type CtView = {
     images: ImageView[];
     /** When Atlas last looked at its Docker containers, in ms. Null when it saw none. A job that ended later changed them since. */
     checkedAt?: number | null;
+    /** False when the CT booted after that, so what the check saw is from before. Atlas looks again by itself then. */
+    checkedSinceBoot?: boolean;
     /** Containers whose image has an update. */
     updates: number;
   } | null;

@@ -109,6 +109,13 @@ const KEPT: Record<Job["kind"], string> = {
 };
 
 /** What managed_cts has on a CT, apart from what cts.conf gives it. */
+/** When Atlas looks at a CT's apps again after a start: the wait before the first look, and before each later one. */
+const FOLLOW_UP_MS = [30_000, 60_000, 90_000];
+/** The overview doesn't begin that again for the same CT before this. */
+const FOLLOW_AGAIN_MS = 5 * 60_000;
+/** Power tasks are followed for ten minutes. */
+const FOLLOW_POWER_TRIES = 300;
+
 type Known = Pick<CtView, "managed" | "job" | "restore">;
 const UNKNOWN: Known = { managed: null, job: null, restore: null };
 /** `recipe` of a CT that isn't in cts.conf, and is only stored for its job and restore point. */
@@ -125,12 +132,17 @@ export function createOps(db: Db, services: Services, opts: {
   /** Checksum of the atlas-ctl that belongs to this Atlas. */
   atlasCtlSha256?: string;
   vmDisksWaitMs?: number;
-  /** How long after a start or reboot Atlas looks at the CT's apps again. */
+  /** How long after a start, reboot or rollback Atlas looks at the CT's apps again. Also the wait before each later look. */
   recheckAfterPowerMs?: number;
+  /** How often Atlas asks Proxmox whether a power task has ended. */
+  followPowerMs?: number;
 } = {}) {
   const now = opts.now ?? Date.now;
   /** Power tasks whose end hasn't been seen yet. */
   const powerTasks = new Map<string, { ct: number; action: PowerAction }>();
+  /** CTs whose apps Atlas is looking at again, and when it last began to. */
+  const following = new Set<number>();
+  const followed = new Map<number, number>();
   const ipCache = new Map<number, { ip: string | null; at: number }>();
   const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
   const vmReads = new Map<number, Promise<void>>();
@@ -330,6 +342,44 @@ export function createOps(db: Db, services: Services, opts: {
     );
   }
 
+  /**
+   * Look at a CT's apps again once they had time to come up, and twice more while one is still starting or not
+   * running: at 30 seconds, 90 seconds and 3 minutes. `onlyIfDue` is for what the overview notices by itself, so a
+   * host that doesn't answer isn't asked again with every poll.
+   */
+  function followUp(ct: number, onlyIfDue = false) {
+    if (following.has(ct) || services.atlasCtl instanceof NotConfiguredError) return;
+    if (onlyIfDue && now() - (followed.get(ct) ?? 0) < FOLLOW_AGAIN_MS) return;
+    following.add(ct);
+    followed.set(ct, now());
+    const look = (step: number) => {
+      const timer = setTimeout(
+        () =>
+          inBackground(
+            refreshCt(ct).then(
+              () => {
+                if (step + 1 < FOLLOW_UP_MS.length && settling(ct)) look(step + 1);
+                else following.delete(ct);
+              },
+              (err) => {
+                following.delete(ct);
+                throw err;
+              },
+            ),
+          ),
+        opts.recheckAfterPowerMs ?? FOLLOW_UP_MS[step],
+      );
+      timer.unref?.();
+    };
+    look(0);
+  }
+
+  /** Not all of its Docker containers are up yet, as far as the last look says. */
+  function settling(ct: number): boolean {
+    const mine = db.select().from(imageChecks).where(eq(imageChecks.ctId, ct)).all();
+    return !mine.length || mine.some((c) => c.health === "starting" || c.containerState !== "running");
+  }
+
   function inBackground(p: Promise<unknown>) {
     const tracked = p
       .catch((err: Error) => console.error(`background refresh failed: ${err.message}`))
@@ -346,7 +396,11 @@ export function createOps(db: Db, services: Services, opts: {
     if (job && DONE.has(job.status) && job.started !== null && before?.jobLoggedStarted !== job.started) {
       db.update(managedCts).set({ jobLoggedStarted: job.started }).where(eq(managedCts.ctId, ct)).run();
       logEvent(ct, job.kind, resultMessage(job));
-      if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") inBackground(refreshCt(ct));
+      if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") {
+        // An update waited until its apps were healthy. A rollback only started the CT, so its apps need a moment.
+        if (job.status === "healthy") inBackground(refreshCt(ct));
+        else followUp(ct);
+      }
     }
     return status;
   }
@@ -524,6 +578,11 @@ export function createOps(db: Db, services: Services, opts: {
     const ipMap = await ips(ids);
     const cts: CtView[] = ids.map((id) => {
       const p = list.find((c) => c.vmid === id);
+      const k = known.get(id) ?? UNKNOWN;
+      // A CT that booted after the last look at its apps, also when it was restarted in Proxmox: look again.
+      const checkedAt = k.managed?.checkedAt ?? null;
+      const sinceBoot = checkedAt === null || p?.status !== "running" || p.uptime === null || now() - p.uptime * 1000 <= checkedAt;
+      if (!sinceBoot && !active(k.job?.status)) followUp(id, true);
       return {
         id,
         name: p?.name ?? "",
@@ -538,7 +597,8 @@ export function createOps(db: Db, services: Services, opts: {
         uptime: p?.uptime ?? null,
         self: id === services.power.selfCt,
         outageWarning: outageWarning(services.power, id),
-        ...(known.get(id) ?? UNKNOWN),
+        ...k,
+        managed: k.managed && { ...k.managed, checkedSinceBoot: sinceBoot },
       };
     });
     return {
@@ -620,7 +680,20 @@ export function createOps(db: Db, services: Services, opts: {
     const upid = await need(services.proxmox).power(ct, action, { confirmOutage });
     logEvent(ct, "power", `${POWER_NAME[action]} requested.`);
     powerTasks.set(upid, { ct, action });
+    follow(upid, 0);
     return upid;
+  }
+
+  /** Asks about a power task until it ends, so its result is logged and followed up even when no browser asks. */
+  function follow(upid: string, tries: number) {
+    const timer = setTimeout(() => {
+      if (!powerTasks.has(upid)) return;
+      task(upid).then(
+        (s) => s.status !== "stopped" && tries < FOLLOW_POWER_TRIES && follow(upid, tries + 1),
+        () => tries < FOLLOW_POWER_TRIES && follow(upid, tries + 1),
+      );
+    }, opts.followPowerMs ?? 2000);
+    timer.unref?.();
   }
 
   /** How a task is doing. The first time a power task is seen to have ended, that's logged or followed up. */
@@ -632,10 +705,9 @@ export function createOps(db: Db, services: Services, opts: {
       const { ct, action } = started;
       if (!status.ok) {
         logEvent(ct, "power", `${POWER_NAME[action]} failed: ${status.exitstatus ?? "the task failed"}.`);
-      } else if ((action === "start" || action === "reboot") && isManaged(ct) && !(services.atlasCtl instanceof NotConfiguredError)) {
+      } else if ((action === "start" || action === "reboot") && isManaged(ct)) {
         // Its apps need a moment to come up. Then look at them, so nobody has to press Check now.
-        const timer = setTimeout(() => inBackground(refreshCt(ct)), opts.recheckAfterPowerMs ?? 30_000);
-        timer.unref?.();
+        followUp(ct);
       }
     }
     return status;

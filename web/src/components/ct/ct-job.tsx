@@ -22,7 +22,7 @@ const RESULT: Record<string, string> = {
   interrupted: "Interrupted",
 };
 
-const FAILED = ["failed", "error", "interrupted", "rolled-back", "rollback-failed"];
+const FAILED = ["failed", "error", "interrupted", "rollback-failed"];
 
 const KIND: Record<JobKind, string> = { update: "Update", rollback: "Rollback", shrink: "Shrink" };
 
@@ -110,7 +110,7 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
         ))}
       </ol>
       {/* Open while it runs, and after a failure: that's when someone has to decide what to do. */}
-      <details open={active || FAILED.includes(job.status) || undefined} className="group">
+      <details open={active || undone || FAILED.includes(job.status) || undefined} className="group">
         <summary className="cursor-pointer rounded-sm text-sm max-split:py-3 text-muted-foreground hover:text-foreground">
           Log
         </summary>

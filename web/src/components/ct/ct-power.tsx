@@ -4,7 +4,7 @@ import { CheckButton } from "@/components/check-updates";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { PowerAction } from "@/lib/api";
-import { checksOf, ctSummary, isActive, POWER_LABEL, powerActions } from "@/lib/status";
+import { checksOf, ctSummary, isActive, POWER_LABEL, powerActions, recheckPending, startingApps } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import type { CtProps } from "./types";
 
@@ -32,15 +32,16 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
     );
   }
   const busy = isActive(ct.job);
-  const last = atlas.powered[ct.id];
-  const done = last?.action;
-  const rechecked = last !== undefined && (ct.managed?.checkedAt ?? 0) > last.at;
+  const done = atlas.powered[ct.id];
+  // The server says whether it has looked since the boot, so no clock of the browser is involved.
+  const rechecked = !recheckPending(ct);
+  const starting = startingApps(ct);
   // Atlas looks at the apps again by itself after a start or a reboot. The button is for those who don't want to wait.
   const recheck = (done === "start" || done === "reboot") && !!ct.managed && ct.status === "running" && !!atlas.overview?.dockerUpdatesEnabled;
   return (
     <div className="flex flex-wrap gap-2">
       <p role="status" className="w-full text-sm text-muted-foreground empty:hidden">
-        {done && `${DONE[done]}${!recheck ? "" : rechecked ? " Atlas has checked its apps again." : " Atlas checks its apps again in about half a minute."}`}
+        {done && `${DONE[done]}${!recheck ? "" : rechecked ? ` Atlas has checked its apps again.${starting.length ? ` ${starting.join(", ")} ${starting.length === 1 ? "is" : "are"} still starting, and Atlas looks again in a minute or two.` : ""}` : " Atlas checks its apps again in about half a minute."}`}
       </p>
       {/* The panel covers the one on the page. The callout has its own when its text says to press it. */}
       {recheck && !rechecked && atlas.overview && !ctSummary(ct, checksOf(atlas.overview)).text.includes("Check now") && (

@@ -39,7 +39,7 @@ export function DiskNotices({ overview: { disk, cts } }: { overview: Overview })
 /** A container opens its panel. VMs and the storage are on the Host page, with their sizes: the link goes to their box there. */
 export function DiskLink({ warning: w, cts, children }: { warning: DiskWarning; cts: Overview["cts"]; children?: ReactNode }) {
   const ct = w.kind === "ct" ? cts.find((c) => c.id === w.id) : undefined;
-  if (ct) return <CtLink ct={ct} className="underline" />;
+  if (ct) return <CtLink ct={ct} className="underline max-split:inline-block max-split:py-2" />;
   const box = w.kind === "vm" ? "vm-disks" : "host-details";
   const follow = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

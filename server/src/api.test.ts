@@ -180,7 +180,7 @@ function fakes() {
   return { calls, state, services: { power, storage: "local-lvm", disk, proxmox, atlasCtl, registry } satisfies Services };
 }
 
-async function setup(services?: Services, opts: { recheckAfterPowerMs?: number } = {}) {
+async function setup(services?: Services, opts: { recheckAfterPowerMs?: number; followPowerMs?: number } = {}) {
   let now = 1_800_000_000_000;
   const f = fakes();
   const db = openDb(":memory:");
@@ -255,6 +255,7 @@ describe("overview and Check now", () => {
     const gitea = o.cts.find((c: Json) => c.id === 207);
     expect(gitea.managed).toEqual({
       checkedAt: 1_800_000_000_000,
+      checkedSinceBoot: true,
       recipe: "compose",
       freeBytes: 2147483648,
       minFreeGib: 2,
@@ -845,12 +846,27 @@ describe("power", () => {
     expect(runs()).toBe(before + 1);
   });
 
-  test("a power task that failed is in the CT's activity, and a check of the host isn't", async () => {
-    const f = await setup();
+  test("a CT that booted after its last check is marked, and looked at again", async () => {
+    const { post, get, calls, advance } = await setup(undefined, { recheckAfterPowerMs: 0 });
+    await post("/api/check");
+    const runs = () => calls.filter((c) => c === "inventory").length;
+    const before = runs();
+    const managed = async () => ((await (await get("/api/overview")).json()) as Json).cts.find((c: Json) => c.id === 207).managed;
+    expect((await managed()).checkedSinceBoot).toBe(true);
+    // The fake CTs have been up for 1000 seconds. Two hours on, with the same uptime, they must have been restarted.
+    advance(2 * 3600_000);
+    expect((await managed()).checkedSinceBoot).toBe(false);
+    await Bun.sleep(20);
+    expect(runs()).toBeGreaterThan(before);
+    expect((await managed()).checkedSinceBoot).toBe(true);
+  });
+
+  test("a power task that failed is in the CT's activity without a browser asking, and a check of the host isn't", async () => {
+    const f = await setup(undefined, { followPowerMs: 0 });
     await f.post("/api/check");
     f.services.proxmox.taskStatus = async (upid) => ({ upid, type: "vzstart", status: "stopped", exitstatus: "startup for container '207' failed", ok: false });
-    const { upid } = (await (await f.post("/api/cts/207/power", { action: "start" })).json()) as Json;
-    await f.get(`/api/tasks/${encodeURIComponent(upid)}`);
+    await f.post("/api/cts/207/power", { action: "start" });
+    await Bun.sleep(20);
     const ev = (await (await f.get("/api/events?ct=207")).json()) as Json;
     expect(ev.events.map((e: Json) => e.message)).toEqual(["Start failed: startup for container '207' failed.", "Start requested."]);
   });

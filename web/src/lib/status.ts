@@ -34,12 +34,14 @@ const DOING_JOB: Record<JobKind, string> = { update: "Updating", rollback: "Roll
 const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback: "Rollback failed", shrink: "Shrink failed" };
 
 /**
- * A job changed the apps after Atlas last looked at them. Atlas looks again right after a job, so until then what
- * it saw before is out of date: the health from before a rollback isn't the health after it.
+ * A job changed the apps after Atlas last looked at them, or the CT booted since. Atlas looks again by itself, so
+ * until then what it saw before is out of date: the health from before a rollback or a reboot isn't the health now.
  */
 export function recheckPending(ct: CtView): boolean {
   const { job, managed } = ct;
-  if (!job || isActive(job) || job.finished === null || managed?.checkedAt == null) return false;
+  if (isActive(job)) return false;
+  if (managed?.checkedSinceBoot === false && ct.status === "running") return true;
+  if (!job || job.finished === null || managed?.checkedAt == null) return false;
   // These changed nothing, so nothing is looked at again.
   if (job.status === "up-to-date" || job.status === "error") return false;
   return job.finished * 1000 > managed.checkedAt;
@@ -87,6 +89,12 @@ const CRITICAL_OFF: Status = { tone: "bad", text: "Critical and off" };
 
 export const wasAt = (p: { names: string[]; was: string }) => `${p.names.join(", ")} ${p.names.length === 1 ? "was" : "were"} ${p.was} at the last check`;
 
+/** Docker containers whose health check hadn't said anything yet at the last check. They may still fail. */
+export const startingApps = (ct: CtView): string[] =>
+  dockerContainers(ct).filter((i) => i.state === "running" && i.health === "starting").map((i) => i.container);
+
+const stillStarting = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "was" : "were"} still starting at the last check`;
+
 /** Until there was a check, nobody knows which CTs are in cts.conf, so none is called "Not managed". */
 export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
   const { managed: m, job, restore } = ct;
@@ -118,6 +126,8 @@ export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
   if (ct.status === "stopped") return { tone: "idle", text: "App is off" };
   if (!m.images.length) return { tone: "idle", text: "No containers seen" };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
+  // Not green before its health check has passed.
+  if (startingApps(ct).length) return { tone: "info", text: "App starting" };
   if (unknown) return { tone: "warn", text: "Couldn't check", alert: true };
   if (stoppedApps(ct).length) return { tone: "warn", text: "App stopped", alert: true };
   return { tone: "ok", text: "Up to date" };
@@ -267,7 +277,9 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
     return {
       tone,
       title,
-      text: `${ct.job?.kind === "rollback" ? "Rolled back" : "The job is done"}. Atlas is checking how the app is now. If this stays for more than a minute, press Check now.`,
+      text: `${
+        m.checkedSinceBoot === false ? "It started after the last check" : ct.job?.kind === "rollback" ? "Rolled back" : "The job is done"
+      }. Atlas is checking how the app is now. If this stays for more than a few minutes, press Check now.`,
     };
   }
   const problem = appProblem(ct);
@@ -284,7 +296,8 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
     const restore = m?.restoreMethod === "vzdump" ? "a full backup" : m?.restoreMethod === "snapshot" ? "a snapshot" : "a restore point";
     const off = stoppedApps(ct);
     const unknown = m?.images.filter((i) => i.status === "unknown").length ?? 0;
-    const also = `${off.length ? ` ${off.join(", ")} had stopped at the last check.` : ""}${
+    const starting = startingApps(ct);
+    const also = `${starting.length ? ` ${stillStarting(starting)}.` : ""}${off.length ? ` ${off.join(", ")} had stopped at the last check.` : ""}${
       unknown ? ` ${unknown} image${unknown === 1 ? "" : "s"} couldn't be checked.` : ""
     }`;
     return {
@@ -310,6 +323,8 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
   }
   if (ct.status === "stopped") return { tone, title, text: `${ctName(ct)} is off, so its apps are off too. Start it to bring them back.` };
   if (!m.images.length) return { tone, title, text: "The last check found no Docker containers in it. If it was off then, press Check now." };
+  const starting = startingApps(ct);
+  if (starting.length) return { tone, title, text: `${stillStarting(starting)}, so nobody knows yet whether it's healthy. Press Check now to see how it is.` };
   const unknown = m.images.filter((i) => i.status === "unknown").length;
   if (unknown) return { tone, title, text: `${unknown} of ${m.images.length} images couldn't be checked. The image list says why.` };
   const off = stoppedApps(ct);
@@ -324,9 +339,11 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
 }
 
 const DAY_MS = 24 * 3600_000;
+/** A day, and an hour for the daily check to come round: it's looked for every 15 minutes, and takes a while. */
+const STALE_MS = DAY_MS + 3600_000;
 
 /** A check this old says little about how the apps are now. */
-export const isStale = (lastCheck: number, now: number) => now - lastCheck > DAY_MS;
+export const isStale = (lastCheck: number, now: number) => now - lastCheck > STALE_MS;
 
 /**
  * What to say about a job that failed and left nothing to decide: it stopped before any change, or it was

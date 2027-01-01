@@ -291,6 +291,15 @@ test("after a job, what the last check saw doesn't count until Atlas has looked 
   expect(recheckPending(ct({ checkedAt: 99_000, job: { ...job("up-to-date"), finished: 100 } }))).toBe(false);
 });
 
+test("a CT that booted after the last check, or an app that's still starting, isn't shown as fine", () => {
+  const booted = ct({ checkedSinceBoot: false });
+  expect(ctStatus(booted)).toEqual({ tone: "info", text: "Checking the app…" });
+  expect(ctSummary(booted, "checked").text).toStartWith("It started after the last check.");
+  const starting = ct({ images: [{ ...ct({}).managed!.images[0]!, health: "starting" }] });
+  expect(ctStatus(starting)).toEqual({ tone: "info", text: "App starting" });
+  expect(ctSummary(starting, "checked").text).toStartWith("gitea was still starting at the last check");
+});
+
 test("after a rollback, the same update is offered with a warning", () => {
   const back = ct({ updates: 1, checkedAt: 101_000, job: { ...job("rolled-back", "rollback"), finished: 100 } });
   expect(rolledBack(back)).toBe(true);

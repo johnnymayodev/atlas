@@ -18,8 +18,9 @@ export function createApp(
     now?: () => number;
     services?: Services;
     atlasCtlPath?: string;
-    /** How long after a start or reboot Atlas looks at the CT's apps again. */
+    /** Waits of the follow-ups after a power action, shorter in tests. */
     recheckAfterPowerMs?: number;
+    followPowerMs?: number;
     /** Gets the function that runs a check when one is due. The caller decides how often to ask. */
     schedule?: (tick: () => Promise<void>) => void;
   } = {},
@@ -42,6 +43,7 @@ export function createApp(
     now: opts.now,
     version: config.version,
     recheckAfterPowerMs: opts.recheckAfterPowerMs,
+    followPowerMs: opts.followPowerMs,
     atlasCtlSha256: createHash("sha256").update(readFileSync(atlasCtlPath)).digest("hex"),
   });
   installRoutes(app, ops);

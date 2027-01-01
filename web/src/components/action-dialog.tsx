@@ -68,7 +68,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogTitle>{spec.title}</AlertDialogTitle>
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
-        {spec.outage && <OutageCheck text={spec.outage} checked={accepted} disabled={pending} onChange={setAccepted} />}
+        {spec.outage && <OutageCheck text={ct?.name ? spec.outage.replace(/^CT \d+ is/, `${ct.name} (CT ${ct.id}) is`) : spec.outage} checked={accepted} disabled={pending} onChange={setAccepted} />}
         {error && (
           <Notice tone="bad" role="alert" className="mt-4">
             {error}

@@ -19,8 +19,12 @@ export const isPowering = (atlas: Atlas, id: number) => {
   return power !== undefined && !power.error;
 };
 
-/** What a CT waits for: an update, or a decision about its restore point. Nothing for a blocked update: the text next to it says why. */
-export function CtActions({ ct, atlas, onAction }: CtProps) {
+/**
+ * What a CT waits for: an update, or a decision about its restore point. Nothing for a blocked update: the text next to it says why.
+ * `inList` is for a list of CTs: each button names its CT for screen readers, and Update is quiet so decisions stand out.
+ */
+export function CtActions({ ct, atlas, onAction, inList }: CtProps & { inList?: boolean }) {
+  const name = ctName(ct);
   const busy = isPowering(atlas, ct.id);
   const d = decision(ct);
   if (!d) {
@@ -28,7 +32,12 @@ export function CtActions({ ct, atlas, onAction }: CtProps) {
     return (
       hasActions(ct) && (
         // With a broken app, the logs come before an update. After a rollback, the same update may fail again.
-        <Button variant={appProblem(ct) || rolledBack(ct) ? "secondary" : "default"} disabled={busy} onClick={() => onAction({ kind: "update", id: ct.id })}>
+        <Button
+          variant={inList || appProblem(ct) || rolledBack(ct) ? "secondary" : "default"}
+          aria-label={inList ? `Update ${n} image${n === 1 ? "" : "s"} of ${name}` : undefined}
+          disabled={busy}
+          onClick={() => onAction({ kind: "update", id: ct.id })}
+        >
           Update {n} image{n === 1 ? "" : "s"}
         </Button>
       )
@@ -38,11 +47,21 @@ export function CtActions({ ct, atlas, onAction }: CtProps) {
   const wait = criticalOff(ct);
   return (
     <>
-      <Button variant={d.tone === "info" && !wait ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "keep", id: ct.id })}>
+      <Button
+        variant={d.tone === "info" && !wait ? "default" : "secondary"}
+        aria-label={inList ? `${d.keepLabel} for ${name}` : undefined}
+        disabled={busy}
+        onClick={() => onAction({ kind: "keep", id: ct.id })}
+      >
         {d.keepLabel}
       </Button>
       {d.rollback && (
-        <Button variant={d.tone === "bad" && !wait ? "default" : "secondary"} disabled={busy} onClick={() => onAction({ kind: "rollback", id: ct.id })}>
+        <Button
+          variant={d.tone === "bad" && !wait ? "default" : "secondary"}
+          aria-label={inList ? `Roll back ${name}` : undefined}
+          disabled={busy}
+          onClick={() => onAction({ kind: "rollback", id: ct.id })}
+        >
           Roll back
         </Button>
       )}

@@ -58,7 +58,8 @@ shrink routes work on every CT but Atlas's own.
   what an update would do, for the confirm dialog: `minFreeGib` (free disk it
   needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
   stops while the restore point is taken). `checkedAt` is when Atlas last
-  looked at its Docker containers, in ms, or null.
+  looked at its Docker containers, in ms, or null. `checkedSinceBoot` is false
+  when the CT booted after that.
 - **vms**: every VM but templates, with `maxdisk` (the size of its boot disk),
   `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
   `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
@@ -166,7 +167,11 @@ Each action writes an event: `check` (CT 0, the whole host), `update`, `shrink`,
 back…) is logged the first time Atlas reads the finished job's status, and
 only once. After an update or rollback finishes with changes, Atlas re-checks
 that CT's images in the background. A power action writes "… requested." when
-Proxmox takes it. When `GET /api/tasks/:upid` first sees that its task has
-ended, a failed one writes "… failed: <reason>.", and a start or reboot of a
-managed CT that went through makes Atlas re-check that CT about 30 seconds
-later, once its apps had time to come up.
+Proxmox takes it. Atlas then asks Proxmox about the task every 2 seconds, for up
+to 10 minutes. When it ends, a failed one writes "… failed: <reason>.", and a
+start or reboot of a managed CT that went through makes Atlas re-check that CT
+about 30 seconds later, once its apps had time to come up. While a Docker
+container is still starting or not running, it looks again 60 and then 90
+seconds after that. The same happens after a rollback, and when the overview
+sees a managed CT that booted after its last check (at most once in 5 minutes
+per CT).

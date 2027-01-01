@@ -85,7 +85,7 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
         <CtFacts ct={ct} />
       </Section>
       <Section title="Activity">
-        <CtHistory ct={ct} powering={power !== undefined} now={now} />
+        <CtHistory ct={ct} powering={powering} now={now} />
       </Section>
     </Frame>
   );

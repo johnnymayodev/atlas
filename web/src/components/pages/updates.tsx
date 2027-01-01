@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import type { CtView } from "@/lib/api";
 import { PAGE_TITLE } from "@/lib/route";
 import { shortImage } from "@/lib/format";
-import { blockedReason, canOfferUpdate, checksOf, criticalOff, ctStatus, ctSummary, isActive, updateLists } from "@/lib/status";
+import { blockedReason, canOfferUpdate, checksOf, criticalOff, ctName, ctStatus, isBroken, ctSummary, isActive, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function UpdatesPage(props: PageProps & { open?: number }) {
@@ -57,7 +57,7 @@ function newImages(ct: CtView): string[] {
 const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtView[]; open?: number }) => (
   <ul className={cn(boxClass, "divide-y")}>
     {cts.map((ct) => (
-      <li key={ct.id} className="flex flex-wrap items-start gap-x-3.5 gap-y-3 p-4">
+      <li key={ct.id} className={cn("flex flex-wrap items-start gap-x-3.5 gap-y-3 p-4", isBroken(ct) && "shadow-[inset_3px_0_0_var(--destructive-fill)]")}>
         <span className="grid size-9 shrink-0 place-items-center rounded-md bg-track text-muted-foreground">
           <CtIcon ct={ct} />
         </span>
@@ -78,14 +78,14 @@ const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtVie
         <div className="flex flex-wrap gap-2 empty:hidden max-split:w-full max-split:*:flex-1">
           {/* Nothing about a critical container can be judged while it's off. */}
           {criticalOff(ct) && !isActive(ct.job) && (
-            <Button disabled={isPowering(atlas, ct.id)} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
+            <Button disabled={isPowering(atlas, ct.id)} aria-label={`Start ${ctName(ct)}`} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
               Start
             </Button>
           )}
-          <CtActions ct={ct} atlas={atlas} onAction={onAction} />
+          <CtActions ct={ct} atlas={atlas} onAction={onAction} inList />
           {/* The one thing that unblocks it from here. */}
           {canOfferUpdate(ct) && blockedReason(ct) && ct.status === "stopped" && !ct.self && !criticalOff(ct) && (
-            <Button variant="secondary" disabled={isPowering(atlas, ct.id)} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
+            <Button variant="secondary" disabled={isPowering(atlas, ct.id)} aria-label={`Start ${ctName(ct)}`} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
               Start
             </Button>
           )}
