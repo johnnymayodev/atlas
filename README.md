@@ -1,7 +1,8 @@
 # atlas
 
 A LAN-only web app for a Proxmox VE host: container status, Docker image update
-checks, one-click updates with a restore point, and start/stop/reboot.
+checks, one-click updates with a restore point, start/stop/reboot, and moving a
+container onto a smaller disk.
 
 ## Quick start
 

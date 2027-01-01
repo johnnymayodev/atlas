@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import { CtIcon } from "@/components/ct-icon";
 import { CtCallout } from "@/components/ct/ct-callout";
 import { CtFacts, CtRunning } from "@/components/ct/ct-facts";
@@ -13,14 +13,22 @@ import { Section } from "@/components/parts";
 import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { isDialogOpen } from "@/components/ui/dialog";
-import { ctName } from "@/lib/status";
+import { canOfferShrink, ctName, isActive } from "@/lib/status";
 
 /** One container, over the page it was opened from. On phones it covers the page. */
 export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onClose: () => void }) {
   const { overview, atlas, now, onAction, onEnableUpdates } = props;
   const ct = overview.cts.find((c) => c.id === id);
 
+  const body = useRef<HTMLDivElement>(null);
+  const working = !!ct?.job && isActive(ct.job);
+
   useEffect(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), [id]);
+
+  // A job's progress is at the top, and "Shrink disk" is further down.
+  useEffect(() => {
+    if (working) body.current?.scrollTo({ top: 0 });
+  }, [id, working]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -43,19 +51,28 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
       </Frame>
     );
   }
+  const power = atlas.power[id];
+  const powering = power !== undefined && !power.error;
   return (
-    <Frame key={id} icon={<CtIcon ct={ct} />} title={ctName(ct)} sub={<CtRunning ct={ct} />} onClose={onClose}>
+    <Frame key={id} icon={<CtIcon ct={ct} />} title={ctName(ct)} sub={<CtRunning ct={ct} />} bodyRef={body} onClose={onClose}>
       {ct.self && (
         <div className="flex flex-col gap-3 empty:hidden">
           <SelfNotices overview={overview} atlas={atlas} />
         </div>
       )}
       <CtCallout ct={ct} atlas={atlas} now={now} onAction={onAction} onEnableUpdates={onEnableUpdates} />
-      {ct.managed?.job && <CtJob ct={ct} error={atlas.jobErrors[id]} />}
+      {ct.job && <CtJob ct={ct} error={atlas.jobErrors[id]} />}
       <Section title="Power">
         <CtPower ct={ct} atlas={atlas} onAction={onAction} />
       </Section>
-      <CtUsage ct={ct} now={now} range={props.range} onRange={props.onRange} limits={overview.disk.thresholds} />
+      <CtUsage
+        ct={ct}
+        now={now}
+        range={props.range}
+        onRange={props.onRange}
+        limits={overview.disk.thresholds}
+        onShrink={canOfferShrink(ct, overview.dockerUpdatesEnabled) && !powering ? () => onAction({ kind: "shrink", id }) : undefined}
+      />
       <Section title="Images">
         <CtImages ct={ct} />
       </Section>
@@ -63,16 +80,17 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
         <CtFacts ct={ct} />
       </Section>
       <Section title="Activity">
-        <CtHistory ct={ct} powering={atlas.power[id] !== undefined} now={now} />
+        <CtHistory ct={ct} powering={power !== undefined} now={now} />
       </Section>
     </Frame>
   );
 }
 
-function Frame({ icon, title, sub, onClose, children }: {
+function Frame({ icon, title, sub, bodyRef, onClose, children }: {
   icon?: ReactNode;
   title: string;
   sub?: ReactNode;
+  bodyRef?: Ref<HTMLDivElement>;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -94,7 +112,9 @@ function Frame({ icon, title, sub, onClose, children }: {
           <X aria-hidden className="size-4.5" />
         </Button>
       </header>
-      <div className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain *:px-5 *:py-4">{children}</div>
+      <div ref={bodyRef} className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain *:px-5 *:py-4">
+        {children}
+      </div>
     </aside>
   );
 }

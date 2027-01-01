@@ -38,8 +38,9 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
-| `components/action-dialog.tsx` | The confirm dialog of every action |
-| `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates |
+| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking |
+| `components/shrink-dialog.tsx`, `lib/shrink.ts` | The dialog that asks for a new disk size, and the check of that number |
+| `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates, or for updating `atlas-ctl` |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/start-screen.tsx` | The card of sign-in and of errors without a page, and the loading text |
 | `components/check-updates.tsx` | Check now, or Enable updates while the host isn't paired |
@@ -96,9 +97,9 @@ and highest value.
 |---|---|
 | This app | The CT in `ATLAS_SELF_CT`, when it isn't in `cts.conf`. Otherwise it gets the pills below. It never has power buttons |
 | Not managed | Not in `/etc/atlas/cts.conf`, or not checked yet. Power still works |
-| Updating / Rolling back | A job runs. Power buttons are off |
-| Keep or roll back | The update is healthy and its restore point is still on disk |
-| Update failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
+| Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
+| Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk |
+| Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
 | Update available / N updates | New images, with an Update button |
 | Update blocked | New images, but the CT is stopped or low on disk. The panel says why |
 | Couldn't check | A registry didn't answer for at least one image |
@@ -111,7 +112,8 @@ decides, and the dialog shows its reason if it refuses.
 
 It starts with a callout. That says what state the CT is in and why, and has the
 buttons for it: Update, Roll back or Keep. The words come from `ctSummary` in
-`lib/status.ts`. The steps of the running or last job come next.
+`lib/status.ts`. The steps of the running or last job come next. When a job
+starts, the panel scrolls up to them.
 
 Values Atlas can't read show as "–". A failed power action shows above every page
 until it's dismissed, because it can fail after you closed the panel.
@@ -129,6 +131,26 @@ restore point type and the downtime, and stays open with the server's message
 if the action is refused. Reboot, shutdown and force stop of a CT in
 `ATLAS_CRITICAL_CTS` need a ticked box. Focus starts on that box, otherwise on
 Cancel.
+
+## Shrinking a disk
+
+"Shrink disk" is below the root disk in the panel's usage. It isn't there for
+Atlas's own CT, while a job or power action runs, while there's an open restore
+point, or while the host isn't paired. Quick search doesn't offer it.
+
+The dialog first asks the host what's possible, which takes a few seconds. Then it
+shows the smallest and largest size, how full the new disk would be, how much
+space the backup needs, the downtime, and which host folders are mounted. It
+starts with the smallest size. A size outside the range can't be sent. If the CT
+can't be shrunk, the dialog only says why. A CT in `ATLAS_CRITICAL_CTS` needs a
+ticked box here too.
+
+The job, its log and Keep or Roll back work as for an update, also for a CT that
+isn't in `cts.conf`.
+
+An update of Atlas doesn't update `atlas-ctl`. If that's too old to shrink disks,
+the dialog says so and has a button that shows the setup command, which installs
+the one that belongs to this version.
 
 ## When Atlas updates itself
 
@@ -174,8 +196,9 @@ tab stays visible.
 
 The steps come from atlas-ctl's own `[YYYY-mm-dd HH:MM:SS] …` log lines, never
 from docker's output. If you change those lines in `host/atlas-ctl`, update
-`lib/steps.ts`; `lib/web.test.ts` fails when they no longer match. An update that
-rolled itself back gets "Roll back" as an extra step.
+`lib/steps.ts`; `lib/web.test.ts` fails when they no longer match. An update or
+shrink that rolled itself back gets "Roll back" as an extra step. A shrink leaves
+out some steps for a CT that was off or isn't in `cts.conf`; they show as skipped.
 
 ## Look
 
@@ -198,6 +221,9 @@ fails when text on any surface drops below 4.5:1.
   the storage are low on disk, VM 302 has no guest agent, CT 205 is
   stopped, CT 209 has an open restore point, force stop fails on CT 204, and
   CT 201 is marked as critical.
+- CT 202 has a bind mount, CT 205 isn't in `cts.conf` and is stopped, and CT 208
+  doesn't start after a shrink. All three have room to shrink.
+- `ATLAS_STUB=old-ctl` has an `atlas-ctl` that's too old to shrink disks.
 - CT 211 is Atlas. Its update stops the stub server for a few seconds and starts
   it as a newer version. `ATLAS_STUB=bad-release` makes that update fail and roll
   back.

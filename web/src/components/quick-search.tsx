@@ -12,7 +12,7 @@ import type { Atlas } from "@/hooks/use-atlas";
 import { navigate } from "@/hooks/use-route";
 import type { CtView } from "@/lib/api";
 import { type Command, type CommandGroup, findCommands } from "@/lib/commands";
-import { type ActionRequest, ctStatus } from "@/lib/status";
+import { type ConfirmRequest, ctStatus } from "@/lib/status";
 
 const isMac = /mac|iphone|ipad/i.test(navigator.platform);
 export const SEARCH_KEYS = isMac ? "⌘ K" : "Ctrl K";
@@ -23,7 +23,7 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Opens the confirm dialog. */
-  onAction: (a: ActionRequest) => void;
+  onAction: (a: ConfirmRequest) => void;
 };
 
 /** Goes to a container or a page, or asks to run an action. Ctrl K or Cmd K opens it. */
@@ -128,7 +128,7 @@ function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick
   );
 }
 
-const ACTION_ICON: Record<Exclude<ActionRequest["kind"], "power">, LucideIcon> = { update: CircleArrowUp, rollback: Undo2, keep: Check };
+const ACTION_ICON: Record<Exclude<ConfirmRequest["kind"], "power">, LucideIcon> = { update: CircleArrowUp, rollback: Undo2, keep: Check };
 
 function Row({ command: c }: { command: Command }) {
   if (c.type === "ct") {

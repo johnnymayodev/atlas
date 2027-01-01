@@ -6,14 +6,17 @@ const GiB = 1024 ** 3;
 const image = (container: string, ref: string): ImageView => ({
   container, image: ref, imageId: "sha256:a", state: "running", health: null, status: "up-to-date", remoteDigest: null, reason: null,
 });
-type Managed = NonNullable<CtView["managed"]>;
-const ct = (id: number, name: string, managed: Partial<Managed> | null = null, over: Partial<CtView> = {}): CtView => ({
-  id, name, ip: `192.0.2.${id}`, status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 2, disk: 1, maxdisk: 2, uptime: 1, self: false, outageWarning: null,
-  managed: managed && {
-    recipe: "compose", freeBytes: 5 * GiB, minFreeGib: 2, restoreMethod: "snapshot", quiesce: false, restore: null, job: null, updates: 0, images: [], ...managed,
-  },
-  ...over,
-});
+type Managed = NonNullable<CtView["managed"]> & Pick<CtView, "job" | "restore">;
+const ct = (id: number, name: string, what: Partial<Managed> | null = null, over: Partial<CtView> = {}): CtView => {
+  const { job = null, restore = null, ...managed } = what ?? {};
+  return {
+    id, name, ip: `192.0.2.${id}`, status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 2, disk: 1, maxdisk: 2, uptime: 1, self: false, outageWarning: null, job, restore,
+    managed: what && {
+      recipe: "compose", freeBytes: 5 * GiB, minFreeGib: 2, restoreMethod: "snapshot", quiesce: false, updates: 0, images: [], ...managed,
+    },
+    ...over,
+  };
+};
 const job = (status: string) => ({ kind: "update" as const, status, started: 1, finished: null, message: "", resolution: null });
 const restore = { kind: "snapshot" as const, name: "atlas_1", created: 1 };
 

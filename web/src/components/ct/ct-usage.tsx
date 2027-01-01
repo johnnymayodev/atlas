@@ -1,5 +1,6 @@
 import { Section, UsageBar } from "@/components/parts";
 import { ChartHead, RangePicker, UsageChart } from "@/components/usage-chart";
+import { Button } from "@/components/ui/button";
 import type { PageProps } from "@/components/page";
 import { useHistory } from "@/hooks/use-history";
 import type { CtView, DiskThresholds } from "@/lib/api";
@@ -7,8 +8,12 @@ import { bytes, percent } from "@/lib/format";
 
 const amount = (used: number | null, total: number | null) => (used !== null && total ? `${bytes(used)} of ${bytes(total)}` : null);
 
-/** CPU and memory over time, and how full the disk is. */
-export function CtUsage({ ct, now, range, onRange, limits }: { ct: CtView; limits: DiskThresholds } & Pick<PageProps, "now" | "range" | "onRange">) {
+/** CPU and memory over time, and how full the disk is. `onShrink` offers to make it smaller. */
+export function CtUsage({ ct, now, range, onRange, limits, onShrink }: {
+  ct: CtView;
+  limits: DiskThresholds;
+  onShrink?: () => void;
+} & Pick<PageProps, "now" | "range" | "onRange">) {
   const history = useHistory(ct.id, range);
   const on = ct.status === "running";
   const cpu = on ? ct.cpu : null;
@@ -30,6 +35,11 @@ export function CtUsage({ ct, now, range, onRange, limits }: { ct: CtView; limit
         pct={on ? percent(ct.disk, ct.maxdisk) : null}
         limits={limits}
       />
+      {onShrink && (
+        <Button variant="secondary" className="self-start" onClick={onShrink}>
+          Shrink disk
+        </Button>
+      )}
     </Section>
   );
 }

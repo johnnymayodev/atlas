@@ -1,5 +1,6 @@
-// Every action that changes a container goes through this confirm dialog. It
-// says what will happen, and shows the server's reason if it's refused.
+// Every action that changes a container goes through this confirm dialog, or
+// through shrink-dialog.tsx. It says what will happen, and shows the server's
+// reason if it's refused.
 import { type ReactNode, useState } from "react";
 import {
   AlertDialog,
@@ -11,9 +12,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
-import type { CtView, PowerAction } from "@/lib/api";
+import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest } from "@/lib/format";
-import { type ActionRequest, ctName, decision, POWER_LABEL } from "@/lib/status";
+import { type ConfirmRequest, ctName, decision, POWER_LABEL } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -28,7 +29,7 @@ type Spec = {
 };
 
 export function ActionDialog({ request, cts, atlas, onClose }: {
-  request: ActionRequest;
+  request: ConfirmRequest;
   cts: CtView[];
   atlas: Atlas;
   onClose: () => void;
@@ -62,18 +63,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogTitle>{spec.title}</AlertDialogTitle>
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
-        {spec.outage && (
-          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-md bg-destructive/10 px-3.5 py-3 text-sm">
-            <input
-              type="checkbox"
-              checked={accepted}
-              disabled={pending}
-              onChange={(e) => setAccepted(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 cursor-pointer accent-destructive"
-            />
-            <span>{spec.outage} I understand.</span>
-          </label>
-        )}
+        {spec.outage && <OutageCheck text={spec.outage} checked={accepted} disabled={pending} onChange={setAccepted} />}
         {error && (
           <Notice tone="bad" role="alert" className="mt-4">
             {error}
@@ -96,13 +86,34 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
   );
 }
 
-function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boolean): Spec | null {
+/** The second confirm, for a critical CT. */
+export function OutageCheck({ text, checked, disabled, onChange }: {
+  text: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-md bg-destructive/10 px-3.5 py-3 text-sm">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-destructive"
+      />
+      <span>{text} I understand.</span>
+    </label>
+  );
+}
+
+function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: boolean): Spec | null {
   const name = ctName(ct);
-  const m = ct.managed;
   if (request.kind === "power") return powerSpec(request.action, ct, atlas, accepted);
-  if (!m) return null;
 
   if (request.kind === "update") {
+    const m = ct.managed;
+    if (!m) return null;
     const images = m.images.filter((i) => i.status === "update");
     return {
       title: `Update ${name}?`,
@@ -141,13 +152,14 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
     };
   }
 
-  if (!m.restore) return null;
-  const backup = m.restore.kind === "vzdump";
+  const { restore } = ct;
+  if (!restore) return null;
+  const backup = restore.kind === "vzdump";
   if (request.kind === "rollback") {
     return {
       title: `Roll back ${name}?`,
-      description: `The container goes back to how it was before the update${
-        m.restore.created === null ? "" : `, on ${new Date(m.restore.created * 1000).toLocaleString()}`
+      description: `The container goes back to how it was ${BEFORE[ct.job?.kind ?? "update"]}${
+        restore.created === null ? "" : `, on ${new Date(restore.created * 1000).toLocaleString()}`
       }. Everything written in it since then is lost.`,
       confirm: "Roll back",
       pending: "Starting…",
@@ -174,7 +186,7 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
   const d = decision(ct);
   const failed = d?.tone === "bad";
   return {
-    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : `Keep the update of ${name}?`,
+    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : ct.job?.kind === "shrink" ? `Keep the smaller disk of ${name}?` : `Keep the update of ${name}?`,
     description: `This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
@@ -182,6 +194,13 @@ function specFor(request: ActionRequest, ct: CtView, atlas: Atlas, accepted: boo
     run: () => atlas.keep(ct.id),
   };
 }
+
+const BEFORE: Record<JobKind, string> = {
+  update: "before the update",
+  shrink: "before the shrink, with its old disk size",
+  // A rollback that failed. What it was for isn't known any more.
+  rollback: "when the restore point was taken",
+};
 
 const RESTORE_TEXT = {
   snapshot: "Snapshot. Rolling back is quick.",

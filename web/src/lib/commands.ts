@@ -2,12 +2,12 @@
 import type { CtView, PowerAction } from "../../../server/src/api-types";
 import { shortImage } from "./format";
 import { ctPath, PAGE_TITLE, PAGES, type Page, pagePath } from "./route";
-import { type ActionRequest, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "./status";
+import { type ConfirmRequest, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "./status";
 
 export type Command = { id: string; label: string } & (
   | { type: "ct"; ct: CtView; path: string; detail: string }
   | { type: "page"; page: Page; path: string }
-  | { type: "action"; action: ActionRequest }
+  | { type: "action"; action: ConfirmRequest }
 );
 
 export type CommandGroup = { label: string; items: Command[] };
@@ -59,8 +59,8 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
 }
 
 /** Only what the CT's own panel would let you press right now. */
-function actionsOf(ct: CtView, powering: boolean): { label: string; also?: string; action: ActionRequest }[] {
-  if (isActive(ct.managed?.job)) return [];
+function actionsOf(ct: CtView, powering: boolean): { label: string; also?: string; action: ConfirmRequest }[] {
+  if (isActive(ct.job)) return [];
   const { id } = ct;
   const name = ctName(ct);
   const d = decision(ct);

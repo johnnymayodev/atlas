@@ -1,10 +1,10 @@
 // The /api routes the UI uses. All of them sit behind the session check and
 // the same-origin check (auth.ts). None runs a command of the caller's
-// choosing: atlas-ctl gets a fixed verb and a numeric CT ID, Proxmox gets a
-// fixed power action. See docs/api.md.
+// choosing: atlas-ctl gets a fixed verb, a numeric CT ID and for a shrink a
+// size in GiB, Proxmox gets a fixed power action. See docs/api.md.
 import type { Context, Hono } from "hono";
 import type { HistoryRange } from "./api-types";
-import { AtlasCtlError } from "./atlas-ctl";
+import { AtlasCtlError, isGib } from "./atlas-ctl";
 import { NotConfiguredError, type Ops } from "./ops";
 import { HISTORY_RANGES, POWER_ACTIONS, PowerGuardError, type PowerAction, ProxmoxError } from "./proxmox";
 
@@ -16,7 +16,7 @@ function fail(c: Context, err: unknown) {
   if (err instanceof NotConfiguredError) return c.json({ error: err.message }, 503);
   if (err instanceof PowerGuardError) return c.json({ error: err.message, code: err.code }, 409);
   if (err instanceof AtlasCtlError) {
-    const status = err.kind === "refused" ? 409 : err.kind === "usage" ? 400 : 502;
+    const status = err.kind === "refused" || err.kind === "outdated" ? 409 : err.kind === "usage" ? 400 : 502;
     return c.json({ error: err.message, kind: err.kind }, status);
   }
   if (err instanceof ProxmoxError) return c.json({ error: err.message }, 502);
@@ -39,12 +39,15 @@ const BAD_RANGE = { error: "range must be hour, day or week" };
 
 export function installRoutes(app: Hono, ops: Ops) {
   const guard =
-    (handler: (c: Context, id: number) => Promise<Response>, opts: { managed?: boolean } = {}) =>
+    (handler: (c: Context, id: number) => Promise<Response>, opts: { managed?: boolean; known?: boolean } = {}) =>
     async (c: Context) => {
       const id = ctId(c);
       if (id === null) return c.json({ error: "bad CT id" }, 400);
       if (opts.managed && !ops.isManaged(id)) {
         return c.json({ error: `CT ${id} isn't managed by Atlas (not in /etc/atlas/cts.conf, or no Check now yet)` }, 404);
+      }
+      if (opts.known && !ops.isKnown(id)) {
+        return c.json({ error: `Atlas knows of no job or restore point for CT ${id} (Check now looks for them)` }, 404);
       }
       try {
         return await handler(c, id);
@@ -102,21 +105,31 @@ export function installRoutes(app: Hono, ops: Ops) {
     }),
   );
 
-  app.get("/api/cts/:id/job", guard(async (c, id) => c.json(await ops.jobStatus(id)), { managed: true }));
+  app.get("/api/cts/:id/job", guard(async (c, id) => c.json(await ops.jobStatus(id)), { known: true }));
 
   app.get(
     "/api/cts/:id/log",
-    guard(async (c, id) => c.text(await ops.log(id), 200, { "Cache-Control": "no-store" }), { managed: true }),
+    guard(async (c, id) => c.text(await ops.log(id), 200, { "Cache-Control": "no-store" }), { known: true }),
   );
 
   app.post("/api/cts/:id/update", guard(async (c, id) => c.json(await ops.startUpdate(id), 202), { managed: true }));
-  app.post("/api/cts/:id/rollback", guard(async (c, id) => c.json(await ops.rollback(id), 202), { managed: true }));
+  app.post("/api/cts/:id/rollback", guard(async (c, id) => c.json(await ops.rollback(id), 202), { known: true }));
   app.post(
     "/api/cts/:id/finalize",
     guard(async (c, id) => {
       await ops.finalize(id);
       return c.json({ ok: true });
-    }, { managed: true }),
+    }, { known: true }),
+  );
+
+  app.get("/api/cts/:id/shrink", guard(async (c, id) => c.json(await ops.shrinkPlan(id))));
+  app.post(
+    "/api/cts/:id/shrink",
+    guard(async (c, id) => {
+      const body = (await c.req.json().catch(() => null)) as { gib?: unknown; confirmOutage?: unknown } | null;
+      if (!isGib(body?.gib)) return c.json({ error: 'send JSON: {"gib": 16}, in whole GiB' }, 400);
+      return c.json(await ops.startShrink(id, body.gib, body.confirmOutage === true), 202);
+    }),
   );
 
   app.post(

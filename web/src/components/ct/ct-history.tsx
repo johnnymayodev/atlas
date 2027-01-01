@@ -21,8 +21,8 @@ function useEvents(ct: CtView, powering: boolean) {
     list: null,
     error: null,
   });
-  const job = ct.managed?.job;
-  const changed = [job?.kind, job?.started, job?.status, job?.resolution, ct.managed?.restore?.name, powering].join();
+  const { job } = ct;
+  const changed = [job?.kind, job?.started, job?.status, job?.resolution, ct.restore?.name, powering].join();
   useEffect(() => {
     let stale = false;
     api.ct(ct.id).then(

@@ -83,7 +83,10 @@ const INVENTORY = [
   '{"type":"ct","ct":209,"recipe":"compose","state":"running","free_bytes":null,"restore":{"kind":"snapshot","name":"atlas_20261220190400","created":1797793440}}',
   '{"type":"container","ct":209,"name":"/wiki","image":"ghcr.io/example/wiki:v2","image_id":"sha256:b0b3","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":null}',
   '{"type":"ct","ct":208,"recipe":"script","state":"stopped","free_bytes":null,"restore":null}',
+  '{"type":"other","ct":204,"state":"running","restore":{"kind":"vzdump","name":"/var/lib/vz/dump/vzdump-lxc-204-2026_12_20-19_04_00.tar.zst","created":1797793440}}',
+  '{"type":"something-new","ct":204}',
 ].join("\n");
+const GiB = 1024 ** 3;
 
 describe("atlas-ctl over SSH", () => {
   test("inventory parses every CT and container", async () => {
@@ -111,6 +114,8 @@ describe("atlas-ctl over SSH", () => {
       repo_digests: ["gitea/gitea@sha256:87a67ee09d3ae0d1df5fda5dcda3e2a1f9236a45b0a59025d6e00e46adc43bef"],
     });
     expect(inv.containers[1]!.repo_digests).toBeNull();
+    // Not in cts.conf, but a shrink of it can be undone.
+    expect(inv.others.map((o) => [o.ct, o.state, o.restore?.kind])).toEqual([[204, "running", "vzdump"]]);
   });
 
   test("sends exactly one verb and the CT id", async () => {
@@ -138,12 +143,58 @@ describe("atlas-ctl over SSH", () => {
     expect(commands).toEqual(["update 207", "status 207", "log 207", "finalize 207", "rollback 207"]);
   });
 
-  test("a bad CT id is refused before connecting", async () => {
+  test("a bad CT id or size is refused before connecting", async () => {
     commands.length = 0;
     for (const id of [0, 99, 1.5, -1, Number.NaN]) {
       expect((await failure(ctl().status(id))).kind).toBe("usage");
     }
+    for (const gib of [0, -16, 16.5, 10_000, Number.NaN, "16; id" as unknown as number]) {
+      expect((await failure(ctl().shrink(207, gib))).kind).toBe("usage");
+    }
     expect(commands).toEqual([]);
+  });
+
+  test("a shrink sends the size too, and its plan is read as it is", async () => {
+    commands.length = 0;
+    replies = {
+      "shrink-plan 204": {
+        stdout:
+          '{"ct":204,"state":"running","size_bytes":34359738368,"used_bytes":11811160064,"min_gib":15,"max_gib":31,"storage":"local-lvm","archive_storage":"local","archive_free_bytes":64424509440,"archive_need_bytes":14173392076,"bind_mounts":["/mnt/files"],"blocked":null}\n',
+      },
+      "shrink-plan 205": {
+        stdout:
+          '{"ct":205,"state":"unknown","size_bytes":null,"used_bytes":null,"min_gib":null,"max_gib":null,"storage":null,"archive_storage":"local","archive_free_bytes":null,"archive_need_bytes":null,"bind_mounts":[],"blocked":"CT 205 is unknown"}\n',
+      },
+      "shrink 204 16": { stdout: '{"ct":204,"job":"shrink","unit":"atlas-shrink-204"}\n' },
+      "status 204": {
+        stdout: '{"ct":204,"job":{"kind":"shrink","status":"running","started":1797800000,"finished":null,"message":"","resolution":null},"restore":null}\n',
+      },
+    };
+    const c = ctl();
+    expect(await c.shrinkPlan(204)).toEqual({
+      size: 32 * GiB,
+      used: 11 * GiB,
+      minGib: 15,
+      maxGib: 31,
+      storage: "local-lvm",
+      archive: { storage: "local", free: 60 * GiB, need: 14173392076 },
+      bindMounts: ["/mnt/files"],
+      blocked: null,
+    });
+    expect(await c.shrinkPlan(205)).toMatchObject({ size: null, minGib: null, storage: null, bindMounts: [], blocked: "CT 205 is unknown" });
+    expect(await c.shrink(204, 16)).toEqual({ ct: 204, job: "shrink", unit: "atlas-shrink-204" });
+    expect((await c.status(204)).job).toMatchObject({ kind: "shrink", status: "running" });
+    expect(commands).toEqual(["shrink-plan 204", "shrink-plan 205", "shrink 204 16", "status 204"]);
+  });
+
+  test("an atlas-ctl from before shrinking says so, instead of its usage", async () => {
+    replies = {}; // everything gets the usage line
+    for (const call of [() => ctl().shrinkPlan(204), () => ctl().shrink(204, 16)]) {
+      const err = await failure(call());
+      expect(err.kind).toBe("outdated");
+      expect(err.message).toContain("too old to shrink disks");
+    }
+    expect((await failure(ctl().status(204))).kind).toBe("usage");
   });
 
   test.each([

@@ -38,7 +38,21 @@ async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose: () => void }) {
+/** Why the command is shown: for updates, or because atlas-ctl is too old to shrink disks. */
+export type SetupReason = "updates" | "shrink";
+
+const AGAIN: Record<SetupReason, { title: string; text: string }> = {
+  updates: {
+    title: "Set up Atlas updates",
+    text: "Run this command as root on your Proxmox host. It installs the helper that belongs to this version of Atlas, and prints the lines to add to /etc/atlas/cts.conf. Add them, then press Check now.",
+  },
+  shrink: {
+    title: "Update atlas-ctl",
+    text: "Run this command as root on your Proxmox host. It installs the atlas-ctl that belongs to this version of Atlas and leaves your /etc/atlas/cts.conf as it is. Then you can shrink disks.",
+  },
+};
+
+export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; reason: SetupReason; onClose: () => void }) {
   const [pairing, setPairing] = useState<PairingStart | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -46,7 +60,7 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
   const [savingManual, setSavingManual] = useState(false);
   const [connected, setConnected] = useState(false);
   const triggeredCheck = useRef(false);
-  // Already paired: the command is only run again, for Atlas's own updates.
+  // Already paired: the command is only run again, for a newer atlas-ctl.
   const [again] = useState(atlas.overview?.dockerUpdatesEnabled === true);
 
   useEffect(() => {
@@ -106,10 +120,10 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="max-w-lg">
-        <AlertDialogTitle>{again ? "Set up Atlas updates" : "Enable Docker updates"}</AlertDialogTitle>
+        <AlertDialogTitle>{again ? AGAIN[reason].title : "Enable Docker updates"}</AlertDialogTitle>
         <AlertDialogDescription>
           {again
-            ? "Run this command as root on your Proxmox host. It installs the helper that belongs to this version of Atlas, and prints the lines to add to /etc/atlas/cts.conf. Add them, then press Check now."
+            ? AGAIN[reason].text
             : "Run this command once as root on your Proxmox host. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
         </AlertDialogDescription>
 
@@ -174,7 +188,7 @@ export function DockerUpdatesDialog({ atlas, onClose }: { atlas: Atlas; onClose:
           <Button variant={connected ? "default" : "secondary"} onClick={onClose}>
             {connected ? "Done" : "Close"}
           </Button>
-          {again && (
+          {again && reason === "updates" && (
             <Button
               onClick={() => {
                 void atlas.check();

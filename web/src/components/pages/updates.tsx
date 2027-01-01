@@ -47,7 +47,7 @@ const List = ({ cts, overview, atlas, onAction }: PageProps & { cts: CtView[] })
             <StatusPill status={ctStatus(ct)} />
           </p>
           <p className="wrap-anywhere text-muted-foreground">{ctSummary(ct, overview.lastCheck).text}</p>
-          {isActive(ct.managed?.job) && (
+          {isActive(ct.job) && (
             <div className="mt-3 max-w-md">
               <CtJob ct={ct} error={atlas.jobErrors[ct.id]} />
             </div>

@@ -7,7 +7,7 @@ import { openDb } from "./db/client";
 import { events, managedCts } from "./db/schema";
 import { createOps, NotConfiguredError, type Services } from "./ops";
 import { checkPowerGuard, type ProxmoxClient, ProxmoxError, type TaskStatus, type VmSummary } from "./proxmox";
-import type { VmFilesystem } from "./api-types";
+import type { ShrinkPlan, VmFilesystem } from "./api-types";
 import type { CheckResult, RegistryClient } from "./registry";
 
 const PASSWORD = "correct horse battery";
@@ -21,16 +21,28 @@ const IP = { requestIP: () => ({ address: "192.0.2.50" }) };
 const GITEA_OLD = "sha256:87a67ee09d3ae0d1df5fda5dcda3e2a1f9236a45b0a59025d6e00e46adc43bef";
 const GITEA_NEW = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
-const inventoryLines = (giteaId: string, restore207: string | null = null) =>
+const inventoryLines = (giteaId: string, restore207: string | null = null, other: string[] = []) =>
   [
     `{"type":"ct","ct":207,"recipe":"compose","state":"running","free_bytes":2147483648,"min_free_gib":2,"restore_method":"snapshot","quiesce":false,"restore":${restore207 ?? "null"}}`,
     `{"type":"container","ct":207,"name":"/gitea","image":"gitea/gitea:1","image_id":"${giteaId}","state":"running","health":"healthy","compose_project":"root","compose_service":"gitea","repo_digests":["gitea/gitea@${giteaId}"]}`,
     '{"type":"ct","ct":201,"recipe":"script","state":"running","free_bytes":4294967296,"restore":null}',
     '{"type":"container","ct":201,"name":"/grafana","image":"grafana/grafana:latest","image_id":"sha256:55c7","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":["grafana/grafana@sha256:55c7"]}',
     '{"type":"container","ct":201,"name":"/valkey","image":"valkey/valkey:9@sha256:4186","image_id":"sha256:4186","state":"running","health":null,"compose_project":"","compose_service":"","repo_digests":null}',
+    ...other,
   ].join("\n");
 
 const power = { selfCt: 211, criticalCts: [201] };
+
+const PLAN: ShrinkPlan = {
+  size: 32 * 1024 ** 3,
+  used: 11 * 1024 ** 3,
+  minGib: 15,
+  maxGib: 31,
+  storage: "local-lvm",
+  archive: { storage: "local", free: 60 * 1024 ** 3, need: 13 * 1024 ** 3 },
+  bindMounts: ["/mnt/files"],
+  blocked: null,
+};
 
 function fakes() {
   const calls: string[] = [];
@@ -38,6 +50,9 @@ function fakes() {
     giteaId: GITEA_OLD,
     restore207: null as string | null,
     status207: { ct: 207, job: null, restore: null } as CtStatus,
+    /** CT 204 isn't in cts.conf. */
+    status204: { ct: 204, job: null, restore: null } as CtStatus,
+    other: [] as string[],
     refuse: null as AtlasCtlError | null,
     remote: { "gitea/gitea:1": GITEA_NEW, "grafana/grafana:latest": "sha256:55c7" } as Record<string, string>,
     proxmoxDown: false,
@@ -51,12 +66,21 @@ function fakes() {
   const atlasCtl: AtlasCtl = {
     inventory: async () => {
       calls.push("inventory");
-      return parseInventory(inventoryLines(state.giteaId, state.restore207));
+      return parseInventory(inventoryLines(state.giteaId, state.restore207, state.other));
     },
     update: async (id) => {
       calls.push(`update ${id}`);
       if (state.refuse) throw state.refuse;
       return { ct: id, job: "update", unit: `atlas-update-${id}` };
+    },
+    shrinkPlan: async (id) => {
+      calls.push(`shrink-plan ${id}`);
+      return PLAN;
+    },
+    shrink: async (id, gib) => {
+      calls.push(`shrink ${id} ${gib}`);
+      if (state.refuse) throw state.refuse;
+      return { ct: id, job: "shrink", unit: `atlas-shrink-${id}` };
     },
     rollback: async (id) => {
       calls.push(`rollback ${id}`);
@@ -64,7 +88,7 @@ function fakes() {
     },
     status: async (id) => {
       calls.push(`status ${id}`);
-      return id === 207 ? state.status207 : { ct: id, job: null, restore: null };
+      return id === 207 ? state.status207 : id === 204 ? state.status204 : { ct: id, job: null, restore: null };
     },
     log: async (id) => {
       calls.push(`log ${id}`);
@@ -227,8 +251,6 @@ describe("overview and Check now", () => {
       minFreeGib: 2,
       restoreMethod: "snapshot",
       quiesce: false,
-      restore: null,
-      job: null,
       updates: 1,
       images: [
         {
@@ -243,6 +265,7 @@ describe("overview and Check now", () => {
         },
       ],
     });
+    expect([gitea.job, gitea.restore]).toEqual([null, null]);
     const cf = o.cts.find((c: Json) => c.id === 201).managed;
     expect(cf.images.map((i: Json) => [i.container, i.status])).toEqual([
       ["grafana", "up-to-date"],
@@ -266,7 +289,7 @@ describe("overview and Check now", () => {
       restore,
     };
     const o = (await (await post("/api/check")).json()) as Json;
-    expect(o.cts.find((c: Json) => c.id === 207).managed.job.status).toBe("failed");
+    expect(o.cts.find((c: Json) => c.id === 207).job.status).toBe("failed");
     expect(calls).not.toContain("status 201"); // no restore point, no extra call
   });
 
@@ -430,8 +453,8 @@ describe("update flow", () => {
     await get("/api/cts/207/job"); // polled again: the result is logged once
 
     const detail = (await (await get("/api/cts/207")).json()) as Json;
-    expect(detail.ct.managed.job.status).toBe("healthy");
-    expect(detail.ct.managed.restore).toEqual(restore);
+    expect(detail.ct.job.status).toBe("healthy");
+    expect(detail.ct.restore).toEqual(restore);
     const msgs = detail.events.map((e: Json) => e.message);
     expect(msgs.filter((m: string) => m.startsWith("Update healthy"))).toHaveLength(1);
     expect(msgs).toContain("Update started.");
@@ -451,7 +474,7 @@ describe("update flow", () => {
     expect(keep.status).toBe(200);
     expect(calls).toContain("finalize 207");
     const after = (await (await get("/api/cts/207")).json()) as Json;
-    expect(after.ct.managed.restore).toBeNull();
+    expect(after.ct.restore).toBeNull();
     expect(after.events[0].message).toBe("Kept the update; restore point deleted.");
   });
 
@@ -503,6 +526,161 @@ describe("update flow", () => {
     const { post } = await setup();
     const res = await post(path);
     expect([400, 404]).toContain(res.status);
+  });
+});
+
+describe("shrink", () => {
+  const job = { kind: "shrink" as const, started: 1797800000, finished: null, message: "", resolution: null };
+  const restore = { kind: "vzdump" as const, name: "/var/lib/vz/dump/vzdump-lxc-204-2026_12_21-10_00_00.tar.zst", created: 1797800001 };
+  const inInventory = JSON.stringify({ type: "other", ct: 204, state: "running", restore });
+  const ct204 = async (get: (path: string) => Response | Promise<Response>) =>
+    ((await (await get("/api/overview")).json()) as Json).cts.find((c: Json) => c.id === 204) as Json;
+
+  test("the plan is atlas-ctl's, also for a CT that isn't in cts.conf", async () => {
+    const { get, calls } = await setup();
+    const res = await get("/api/cts/204/shrink");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(PLAN);
+    expect(calls).toEqual(["shrink-plan 204"]);
+  });
+
+  test("shrink → poll → done → keep, for a CT that isn't in cts.conf", async () => {
+    const { get, post, state, calls } = await setup();
+    await post("/api/check");
+    expect((await get("/api/cts/204/job")).status).toBe(404); // nothing to show yet
+
+    state.status204 = { ct: 204, job: { ...job, status: "running" }, restore: null };
+    const started = await post("/api/cts/204/shrink", { gib: 16 });
+    expect(started.status).toBe(202);
+    expect(await started.json()).toEqual({ ct: 204, job: "shrink", unit: "atlas-shrink-204" });
+    expect(calls).toContain("shrink 204 16");
+    expect(await ct204(get)).toMatchObject({ managed: null, job: { kind: "shrink", status: "running" }, restore: null });
+
+    // A Check now meanwhile doesn't lose the job.
+    await post("/api/check");
+    expect((await ct204(get)).job.status).toBe("running");
+
+    state.status204 = {
+      ct: 204,
+      job: { ...job, status: "healthy", finished: 1797800300, message: "32 GiB to 16 GiB; keep or roll back" },
+      restore,
+    };
+    const inventories = calls.filter((c) => c === "inventory").length;
+    expect((await get("/api/cts/204/job")).status).toBe(200);
+    expect(await (await get("/api/cts/204/log")).text()).toBe("== preflight\nok\n");
+    expect(await ct204(get)).toMatchObject({ managed: null, job: { status: "healthy" }, restore });
+    // It has no images to check again.
+    expect(calls.filter((c) => c === "inventory")).toHaveLength(inventories);
+
+    state.status204 = { ct: 204, job: { ...state.status204.job!, resolution: "kept" }, restore: null };
+    expect((await post("/api/cts/204/finalize")).status).toBe(200);
+    expect((await ct204(get)).restore).toBeNull();
+    const ev = (await (await get("/api/events?ct=204")).json()) as Json;
+    expect(ev.events.filter((e: Json) => e.ct === 204).map((e: Json) => e.message)).toEqual([
+      "Kept the smaller disk; restore point deleted.",
+      "Shrank the disk: 32 GiB to 16 GiB. Restore point waiting: keep or roll back.",
+      "Shrink to 16 GiB started.",
+    ]);
+    // Shrinking doesn't make it a CT that Atlas updates.
+    expect((await post("/api/cts/204/update")).status).toBe(404);
+  });
+
+  test("Check now finds a restore point that only atlas-ctl knows of, and it can be rolled back", async () => {
+    const { get, post, state, calls } = await setup();
+    expect((await post("/api/cts/204/rollback")).status).toBe(404);
+    state.other = [inInventory];
+    state.status204 = { ct: 204, job: { ...job, status: "failed", finished: 2, message: "CT 204 didn't start; restore point kept" }, restore };
+    await post("/api/check");
+    expect(await ct204(get)).toMatchObject({ managed: null, job: { status: "failed" }, restore });
+    expect((await post("/api/cts/204/rollback")).status).toBe(202);
+    expect(calls).toContain("rollback 204");
+
+    // Gone from the host: it's no longer offered, but how the job ended stays.
+    state.other = [];
+    await post("/api/check");
+    expect(await ct204(get)).toMatchObject({ job: { status: "failed" }, restore: null });
+  });
+
+  test("a CT that only its backup is left of still shows", async () => {
+    const { get, post, state, services } = await setup();
+    state.other = [inInventory.replaceAll("204", "205")]; // Proxmox doesn't list CT 205
+    services.atlasCtl.status = async (id) => ({ ct: id, job: { ...job, status: "rollback-failed", finished: 2 }, restore });
+    await post("/api/check");
+    const o = (await (await get("/api/overview")).json()) as Json;
+    expect(o.cts.find((c: Json) => c.id === 205)).toMatchObject({ status: null, managed: null, restore: { kind: "vzdump" } });
+  });
+
+  test("a managed CT stays managed, and its free disk is read again afterwards", async () => {
+    const { get, post, state, calls } = await setup();
+    await post("/api/check");
+    state.status207 = { ct: 207, job: { ...job, status: "healthy", finished: 2 }, restore };
+    await post("/api/cts/207/shrink", { gib: 8 });
+    for (let i = 0; i < 100 && calls.filter((c) => c === "inventory").length < 2; i++) await Bun.sleep(1);
+    expect(calls.filter((c) => c === "inventory")).toHaveLength(2);
+    const detail = (await (await get("/api/cts/207")).json()) as Json;
+    expect(detail.ct).toMatchObject({ managed: { recipe: "compose" }, job: { kind: "shrink" } });
+  });
+
+  test("Atlas's own CT is refused without asking the host", async () => {
+    const { get, post, calls } = await setup();
+    for (const res of [await get("/api/cts/211/shrink"), await post("/api/cts/211/shrink", { gib: 8, confirmOutage: true })]) {
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "Atlas runs in CT 211 and can't shrink its own disk.", code: "self" });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("a critical CT needs the second confirm, but not to look at the plan", async () => {
+    const { get, post, calls } = await setup();
+    expect((await get("/api/cts/201/shrink")).status).toBe(200);
+    const first = await post("/api/cts/201/shrink", { gib: 16 });
+    expect(first.status).toBe(409);
+    expect(((await first.json()) as Json).code).toBe("confirm-required");
+    expect((await post("/api/cts/201/shrink", { gib: 16, confirmOutage: "yes" })).status).toBe(409);
+    expect(calls).toEqual(["shrink-plan 201"]);
+    expect((await post("/api/cts/201/shrink", { gib: 16, confirmOutage: true })).status).toBe(202);
+  });
+
+  test("only a whole number of GiB is a size", async () => {
+    const { post, calls } = await setup();
+    const sizes = ["16", "16; id", 0, -4, 7.5, 10_000, null, [16]];
+    for (const body of [undefined, {}, [], ...sizes.map((gib) => ({ gib }))]) {
+      expect((await post("/api/cts/204/shrink", body)).status).toBe(400);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("a refusal is a 409 and leaves no trace of a job", async () => {
+    const { get, post, state } = await setup();
+    for (const kind of ["refused", "outdated"] as const) {
+      state.refuse = new AtlasCtlError("the new size has to be from 15 to 31 GiB", kind);
+      const res = await post("/api/cts/204/shrink", { gib: 5 });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "the new size has to be from 15 to 31 GiB", kind });
+    }
+    expect((await ct204(get)).job).toBeNull();
+    expect(((await (await get("/api/events?ct=204")).json()) as Json).events).toEqual([]);
+  });
+
+  test.each([
+    ["error", "the backup is damaged; the disk wasn't changed", "Shrink stopped: the backup is damaged; the disk wasn't changed"],
+    ["failed", "CT 204 didn't start; restore point kept", "Shrink failed: CT 204 didn't start; restore point kept"],
+    ["rolled-back", "pct restore failed", "Shrink failed and the old disk was restored: pct restore failed"],
+    ["rollback-failed", "pct restore failed", "Shrink failed and the old disk couldn't be restored: pct restore failed"],
+  ])("the event of one that ended as %s", async (status, message, text) => {
+    const { get, post, state } = await setup();
+    state.status204 = { ct: 204, job: { ...job, status, finished: 2, message }, restore: null };
+    await post("/api/cts/204/shrink", { gib: 16 });
+    const ev = (await (await get("/api/events?ct=204")).json()) as Json;
+    expect(ev.events[0].message).toBe(text);
+  });
+
+  test("without a session nothing is read or started", async () => {
+    const { app, calls } = await setup();
+    expect((await app.request("/api/cts/204/shrink", {}, IP)).status).toBe(401);
+    const res = await app.request("/api/cts/204/shrink", { method: "POST", headers: { Origin: ORIGIN }, body: '{"gib":16}' }, IP);
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
   });
 });
 

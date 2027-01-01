@@ -1,27 +1,102 @@
 #!/bin/bash
 # Test stub for pct. Scenario files live in $STUB_DIR/ct<id>/.
+# restore acts like the real one on the config: it deletes the old one first, and
+# what isn't in the archive or the arguments is lost. An archive of the vzdump
+# stub is the config at that time.
+# Flags: fail_<sub>, restore_late_fails (how many restores fail after they
+# deleted the old disk), restore_drops (a config key the restore loses).
 set -u
 printf 'pct %s\n' "$*" >>"$STUB_DIR/calls.log"
 sub=$1
 id=${2:-}
 d="$STUB_DIR/ct$id"
+
+missing() {
+  echo "Configuration file 'nodes/pve/lxc/$id.conf' does not exist" >&2
+  exit 2
+}
+
+config() {
+  if [[ -f $d/config ]]; then cat "$d/config"; else
+    printf 'arch: amd64\nrootfs: local-lvm:vm-%s-disk-0,size=8G\n' "$id"
+  fi
+}
+
+set_config() {
+  sort >"$d/config.tmp"
+  mv "$d/config.tmp" "$d/config"
+}
+
+restore() { # <id> <archive> [options]
+  local archive=$2 rootfs="" storage="" unpriv="" force="" given="" old late
+  shift 2
+  while (($#)); do
+    case $1 in
+      --rootfs) rootfs=$2 ;;
+      --storage) storage=$2 ;;
+      --unprivileged) unpriv=$2 ;;
+      --force) force=$2 ;;
+      --*) given="$given${1#--}: $2"$'\n' ;;
+    esac
+    shift 2
+  done
+  [[ $force == 1 ]] || { echo "CT $id already exists" >&2; exit 255; }
+  [[ $(cat "$d/status" 2>/dev/null) == running ]] && { echo "can't overwrite running container" >&2; exit 255; }
+  if [[ ! -e $d/gone ]] && config | grep -q '^lock: '; then echo "CT is locked" >&2; exit 255; fi
+  old=$(cat "$archive")
+  late=$(cat "$STUB_DIR/restore_late_fails" 2>/dev/null || echo 0)
+  if ((late > 0)); then
+    echo $((late - 1)) >"$STUB_DIR/restore_late_fails"
+    rm -f "$d/config"
+    : >"$d/gone"
+    echo "tar: Cannot write: No space left on device" >&2
+    exit 255
+  fi
+  rm -f "$d/gone"
+  {
+    printf '%s\n' "$old" | grep -Ev '^(rootfs|unprivileged|unused[0-9]+|mp[0-9]+): '
+    printf '%s' "$given" | while IFS= read -r line; do
+      printf '%s\n' "$old" | grep -Fxq -- "$line" || printf '%s\n' "$line"
+    done
+    [[ $unpriv == 1 ]] && echo "unprivileged: 1"
+    if [[ -n $rootfs ]]; then
+      local spec=${rootfs%%,*} opts=""
+      [[ $rootfs == *,* ]] && opts=",${rootfs#*,}"
+      echo "rootfs: ${spec%%:*}:vm-$id-disk-1$opts,size=${spec#*:}G"
+    else
+      printf '%s\n' "$old" | grep -E '^mp[0-9]+: '
+      printf '%s\n' "$old" | sed -n "s/^rootfs: [^:]*:/rootfs: $storage:/p"
+    fi
+  } | grep -v "^$(cat "$STUB_DIR/restore_drops" 2>/dev/null || echo -): " | set_config
+  echo stopped >"$d/status"
+}
+
 case $sub in
   status)
+    [[ -e $d/gone ]] && missing
     printf 'status: %s\n' "$(cat "$d/status" 2>/dev/null || echo running)"
     ;;
   list)
     [[ -e $STUB_DIR/fail_list ]] && { echo "stub: pct list failed" >&2; exit 1; }
     printf '%-10s %-10s %-12s %-20s\n' VMID Status Lock Name
     for d in "$STUB_DIR"/ct*/; do
+      [[ -e $d/gone ]] && continue
       id=${d%/}
       id=${id##*/ct}
       printf '%-10s %-10s %-12s %-20s\n' "$id" "$(cat "$d/status" 2>/dev/null || echo running)" "" "name-$id"
     done
     ;;
   config)
-    if [[ -f $d/config ]]; then cat "$d/config"; else
-      printf 'arch: amd64\nrootfs: local-lvm:vm-%s-disk-0,size=8G\n' "$id"
-    fi
+    [[ -e $d/gone ]] && missing
+    if [[ ${3:-} == --current && -f $d/config_current ]]; then cat "$d/config_current"; else config; fi
+    ;;
+  listsnapshot)
+    if [[ -f $d/snapshots ]]; then cat "$d/snapshots"; fi
+    echo '`-> current                                             You are here!'
+    ;;
+  df)
+    echo "MP     Volume                  Size Used Avail Use% Path"
+    echo "rootfs local-lvm:vm-$id-disk-0 31.2G $(cat "$d/pct_df_used" 2>/dev/null || echo 4.0G) 20.0G 12.8 /"
     ;;
   exec)
     shift 2
@@ -38,10 +113,30 @@ case $sub in
     fi
     exec "$@"
     ;;
-  snapshot | delsnapshot | rollback | stop | start | restore)
+  snapshot | delsnapshot | rollback | stop | start | restore | shutdown | set | unlock)
+    printf '%s pct %s\n' "$(umask)" "$sub" >>"$STUB_DIR/umask.log"
     [[ -e $STUB_DIR/fail_$sub ]] && { echo "stub: pct $sub failed" >&2; exit 1; }
-    if [[ $sub == stop ]]; then echo stopped >"$d/status"; fi
-    if [[ $sub == start ]]; then echo running >"$d/status"; fi
+    [[ -e $d/gone && $sub != restore ]] && missing
+    mkdir -p "$d"
+    case $sub in
+      stop | shutdown) echo stopped >"$d/status" ;;
+      start) echo running >"$d/status" ;;
+      unlock) config | grep -v '^lock: ' | set_config ;;
+      set)
+        shift 2
+        {
+          config
+          while (($#)); do
+            printf '%s: %s\n' "${1#--}" "$2"
+            shift 2
+          done
+        } | set_config
+        ;;
+      restore)
+        shift
+        restore "$@"
+        ;;
+    esac
     exit 0
     ;;
   *)

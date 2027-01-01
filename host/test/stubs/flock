@@ -1,4 +1,9 @@
 #!/bin/bash
-# Test stub for flock: "held" when $STUB_DIR/lock_held exists.
+# Test stub for flock: a CT's lock is "held" when $STUB_DIR/lock_held exists, and
+# vzdump's (flock -n <file> true) when $STUB_DIR/vzdump_held does.
+if [[ $2 == */vzdump.lock ]]; then
+  [[ -e $STUB_DIR/vzdump_held ]] && exit 1
+  exit 0
+fi
 [[ -e $STUB_DIR/lock_held ]] && exit 1
 exit 0
