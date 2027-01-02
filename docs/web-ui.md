@@ -240,11 +240,14 @@ panel, under System packages. For a VM it's in the Virtual machines box on the H
 page, because VMs have no panel. It's there for every container and VM that runs,
 also for those that aren't in `cts.conf`, and not while a job runs, while there's an
 open restore point, or while the host isn't paired. Quick search and the row menu
-don't offer it. Atlas can't know beforehand whether a guest has apt: the host
-checks, and the dialog shows the reason when it refuses.
+don't offer it. Atlas can't know beforehand whether a guest has apt and sudo. The
+host checks that when the dialog opens, which takes a few seconds, and the dialog
+shows the reason when apt can't run there.
 
 The dialog has three choices: both, only update the package lists, or only upgrade the
-packages. Under it are a box for sudo and the command it amounts to. It also says
+packages. Under it is the command that amounts to. A box for sudo is only there when
+sudo is installed in the guest and doesn't ask for a password. It starts ticked for a
+VM and unticked for a container. The dialog also says
 that there's no restore point, that services may restart, and that changed
 configuration files stay as they are. For a container in `ATLAS_CRITICAL_CTS`, an
 upgrade needs a ticked box; only getting the package lists doesn't. The server
@@ -365,8 +368,8 @@ fails when text on any surface drops below 4.5:1.
 - CT 202 has a bind mount, CT 205 isn't in `cts.conf` and is stopped, and CT 208
   doesn't start after a shrink. All three have room to shrink.
 - Packages can be updated in everything that runs. The upgrade fails in CT 204, CT
-  203 has no sudo, CT 208 can't download all its package lists, VM 303 needs a
-  reboot afterwards, and VM 302 is refused.
+  208 can't download all its package lists, VM 303 needs a reboot afterwards, and
+  VM 302 is refused. Only CT 203 and VM 301 have sudo.
 - `ATLAS_STUB=old-ctl` has an `atlas-ctl` that's too old to shrink disks or update
   packages.
 - CT 211 is Atlas. Its update stops the stub server for a few seconds and starts

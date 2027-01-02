@@ -222,6 +222,9 @@ describe("command validation", () => {
     "shrink-plan",
     "shrink-plan 207 16",
     "job shrink 207 16",
+    "apt-plan",
+    "apt-plan 207 sudo",
+    "apt-plan 207 full",
     "apt",
     "apt 207",
     "apt full",
@@ -1111,6 +1114,31 @@ describe("apt", () => {
       // Without the option, sudo isn't used.
       expect(ssh(`apt ${g.id} update`).code).toBe(0);
       expect((await aptCalls()).slice(c.length)).toEqual([`${g.dir} ${UPDATE}`]);
+    });
+
+    test.each([
+      ["sudo works", {}, true],
+      ["it has no sudo", { without: "sudo" }, false],
+      ["sudo asks for a password", { no_sudo: "" }, false],
+    ])("the plan says whether sudo can be used: %s", async (_what, files, sudo) => {
+      await guest(g, { pending: "2", ...files });
+      const r = ssh(`apt-plan ${g.id}`);
+      expect([r.code, r.stderr]).toEqual([0, ""]);
+      expect(JSON.parse(r.stdout)).toEqual({ ct: g.id, sudo });
+      // It only looks.
+      expect((await aptCalls()).filter((l) => l.includes("apt-get"))).toEqual([]);
+      expect((await status(g.id)).job).toBeNull();
+    });
+
+    test.each([
+      ["it isn't running", { status: "stopped" }, `${g.name} is stopped, not running`],
+      ["it has no apt", { without: "apt-get" }, `${g.name} has no apt`],
+      ["another job runs", { "../lock_held": "" }, `a job is already running for ${g.id}`],
+    ])("the plan is refused like apt when %s", async (_what, files, message) => {
+      await guest(g, files);
+      const r = ssh(`apt-plan ${g.id}`);
+      expect([r.code, r.stdout]).toEqual([1, ""]);
+      expect(r.stderr).toContain(message);
     });
 
     test("a failing apt update stops before the upgrade", async () => {

@@ -4,6 +4,7 @@
 import { and, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import type {
   AptMode,
+  AptPlan,
   AtlasCtlView,
   CtDetail,
   CtStatus,
@@ -816,6 +817,9 @@ export function createOps(db: Db, services: Services, opts: {
     return started;
   }
 
+  /** Whether apt there can go through sudo, or why it can't run at all. */
+  const aptPlan = async (id: number): Promise<AptPlan> => need(services.atlasCtl).aptPlan(id);
+
   /** Run apt in any CT or VM that runs, also in Atlas's own CT: the job runs on the host. */
   async function startApt(id: number, mode: AptMode, sudo: boolean) {
     const started = await need(services.atlasCtl).apt(id, mode, sudo);
@@ -902,6 +906,7 @@ export function createOps(db: Db, services: Services, opts: {
     log: (ct: number) => need(services.atlasCtl).log(ct),
     startUpdate,
     shrinkPlan,
+    aptPlan,
     startShrink,
     startApt,
     rollback,

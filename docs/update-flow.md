@@ -19,6 +19,7 @@ system packages with apt needs none either, and works for VMs too.
 | `update <id>` | Runs preflight, then starts a detached update job | `{"ct":207,"job":"update","unit":"atlas-update-207"}` |
 | `shrink-plan <id>` | How small the root disk can get, or why it can't. Changes nothing | See below |
 | `shrink <id> <gib>` | Runs the same checks, then starts a detached job that moves the CT onto a root disk of `<gib>` GiB | `{"ct":207,"job":"shrink","unit":"atlas-shrink-207"}` |
+| `apt-plan <id>` | Runs the checks of `apt`, and says whether sudo is installed in the CT or VM and works without a password. Changes nothing | `{"ct":207,"sudo":false}` |
 | `apt <id> <update\|upgrade\|full> [sudo]` | Checks that apt can run there, then starts a detached job that runs it in the CT or VM | `{"ct":207,"job":"apt","unit":"atlas-apt-207"}` |
 | `status <id>` | Last job and open restore point | `{"ct":207,"job":{…}\|null,"restore":{…}\|null}` |
 | `log <id>` | The last job's log, secrets redacted | Plain text |
@@ -245,12 +246,13 @@ upgrade itself failed.
 | `upgrade` | `apt upgrade -y`, with the package lists that are there |
 
 With `sudo`, every command in the CT or VM runs through `sudo -n`. atlas-ctl is
-root there anyway, so it's only needed where a sudo rule or log matters.
+root there anyway, so it's only needed where a sudo rule or log matters. Atlas asks
+`apt-plan` first, and only offers sudo where it works.
 
 **There's no restore point.** An upgrade can't be rolled back with Atlas. Take a
 snapshot in Proxmox first if you want one.
 
-1. **Checks**, run before the job starts and again inside it. Any of these stops it:
+1. **Checks**, run by `apt-plan`, by `apt` before the job starts, and again inside it. Any of these stops it:
    - There's no such CT or VM on this host, or it isn't running.
    - It has an open restore point. A rollback would undo the upgrade as well.
    - It has no `apt-get`.

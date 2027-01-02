@@ -12,6 +12,12 @@ export type JobKind = "update" | "rollback" | "shrink" | "apt";
 export const APT_MODES = ["update", "upgrade", "full"] as const;
 export type AptMode = (typeof APT_MODES)[number];
 
+/** What atlas-ctl found out about a CT or VM before apt runs in it. */
+export type AptPlan = {
+  /** sudo is installed there and works without a password. */
+  sudo: boolean;
+};
+
 export type Job = {
   kind: JobKind;
   /** See the job statuses in docs/update-flow.md. */

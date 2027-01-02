@@ -143,6 +143,7 @@ export function installRoutes(app: Hono, ops: Ops) {
   );
 
   // A CT or a VM. Its job and log are under /api/cts/:id, for a VM too.
+  app.get("/api/guests/:id/apt", guard(async (c, id) => c.json(await ops.aptPlan(id))));
   app.post(
     "/api/guests/:id/apt",
     guard(async (c, id) => {

@@ -95,6 +95,11 @@ function fakes() {
       if (state.refuse) throw state.refuse;
       return { ct: id, job: "shrink", unit: `atlas-shrink-${id}` };
     },
+    aptPlan: async (id) => {
+      calls.push(`apt-plan ${id}`);
+      if (state.refuse) throw state.refuse;
+      return { sudo: id === 301 };
+    },
     apt: async (id, mode, sudo) => {
       calls.push(`apt ${id} ${mode}${sudo ? " sudo" : ""}`);
       if (state.refuse) throw state.refuse;
@@ -915,6 +920,23 @@ describe("apt", () => {
       "Packages: 12 packages upgraded; VM 301 needs a reboot.",
       "Package update and upgrade started.",
     ]);
+  });
+
+  test("the plan is atlas-ctl's, and so is its refusal", async () => {
+    const { get, state, calls } = await setup();
+    const res = await get("/api/guests/301/apt");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ sudo: true });
+    expect(await (await get("/api/guests/204/apt")).json()).toEqual({ sudo: false });
+    expect(calls).toEqual(["apt-plan 301", "apt-plan 204"]);
+
+    expect((await get("/api/guests/0204/apt")).status).toBe(400);
+    expect(calls).toHaveLength(2);
+
+    state.refuse = new AtlasCtlError("CT 204 has no apt", "refused");
+    const refused = await get("/api/guests/204/apt");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "CT 204 has no apt", kind: "refused" });
   });
 
   test("only update, only upgrade, and sudo", async () => {

@@ -3,9 +3,9 @@
 // ID, for a shrink a size and for apt a mode; atlas-ctl validates them again. See docs/update-flow.md.
 import { createHash } from "node:crypto";
 import { Client, type ConnectConfig } from "ssh2";
-import { APT_MODES, type AptMode, type CtStatus, type Job, type JobKind, type JobStarted, type RestorePoint, type ShrinkPlan } from "./api-types";
+import { APT_MODES, type AptMode, type AptPlan, type CtStatus, type Job, type JobKind, type JobStarted, type RestorePoint, type ShrinkPlan } from "./api-types";
 
-export const VERBS = ["inventory", "version", "update", "shrink-plan", "shrink", "apt", "status", "log", "rollback", "finalize"] as const;
+export const VERBS = ["inventory", "version", "update", "shrink-plan", "shrink", "apt-plan", "apt", "status", "log", "rollback", "finalize"] as const;
 export type Verb = (typeof VERBS)[number];
 
 export type CtLine = {
@@ -279,7 +279,7 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
     if (code === 0) return stdout;
     const reason = stderr.trim().replace(/^atlas-ctl:\s*/, "") || `exit ${code}`;
     // Updating Atlas doesn't update atlas-ctl. The arguments are fine, so it's the verb it doesn't know.
-    const cant = verb === "apt" ? "update packages" : verb.startsWith("shrink") ? "shrink disks" : null;
+    const cant = verb.startsWith("apt") ? "update packages" : verb.startsWith("shrink") ? "shrink disks" : null;
     if (code === 2 && reason.startsWith("usage:") && cant) {
       throw new AtlasCtlError(`The atlas-ctl on the Proxmox host is too old to ${cant}. Run Atlas's setup command there again to update it.`, "outdated");
     }
@@ -319,6 +319,12 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
     async shrink(id: number, gib: number) {
       if (!isGib(gib)) throw new AtlasCtlError(`bad size ${gib}`, "usage");
       return started("shrink", id, [gib]);
+    },
+    /** Whether apt in a CT or a VM can go through sudo. Refused when apt can't run there. Changes nothing. */
+    async aptPlan(id: number): Promise<AptPlan> {
+      const v = parseJson((await call("apt-plan", id)).trim(), "apt-plan");
+      if (!isObj(v)) throw new AtlasCtlError("atlas-ctl apt-plan sent no object", "transport");
+      return { sudo: v.sudo === true };
     },
     /** Run apt in a CT or a VM. atlas-ctl always does it as root; `sudo` puts sudo before it. */
     async apt(id: number, mode: AptMode, sudo: boolean) {

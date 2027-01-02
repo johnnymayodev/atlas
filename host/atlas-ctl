@@ -9,6 +9,8 @@
 #   shrink-plan <id>   JSON: how small the CT's root disk can get, or why it can't
 #   shrink <id> <gib>  the same checks, then start a detached job that moves the
 #                      CT onto a root disk of <gib> GiB
+#   apt-plan <id>      JSON: whether apt can go through sudo there. Refused when
+#                      apt can't run there at all
 #   apt <id> <update|upgrade|full> [sudo]
 #                      start a detached job that runs apt in a CT or a VM: get
 #                      the package lists, upgrade the packages, or both
@@ -21,7 +23,7 @@
 #
 # update only takes a CT with a [section] in /etc/atlas/cts.conf. shrink takes
 # any CT on this host without auto_rollback = yes, which is the mark of Atlas's
-# own CT. apt takes any CT or VM on this host that runs. rollback and finalize
+# own CT. apt-plan and apt take any CT or VM on this host that runs. rollback and finalize
 # take any CT that atlas-ctl itself has an open restore point of. Nothing else is
 # accepted.
 # See docs/update-flow.md and docs/security.md in the Atlas repo.
@@ -34,7 +36,7 @@ set -f
 export LC_ALL=C
 umask 077
 
-readonly PUBLIC_VERBS='inventory|version|update|shrink-plan|status|log|rollback|finalize'
+readonly PUBLIC_VERBS='inventory|version|update|shrink-plan|apt-plan|status|log|rollback|finalize'
 readonly GIB_RE='[1-9][0-9]{0,3}'
 readonly APT_RE='(update|upgrade|full)'
 readonly SSH_CMD_RE="^((${PUBLIC_VERBS})( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} ${GIB_RE}|apt [1-9][0-9]{0,8} ${APT_RE}( sudo)?)$"
@@ -150,7 +152,7 @@ die() {
 }
 
 usage() {
-  die 2 "usage: inventory | version | update <id> | shrink-plan <id> | shrink <id> <gib> | apt <id> <update|upgrade|full> [sudo] | status <id> | log <id> | rollback <id> | finalize <id>"
+  die 2 "usage: inventory | version | update <id> | shrink-plan <id> | shrink <id> <gib> | apt-plan <id> | apt <id> <update|upgrade|full> [sudo] | status <id> | log <id> | rollback <id> | finalize <id>"
 }
 
 say() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -1408,6 +1410,13 @@ guest_apt() {
   done
 }
 
+# Whether sudo is installed there and doesn't ask for a password. From then on
+# every command in it goes through sudo.
+sudo_works() {
+  G_SUDO=(sudo -n)
+  guest_ask "$1" 'exit 0' >/dev/null
+}
+
 # Whether apt can run there. Changes nothing. The reason is in APT_NOTE.
 apt_check() {
   local id=$1 sudo=$2 state
@@ -1437,8 +1446,7 @@ apt_check() {
     return 1
   fi
   if [[ $sudo == sudo ]]; then
-    G_SUDO=(sudo -n)
-    if ! guest_ask "$id" 'exit 0' >/dev/null; then
+    if ! sudo_works "$id"; then
       APT_NOTE="sudo isn't installed in $G_NAME, or it asks for a password"
       return 1
     fi
@@ -1723,6 +1731,14 @@ cmd_shrink() {
   start_job shrink "$id" "$gib"
 }
 
+cmd_apt_plan() {
+  local id=$1 sudo=false
+  lock_free "$id" || die 1 "a job is already running for $id"
+  apt_check "$id" "" || die 1 "$APT_NOTE"
+  if sudo_works "$id"; then sudo=true; fi
+  printf '{"ct":%s,"sudo":%s}\n' "$id" "$sudo"
+}
+
 cmd_apt() {
   local id=$1 mode=$2 sudo=${3:-}
   lock_free "$id" || die 1 "a job is already running for $id"
@@ -1812,7 +1828,7 @@ main() {
 
   case $1 in
     inventory | version) (($# == 1)) || usage ;;
-    update | shrink-plan | status | log | rollback | finalize) (($# == 2)) || usage ;;
+    update | shrink-plan | apt-plan | status | log | rollback | finalize) (($# == 2)) || usage ;;
     shrink) (($# == 3)) && [[ $3 =~ ^${GIB_RE}$ ]] || usage ;;
     apt) (($# == 3 || $# == 4)) && [[ $3 =~ ^${APT_RE}$ && ${4:-sudo} == sudo ]] || usage ;;
     job)
@@ -1860,6 +1876,10 @@ main() {
     shrink-plan)
       valid_id "$2"
       cmd_shrink_plan "$2"
+      ;;
+    apt-plan)
+      valid_id "$2"
+      cmd_apt_plan "$2"
       ;;
     *)
       # These only touch what atlas-ctl has records of.

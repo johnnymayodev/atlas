@@ -34,6 +34,7 @@ from 1 to 9999, or for apt one of three modes and whether to use sudo. Proxmox g
 | `POST /api/cts/:id/finalize` | Keep the update or the smaller disk, and delete the restore point |
 | `GET /api/cts/:id/shrink` | What a shrink could do. See [Shrink](#shrink). Takes a few seconds |
 | `POST /api/cts/:id/shrink` | Body `{"gib": 16, "confirmOutage": true?}`. Start moving the CT onto a root disk of that size. 202 with `{ct, job, unit}` |
+| `GET /api/guests/:id/apt` | Asks `atlas-ctl apt-plan` whether apt in that CT or VM can go through sudo, and changes nothing: `{"sudo": false}`. 409 with the reason when apt can't run there. Takes a few seconds |
 | `POST /api/guests/:id/apt` | Body `{"mode": "update\|upgrade\|full", "sudo": true?}`. Start apt in a CT or a VM: get the package lists, upgrade the packages, or both. 202 with `{ct, job, unit}` |
 | `POST /api/cts/:id/power` | Body `{"action": "start\|shutdown\|stop\|reboot", "confirmOutage": true?}`. 202 with `{upid}` |
 | `GET /api/tasks/:upid` | Proxmox task status for that UPID |

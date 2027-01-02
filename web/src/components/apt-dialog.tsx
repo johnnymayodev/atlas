@@ -1,6 +1,7 @@
-// "Update packages": runs apt in a container or a VM. Asks what to run and
-// whether to use sudo, and says what that means before anything starts.
-import { type FormEvent, useState } from "react";
+// "Update packages": runs apt in a container or a VM. Asks what to run, and
+// whether to use sudo when atlas-ctl found it there. Says what that means before
+// anything starts.
+import { type FormEvent, useEffect, useState } from "react";
 import { focusPanel, OutageCheck } from "@/components/action-dialog";
 import {
   AlertDialog,
@@ -13,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import type { Atlas } from "@/hooks/use-atlas";
-import { ApiError, type AptMode, type CtView, type VmView } from "@/lib/api";
+import { api, ApiError, type AptMode, type AptPlan, type CtView, type VmView } from "@/lib/api";
 import { APT_CONFIRM, aptCommand } from "@/lib/apt";
 import { ctName, sentence, vmName } from "@/lib/status";
 
@@ -38,20 +39,43 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
   /** Shows the command that updates atlas-ctl. */
   onSetup: () => void;
 }) {
+  const [plan, setPlan] = useState<AptPlan | null>(null);
   const [mode, setMode] = useState<AptMode>("full");
   const [sudo, setSudo] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Counts the tries, so "Try again" asks once more.
+  const [tries, setTries] = useState(0);
   const guest = ct ?? vm;
+  const id = guest?.id;
+  const isVm = !ct;
+
+  useEffect(() => {
+    if (id === undefined) return;
+    let stale = false;
+    api.aptPlan(id).then(
+      (p) => {
+        if (stale) return;
+        setPlan(p);
+        // VMs are often set up around sudo, containers around root.
+        setSudo(isVm && p.sudo);
+      },
+      (err: Error) => !stale && setError(err),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [id, isVm, tries]);
+
   if (!guest) return null;
   const upgrades = mode !== "update";
   // An upgrade can restart any service, Docker included. New package lists don't.
-  const outage = upgrades ? (ct?.outageWarning ?? null) : null;
+  const outage = plan && upgrades ? (ct?.outageWarning ?? null) : null;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (pending || (outage && !accepted)) return;
+    if (!plan || pending || (outage && !accepted)) return;
     setPending(true);
     setError(null);
     try {
@@ -72,41 +96,47 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
         <form onSubmit={submit}>
           <AlertDialogTitle>Update the packages of {ct ? ctName(ct) : vmName(guest)}?</AlertDialogTitle>
           <AlertDialogDescription>{WHAT[mode]}</AlertDialogDescription>
-          <fieldset disabled={pending} className="mt-4 flex flex-col gap-4 text-sm">
-            <Segmented label="What to run" value={mode} options={MODES} onChange={setMode} className="flex" />
-            <label className="flex cursor-pointer items-start gap-3">
-              <input
-                type="checkbox"
-                checked={sudo}
-                onChange={(e) => setSudo(e.target.checked)}
-                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
-              />
-              <span>
-                Run with sudo
-                <span className="block text-muted-foreground">
-                  Rarely needed: Atlas already runs it as root. sudo has to be installed {ct ? "in the container" : "in the VM"} and work without a password.
-                </span>
-              </span>
-            </label>
-            <div>
-              <p className="text-muted-foreground">Does the same as</p>
-              <p className="mt-1.5 rounded-md bg-muted px-3 py-2 font-mono text-xs/5 wrap-anywhere">{aptCommand(mode, sudo)}</p>
-            </div>
-            {upgrades && (
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-3">
-                <dt className="text-muted-foreground">Restore point</dt>
-                <dd>None. Atlas can't roll this back, so take a snapshot in Proxmox first if you want one.</dd>
-                <dt className="text-muted-foreground">Downtime</dt>
-                <dd>Services may restart when their packages are upgraded. Nothing is rebooted.</dd>
-                <dt className="text-muted-foreground">Settings</dt>
-                <dd>Configuration files you changed stay as they are.</dd>
-              </dl>
-            )}
-            {vm && <p className="text-muted-foreground">This needs the QEMU guest agent running in the VM.</p>}
-            {ct?.self && upgrades && (
-              <Notice tone="info">Atlas runs here. This page may lose its connection if Atlas restarts, and reconnects by itself.</Notice>
-            )}
-          </fieldset>
+          {!plan && !error && (
+            <p role="status" className="mt-4 text-sm text-muted-foreground">
+              Looking into the {ct ? "container" : "VM"}. This takes a few seconds.
+            </p>
+          )}
+          {plan && (
+            <fieldset disabled={pending} className="mt-4 flex flex-col gap-4 text-sm">
+              <Segmented label="What to run" value={mode} options={MODES} onChange={setMode} className="flex" />
+              {plan.sudo && (
+                <label className="flex cursor-pointer items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={sudo}
+                    onChange={(e) => setSudo(e.target.checked)}
+                    className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+                  />
+                  <span>
+                    Run with sudo
+                    <span className="block text-muted-foreground">Optional: Atlas runs it as root either way.</span>
+                  </span>
+                </label>
+              )}
+              <div>
+                <p className="text-muted-foreground">Does the same as</p>
+                <p className="mt-1.5 rounded-md bg-muted px-3 py-2 font-mono text-xs/5 wrap-anywhere">{aptCommand(mode, sudo)}</p>
+              </div>
+              {upgrades && (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-3">
+                  <dt className="text-muted-foreground">Restore point</dt>
+                  <dd>None. Atlas can't roll this back, so take a snapshot in Proxmox first if you want one.</dd>
+                  <dt className="text-muted-foreground">Downtime</dt>
+                  <dd>Services may restart when their packages are upgraded. Nothing is rebooted.</dd>
+                  <dt className="text-muted-foreground">Settings</dt>
+                  <dd>Configuration files you changed stay as they are.</dd>
+                </dl>
+              )}
+              {ct?.self && upgrades && (
+                <Notice tone="info">Atlas runs here. This page may lose its connection if Atlas restarts, and reconnects by itself.</Notice>
+              )}
+            </fieldset>
+          )}
           {outage && <OutageCheck text={outage} ct={ct} checked={accepted} disabled={pending} onChange={setAccepted} />}
           {error && (
             <Notice
@@ -118,7 +148,20 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
                   <Button type="button" variant="secondary" onClick={onSetup}>
                     Show the command
                   </Button>
-                ) : undefined
+                ) : (
+                  !plan && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        setError(null);
+                        setTries(tries + 1);
+                      }}
+                    >
+                      Try again
+                    </Button>
+                  )
+                )
               }
             >
               {sentence(error.message)}
@@ -126,11 +169,13 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
           )}
           <AlertDialogActions>
             <Button type="button" variant="secondary" disabled={pending} onClick={onClose}>
-              Cancel
+              {plan || !error ? "Cancel" : "Close"}
             </Button>
-            <Button type="submit" variant={outage ? "destructive" : "default"} disabled={pending || (!!outage && !accepted)}>
-              {pending ? "Starting…" : APT_CONFIRM[mode]}
-            </Button>
+            {plan && (
+              <Button type="submit" variant={outage ? "destructive" : "default"} disabled={pending || (!!outage && !accepted)}>
+                {pending ? "Starting…" : APT_CONFIRM[mode]}
+              </Button>
+            )}
           </AlertDialogActions>
         </form>
       </AlertDialogContent>

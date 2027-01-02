@@ -22,7 +22,7 @@ built to limit the damage even if its own container is breached.
   `restrict,command="/usr/local/sbin/atlas-ctl"`. Atlas auto-generates an
   ed25519 keypair in `/data/ssh/id_ed25519` (mode 600) on first pairing. The
   key can run only `atlas-ctl`, which accepts fixed verbs (`inventory`,
-  `version`, `update`, `shrink-plan`, `shrink`, `apt`, `status`, `log`, `rollback`, `finalize`).
+  `version`, `update`, `shrink-plan`, `shrink`, `apt-plan`, `apt`, `status`, `log`, `rollback`, `finalize`).
   Which CTs they take:
   - `update` only takes CT IDs listed in the root-owned `/etc/atlas/cts.conf` on
     the host. It's the only verb that runs something a recipe names. Atlas can't
@@ -31,8 +31,9 @@ built to limit the damage even if its own container is breached.
     number of GiB, nothing else: the storage, the mounts and every other option
     come from the CT's own config. The size has to be within the limits
     atlas-ctl works out itself.
-  - `apt` takes any CT or VM that runs, Atlas's own included. The caller picks the
-    ID, one of three modes (`update`, `upgrade`, `full`) and whether to use sudo.
+  - `apt-plan` and `apt` take any CT or VM that runs, Atlas's own included.
+    `apt-plan` takes only the ID, and looks whether apt and sudo work. For `apt`,
+    the caller picks the ID, one of three modes (`update`, `upgrade`, `full`) and whether to use sudo.
     No package name, option or command ever comes from Atlas: the scripts that run
     in the CT or VM are fixed text in atlas-ctl. What gets installed comes from the
     package sources set up in it.
@@ -71,7 +72,7 @@ built to limit the damage even if its own container is breached.
   and never logged or put in an error message.
 - **What `atlas-ctl` accepts.** Over SSH it reads only
   `SSH_ORIGINAL_COMMAND`, which must match
-  `^((inventory|version|update|shrink-plan|status|log|rollback|finalize)( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} [1-9][0-9]{0,3}|apt [1-9][0-9]{0,8} (update|upgrade|full)( sudo)?)$`.
+  `^((inventory|version|update|shrink-plan|apt-plan|status|log|rollback|finalize)( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} [1-9][0-9]{0,3}|apt [1-9][0-9]{0,8} (update|upgrade|full)( sudo)?)$`.
   Anything else, including an interactive login, gets a usage message. The
   internal `job` verb that systemd-run uses to start the detached work is
   only accepted from argv with no SSH session. The `ATLAS_CTL_*` path

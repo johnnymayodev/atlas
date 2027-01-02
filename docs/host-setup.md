@@ -96,7 +96,7 @@ the backup needs space on the `local` storage (`dump_storage` in `cts.conf`) unt
 you choose Keep or Roll back.
 
 It also unlocks **Update packages**, which runs `apt update`, `apt upgrade -y` or
-both in a running container or VM, with or without sudo. That works for everything
+both in a running container or VM, through sudo if you like and it's there. That works for everything
 with apt (Debian, Ubuntu and the like), and needs no entry in `cts.conf`. There's no
 restore point for it, so take a snapshot in Proxmox first if you want one. A VM needs
 `qemu-guest-agent` installed and running, and **Options → QEMU Guest Agent** turned on in Proxmox. The
