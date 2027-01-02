@@ -4,7 +4,7 @@ import { RouteLink } from "@/components/route-link";
 import { PAGE_TITLE, PAGES, type Page, pagePath } from "@/lib/route";
 import { cn } from "@/lib/utils";
 
-export const PAGE_ICON: Record<Page, LucideIcon> = { containers: Box, updates: CircleArrowUp, activity: Activity, host: HardDrive };
+export const PAGE_ICON: Record<Page, LucideIcon> = { guests: Box, updates: CircleArrowUp, activity: Activity, host: HardDrive };
 
 const ITEM = "flex h-11 items-center gap-2.5 rounded-md px-2.5 hover:bg-sidebar-accent split:h-9";
 

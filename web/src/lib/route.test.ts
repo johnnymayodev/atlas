@@ -13,16 +13,16 @@ describe("routes", () => {
   });
 
   test.each(["/nope", "/ct", "/ct/abc", "/ct/-1", "/ct/2.5", "/ct/207/images/more", "/updates/x", "/constructor", ""])(
-    "%p opens the container list",
+    "%p opens the list of guests",
     (path) => {
-      expect(parseRoute(path)).toEqual({ page: "containers" });
+      expect(parseRoute(path)).toEqual({ page: "guests" });
     },
   );
 
   test("a container shows over the page it was opened from", () => {
     expect(pageOf("/ct/207", "updates")).toBe("updates");
     // A pasted link, or a history entry from something else.
-    for (const under of [undefined, null, "ct", "nope", 3]) expect(pageOf("/ct/207", under)).toBe("containers");
+    for (const under of [undefined, null, "ct", "nope", 3]) expect(pageOf("/ct/207", under)).toBe("guests");
     expect(pageOf("/host", "updates")).toBe("host");
   });
 });

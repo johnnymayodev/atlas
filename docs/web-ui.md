@@ -10,11 +10,11 @@ panel over the page it was opened from.
 
 | URL | Page |
 |---|---|
-| `/` | The host's usage, and a table of all containers |
+| `/` | Guests: the host's usage, and a table of all containers and VMs |
 | `/updates` | Containers with something to do, and those that couldn't be checked |
 | `/activity` | The latest events |
 | `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the disks of VMs |
-| `/ct/:id` | One container, in the panel. The page behind it is the container list when the link is opened directly |
+| `/ct/:id` | One container, in the panel. The page behind it is Guests when the link is opened directly |
 
 Links from older versions with `/images`, `/updates` or `/power` after the ID
 still open the container.
@@ -31,7 +31,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `App.tsx` | Session, sign-in, data and dialogs |
 | `components/nav.tsx` | The menu |
 | `components/pages/` | One file per page |
-| `components/ct-table.tsx`, `lib/ct-list.ts` | The table, and its filters, search and order |
+| `components/guest-table.tsx`, `lib/guest-list.ts` | The table, and its filters, search and order |
 | `components/ct-panel.tsx`, `components/ct/` | The panel, and its parts: callout, job, power, usage, images, facts, history |
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
@@ -57,12 +57,19 @@ as `PageProps` (`components/page.ts`) and only show them.
 
 Rows are in ID order, so nothing moves when a state changes. A click on a column
 sorts by it, a second click turns the order around, and a third goes back to ID
-order. Usage starts with the highest. Containers without a value go last.
+order. Usage starts with the highest. Rows without a value go last.
+
+VMs are in the same table, with a screen icon and "VM" before their ID. Atlas only shows
+them: they have no apps, updates or power actions. Their disk is the fullest
+filesystem their guest agent reports, or a dash without one. Pointing at it shows the
+path, or why there's nothing. Their memory is never marked as too high, because it
+counts the guest's own file cache. A click on a VM opens its disks on the Host page. When
+only the VMs can't be read, a line above the table says why they're missing.
 
 Search looks at the name, ID, address and images. Every word has to match.
 "Needs attention" shows the containers with an update or a decision, an app that's
 unhealthy or not running, a critical container that's off, or a disk that's almost
-full. A job that only runs isn't one of them. With that filter on, the rows are in
+full, also one of a VM. A job that only runs isn't one of them. With that filter on, the rows are in
 order of how soon they need someone, until a column is picked: what's broken, then an
 almost full disk, then a decision, then an update. The number in the menu is another count: what the
 Updates page lists.
@@ -73,8 +80,8 @@ review" or "Nothing needs attention". A problem is something broken or a disk th
 almost full; a review is an update or a decision. Pressing it turns the filter on. It
 only says there are no problems after a check from the last 25 hours (a day, and
 an hour for the daily check to come round), with Proxmox readable. When that check
-is more than an hour old, the green line says its age ("as of 14 hours ago"). The counts are only about containers, so they match what the filter shows.
-An almost full VM disk or storage isn't in the table and gets its own red line
+is more than an hour old, the green line says its age ("as of 14 hours ago"). The counts are only about containers.
+An almost full VM disk or storage isn't in them and gets its own red line
 below, with its name as a link to its box on the Host page ("Also almost full: nas
 /srv"). An image that couldn't
 be checked or an app that exited keeps the line from going green ("No problems, 1 not
@@ -104,13 +111,13 @@ Above every page there is one box with a line for disks that are almost full and
 line for those getting full. Each names the containers, VM filesystems and storage
 with their percent. A container's name opens its panel, the others lead to the Host
 page, and pointing at one shows its used and total size. The box can't be dismissed:
-it goes when there is space again. `api.md` says what counts. On the Containers page
+it goes when there is space again. `api.md` says what counts. On the Guests page
 the box only names VM disks that are getting full: the rows, the Storage cell and the
 line on all containers already show the rest there.
 
-The storage bar on the Containers page also says when the guests are allotted more
-than the storage holds. VMs are only on the Host page: how full they are when their
-guest agent says so, otherwise their allocated size and why there's no usage.
+The storage bar on the Guests page also says when the guests are allotted more
+than the storage holds. The Host page has every filesystem of each VM when its
+guest agent says so, otherwise its allocated size and why there's no usage.
 
 ## Charts
 
@@ -251,7 +258,8 @@ It opens the pairing dialog to run the setup command again.
 Opens from the menu, and with Ctrl K or Cmd K. The shortcut
 does nothing while another dialog is open.
 
-It finds containers by name, ID, address or image, and pages by name. Every word
+It finds containers by name, ID, address or image, and pages by name. Guests
+is also found as containers or VMs. Every word
 has to match. Actions only show once something is typed, and only those the
 container allows right now: none for a busy one, no power for Atlas's own CT, and
 no Update when it's blocked. Picking an action opens the confirm dialog. Once it's confirmed,

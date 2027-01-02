@@ -35,7 +35,7 @@ describe("quick search", () => {
   test("without a query it lists containers and pages, but no actions", () => {
     expect(find("  ")).toEqual({
       Containers: ["proxy", "paperless", "gitea", "old-gitea"],
-      Pages: ["Containers", "Updates", "Activity", "Host"],
+      Pages: ["Guests", "Updates", "Activity", "Host"],
     });
   });
 
@@ -62,6 +62,10 @@ describe("quick search", () => {
   test("knows other words for power actions", () => {
     expect(find("restart gitea").Actions).toEqual(["Reboot gitea", "Reboot old-gitea"]);
     expect(find("turn off proxy").Actions).toEqual(["Shut down proxy"]);
+  });
+
+  test("finds the guests by what they are, too", () => {
+    for (const query of ["guests", "containers", "vms", "virtual machines"]) expect(find(query)).toEqual({ Pages: ["Guests"] });
   });
 
   test("an action is only a request, for the confirm dialog", () => {

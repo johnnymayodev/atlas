@@ -124,6 +124,13 @@ export type VmView = {
   id: number;
   name: string;
   status: string;
+  /** 0..1 of the VM's cores. This and the next four are null from an Atlas that didn't send them yet. */
+  cpu: number | null;
+  cpus: number | null;
+  /** What the VM took from the host. It can include the guest's own file cache. */
+  mem: number | null;
+  maxmem: number | null;
+  uptime: number | null;
   /** Size of the boot disk. Not how much of it is in use. */
   maxdisk: number;
   usage: VmUsage;
@@ -184,7 +191,7 @@ export type Overview = {
     storage: { name: string; used: number; total: number } | null;
   } | null;
   cts: CtView[];
-  /** QEMU VMs, without templates. Atlas only shows their disks. */
+  /** QEMU VMs, without templates. Atlas only shows them. */
   vms: VmView[];
   /** Why the VMs are missing, when only they couldn't be read. */
   vmsError: string | null;

@@ -1,7 +1,7 @@
 import { CircleCheck, CircleDashed, CircleX, Clock, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { CheckButton, CheckedText, EnableNotice } from "@/components/check-updates";
-import { CtTable } from "@/components/ct-table";
+import { GuestTable } from "@/components/guest-table";
 import { DiskLink } from "@/components/disk-notices";
 import type { PageProps } from "@/components/page";
 import { boxClass, PageHeader, UsageBar } from "@/components/parts";
@@ -12,27 +12,28 @@ import type { Overview } from "@/lib/api";
 import { ago, bytes, percent } from "@/lib/format";
 import { diskAmount, diskName } from "@/lib/disk";
 import { PAGE_TITLE, pagePath } from "@/lib/route";
-import type { CtFilter } from "@/lib/ct-list";
+import type { GuestFilter } from "@/lib/guest-list";
 import { checksOf, ctStatus, hasNote, isActive, isProblem, isStale, needsAttention, noContainersSeen, stillChecking } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-export function ContainersPage(props: PageProps & { open?: number }) {
+export function GuestsPage(props: PageProps & { open?: number }) {
   const { overview, now } = props;
-  const [filter, setFilter] = useState<CtFilter>("all");
+  const [filter, setFilter] = useState<GuestFilter>("all");
   const showAttention = () => {
     setFilter("attention");
     document.getElementById("ct-filters")?.scrollIntoView({ block: "start" });
   };
   return (
     <>
-      <PageHeader title={PAGE_TITLE.containers} sub={<CheckedText overview={overview} now={now} />} action={<CheckButton {...props} />} />
+      <PageHeader title={PAGE_TITLE.guests} sub={<CheckedText overview={overview} now={now} />} action={<CheckButton {...props} />} />
       <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
       <HostStrip overview={overview} now={now} away={props.atlas.loadError !== null} onAttention={showAttention} />
-      {overview.cts.length ? (
-        <CtTable cts={overview.cts} limits={overview.disk.thresholds} checks={checksOf(overview)} open={props.open} filter={filter} onFilter={setFilter} atlas={props.atlas} onAction={props.onAction} />
+      {overview.vmsError && <p className="mb-4 text-muted-foreground">The VMs are missing, because Atlas can't read them from Proxmox: {overview.vmsError}</p>}
+      {overview.cts.length || overview.vms.length ? (
+        <GuestTable cts={overview.cts} vms={overview.vms} limits={overview.disk.thresholds} checks={checksOf(overview)} open={props.open} filter={filter} onFilter={setFilter} atlas={props.atlas} onAction={props.onAction} />
       ) : (
         <p className={cn(boxClass, "p-4 text-muted-foreground")}>
-          {overview.proxmoxError ? "Atlas can't list the containers until it can read Proxmox." : "This host has no containers yet. New ones show up here."}
+          {overview.proxmoxError ? "Atlas can't list the containers and VMs until it can read Proxmox." : "This host has no containers or VMs yet. New ones show up here."}
         </p>
       )}
     </>
@@ -41,10 +42,10 @@ export function ContainersPage(props: PageProps & { open?: number }) {
 
 /** The host at a glance. CPU and memory show their last day, and lead to the full charts. The last cell is the verdict on the containers. */
 function HostStrip({ overview, now, away, onAttention }: { overview: Overview; now: number; away: boolean; onAttention: () => void }) {
-  const { host, cts, disk } = overview;
+  const { host, cts, vms, disk } = overview;
   const history = useHistory(null, "day");
   const storage = host?.storage;
-  const running = cts.filter((c) => c.status === "running").length;
+  const running = (guests: { status: string | null }[]) => guests.filter((g) => g.status === "running").length;
   return (
     <section aria-label="Host" className={cn(boxClass, "mb-4 grid grid-cols-2 overflow-hidden *:border-border *:px-4 *:py-3 @max-[50rem]:*:nth-[even]:border-l @max-[50rem]:*:nth-[n+3]:border-t @min-[50rem]:grid-cols-4 @min-[50rem]:*:not-first:border-l max-split:[&_p.justify-between]:flex-col max-split:[&_p.justify-between]:gap-0 max-split:[&_p.justify-between>span]:text-left max-split:*:nth-[-n+2]:border-t max-split:*:nth-3:col-span-2 max-split:*:last:order-first max-split:*:last:col-span-2 max-split:*:last:border-t-0! max-split:*:last:border-l-0!")}>
       <ToHost label="CPU" value={host ? `${Math.round(host.cpu * 100)}% of ${host.cpus} cores` : "–"}>
@@ -63,7 +64,10 @@ function HostStrip({ overview, now, away, onAttention }: { overview: Overview; n
       <div>
         <p className="mb-1.5 flex justify-between gap-2">
           <span className="text-muted-foreground">Running</span>
-          <span className="text-right">{host ? `${running} of ${cts.length} containers` : "–"}</span>
+          <span className="text-right">
+            {host ? `${running(cts)} of ${cts.length} containers` : "–"}
+            {host && vms.length > 0 && <span className="block">{`${running(vms)} of ${vms.length} VMs`}</span>}
+          </span>
         </p>
         <Verdict overview={overview} now={now} away={away} onAttention={onAttention} />
       </div>
@@ -106,7 +110,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   );
   const checks = checksOf(overview);
   const fresh = checks === "checked" && !isStale(overview.lastCheck!, now) && !overview.proxmoxError && !away;
-  // The disks of VMs and the storage aren't in the table, so they aren't in its counts. They get their own line, which leads to them.
+  // The counts are about containers. The disks of VMs and the storage get their own line, which names them and leads to them.
   const others = overview.disk.warnings.filter((w) => w.level === "critical" && w.kind !== "ct");
   const otherDisks = others.length > 0 && (
     <p className={cn(VERDICT, "text-destructive", problems > 0 && "mt-1 font-normal")}>

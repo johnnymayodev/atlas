@@ -23,7 +23,7 @@ go through `atlas-ctl` instead (see `update-flow.md`).
 | Method | Path | Use |
 |---|---|---|
 | `listCts()` | `GET /nodes/<node>/lxc` | Every CT, sorted by ID: name, status, CPU, memory, swap, disk, uptime |
-| `listVms()` | `GET /nodes/<node>/qemu` | Every VM but templates, sorted by ID: name, status and the size of its boot disk |
+| `listVms()` | `GET /nodes/<node>/qemu` | Every VM but templates, sorted by ID: name, status, CPU, memory, uptime and the size of its boot disk |
 | `vmFilesystems(id)` | `GET /nodes/<node>/qemu/<id>/agent/get-fsinfo` | How full a running VM's filesystems are, from its guest agent. Needs `VM.GuestAgent.Audit` |
 | `storageStatus(name)` | `GET /nodes/<node>/storage/<name>/status` | Used and total bytes, and the type |
 | `ctStatus(id)` | `GET /nodes/<node>/lxc/<id>/status/current` | One CT |

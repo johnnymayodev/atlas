@@ -46,8 +46,16 @@ export type VmSummary = {
   vmid: number;
   name: string;
   status: string;
+  cpus: number;
+  /** CPU load, 0..1 of the VM's cores. */
+  cpu: number;
+  /** What the VM took from the host, at most `maxmem`. It can include the guest's own file cache. */
+  mem: number;
+  maxmem: number;
   /** Size of the boot disk. Proxmox can't see how much of it is in use. */
   maxdisk: number;
+  /** Seconds. 0 when stopped. */
+  uptime: number;
 };
 
 export type { TaskStatus };
@@ -347,7 +355,11 @@ export function createProxmoxClient(options: ProxmoxOptions) {
       .filter((raw) => (raw as Record<string, unknown> | null)?.template !== 1)
       .map(toCt)
       .filter((v): v is CtSummary => v !== null)
-      .map(({ vmid, name, status, maxdisk }) => ({ vmid, name, status, maxdisk }))
+      .map(({ vmid, name, status, cpus, cpu, mem, maxmem, maxdisk, uptime }) => ({
+        vmid, name, status, cpus, cpu, maxmem, maxdisk, uptime,
+        // With QEMU's own overhead counted in, it can be more than the VM has.
+        mem: maxmem ? Math.min(mem, maxmem) : mem,
+      }))
       .sort((a, b) => a.vmid - b.vmid);
   }
 

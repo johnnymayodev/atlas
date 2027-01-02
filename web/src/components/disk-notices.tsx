@@ -1,10 +1,8 @@
-import type { MouseEvent, ReactNode } from "react";
-import { CtLink } from "@/components/route-link";
+import type { ReactNode } from "react";
+import { CtLink, HostBoxLink } from "@/components/route-link";
 import { Notice } from "@/components/ui/notice";
 import type { DiskLevel, DiskWarning, Overview } from "@/lib/api";
 import { diskAmount, diskName, LEVEL_TEXT } from "@/lib/disk";
-import { navigate } from "@/hooks/use-route";
-import { pagePath } from "@/lib/route";
 
 const LEVELS: { level: DiskLevel; title: string }[] = [
   { level: "critical", title: "Almost full" },
@@ -14,7 +12,7 @@ const LEVELS: { level: DiskLevel; title: string }[] = [
 /** Every disk that is getting full: one box, with a line per level, so a full host doesn't push the page away. */
 export function DiskNotices({ overview: { disk, cts }, brief }: {
   overview: Overview;
-  /** On the Containers page: the rows, the Storage cell and the line on all containers already show the others. */
+  /** On the Guests page: the rows, the Storage cell and the line on all containers already show the others. */
   brief?: boolean;
 }) {
   const warnings = brief ? disk.warnings.filter((w) => w.kind === "vm" && w.level === "warning") : disk.warnings;
@@ -45,21 +43,9 @@ export function DiskNotices({ overview: { disk, cts }, brief }: {
 export function DiskLink({ warning: w, cts, children }: { warning: DiskWarning; cts: Overview["cts"]; children?: ReactNode }) {
   const ct = w.kind === "ct" ? cts.find((c) => c.id === w.id) : undefined;
   if (ct) return <CtLink ct={ct} className="underline max-split:inline-block max-split:py-2" />;
-  const box = w.kind === "vm" ? "vm-disks" : "host-details";
-  const follow = (e: MouseEvent) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    navigate(pagePath("host"));
-    // Once the Host page is there. Also when it already was, where the link would do nothing otherwise.
-    setTimeout(() => {
-      const el = document.getElementById(box);
-      el?.scrollIntoView({ block: "start" });
-      el?.focus({ preventScroll: true });
-    }, 50);
-  };
   return (
-    <a href={pagePath("host")} onClick={follow} className="rounded-xs font-semibold underline max-split:inline-block max-split:py-2">
+    <HostBoxLink box={w.kind === "vm" ? "vm-disks" : "host-details"} className="rounded-xs font-semibold underline max-split:inline-block max-split:py-2">
       {children ?? [diskName(w).name, w.mount].filter(Boolean).join(" ")}
-    </a>
+    </HostBoxLink>
   );
 }

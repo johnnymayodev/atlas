@@ -430,7 +430,9 @@ describe("atlas-ctl on the host", () => {
 });
 
 describe("disk warnings in the overview", () => {
-  const vm = (vmid: number, status = "running"): VmSummary => ({ vmid, name: `vm${vmid}`, status, maxdisk: 50 });
+  const vm = (vmid: number, status = "running"): VmSummary => ({
+    vmid, name: `vm${vmid}`, status, cpus: 2, cpu: 0.5, mem: 3, maxmem: 4, maxdisk: 50, uptime: 60,
+  });
   const overview = async (s: Awaited<ReturnType<typeof setup>>) => (await (await s.get("/api/overview")).json()) as Json;
 
   test("CTs, storage and VM filesystems, with the thresholds and overcommit", async () => {
@@ -448,6 +450,18 @@ describe("disk warnings in the overview", () => {
     ]);
     expect(o.disk.thresholds).toEqual({ warn: 80, critical: 90 });
     expect(o.disk.overcommit).toEqual({ allocated: 450, total: 100 });
+  });
+
+  test("a VM comes with what the list shows", async () => {
+    const s = await setup();
+    s.state.vms = [vm(301)];
+    s.state.agents[301] = async () => [{ mount: "/", used: 1, total: 100 }];
+    expect((await overview(s)).vms).toEqual([
+      {
+        id: 301, name: "vm301", status: "running", cpu: 0.5, cpus: 2, mem: 3, maxmem: 4, uptime: 60, maxdisk: 50,
+        usage: "live", filesystems: [{ mount: "/", used: 1, total: 100 }],
+      },
+    ]);
   });
 
   test("a VM without an agent or the privilege says so, and a stopped one is never asked", async () => {
