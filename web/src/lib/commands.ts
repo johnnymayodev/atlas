@@ -15,6 +15,9 @@ export type CommandGroup = { label: string; items: Command[] };
 /** Other words people type for a power action. */
 const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "restart", shutdown: "shutdown stop turn off", stop: "kill" };
 
+/** Other words people type for a page. */
+const PAGE_ALSO: Partial<Record<Page, string>> = { guests: "containers cts vms virtual machines" };
+
 /**
  * Containers by name, ID, address or image, then pages, then actions. Every word
  * has to match. Without a query there are no actions, because each container has
@@ -37,7 +40,7 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
     const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}${ct.status === "stopped" ? ", stopped" : ""}`;
     return [{ type: "ct", id: `ct-${ct.id}`, label: ctName(ct), ct, path: ctPath(ct.id), detail }];
   });
-  const pages: Command[] = PAGES.filter((p) => matches(PAGE_TITLE[p])).map(
+  const pages: Command[] = PAGES.filter((p) => matches(`${PAGE_TITLE[p]} ${PAGE_ALSO[p] ?? ""}`)).map(
     (page): Command => ({ type: "page", id: page, label: PAGE_TITLE[page], page, path: pagePath(page) }),
   );
   const actions = !words.length

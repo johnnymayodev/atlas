@@ -1,7 +1,7 @@
 // What the UI says about how full disks are. The server decides what counts as
 // low (server/src/disk.ts); this only finds the words and colors for it.
-import type { DiskLevel, DiskReport, DiskThresholds, DiskWarning, VmUsage } from "../../../server/src/api-types";
-import { bytes } from "./format";
+import type { DiskLevel, DiskReport, DiskThresholds, DiskWarning, VmUsage, VmView } from "../../../server/src/api-types";
+import { bytes, percent } from "./format";
 
 /** For bars that aren't disks, such as memory. */
 export const USAGE_LIMITS: DiskThresholds = { warn: 80, critical: 90 };
@@ -26,6 +26,13 @@ export function diskName(w: DiskWarning): { name: string; detail: string } {
 /** `93% full, 18.7 GiB / 20.0 GiB` */
 export const diskAmount = (w: Pick<DiskWarning, "percent" | "used" | "total">) =>
   `${w.percent}% full, ${bytes(w.used, true)} / ${bytes(w.total, true)}`;
+
+/** The fullest filesystem of a VM, or null when its guest agent doesn't say. */
+export function vmDisk(vm: VmView): { mount: string; percent: number } | null {
+  const fs = vm.usage === "live" ? vm.filesystems[0] : undefined;
+  const pct = fs ? percent(fs.used, fs.total) : null;
+  return fs && pct !== null ? { mount: fs.mount, percent: pct } : null;
+}
 
 /** Why there's no usage for a VM. */
 export const NO_USAGE: Record<Exclude<VmUsage, "live">, string> = {

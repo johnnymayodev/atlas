@@ -1,5 +1,5 @@
 // What the UI says about a CT, and what it lets the user do.
-import type { CtView, DiskThresholds, Job, JobKind, PowerAction, RestorePoint } from "../../../server/src/api-types";
+import type { CtView, DiskThresholds, Job, JobKind, PowerAction, RestorePoint, VmView } from "../../../server/src/api-types";
 import { usageLevel } from "./disk";
 import { bytes, percent } from "./format";
 
@@ -26,6 +26,8 @@ export type ActionRequest = ConfirmRequest | { kind: "shrink"; id: number };
 export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";
 
 export const ctName = (ct: Pick<CtView, "id" | "name">) => ct.name || `CT ${ct.id}`;
+
+export const vmName = (vm: Pick<VmView, "id" | "name">) => vm.name || `VM ${vm.id}`;
 
 /** Looks up names for the event list. A deleted CT keeps its ID. */
 export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) => c.id === id) ?? { id, name: "" });

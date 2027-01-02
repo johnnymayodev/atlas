@@ -9,7 +9,7 @@ import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
 import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
-import { ctName } from "@/lib/status";
+import { ctName, vmName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
@@ -112,7 +112,7 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
   );
 }
 
-/** VMs only have their disks here. How full they are is known when the guest agent answers, otherwise just their size. */
+/** The disks of VMs, which the list of containers and VMs links to. How full they are is known when the guest agent answers, otherwise just their size. */
 function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) {
   return (
     <Box id="vm-disks" title="Virtual machine disks" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
@@ -121,7 +121,7 @@ function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) 
         {vms.map((vm) => (
           <li key={vm.id} className="flex min-w-0 flex-col gap-2">
             <p className="flex items-baseline gap-2">
-              <span className="font-semibold wrap-anywhere">{vm.name || `VM ${vm.id}`}</span>
+              <span className="font-semibold wrap-anywhere">{vmName(vm)}</span>
               <span className="text-xs text-muted-foreground">{vm.id}</span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground">{vm.maxdisk ? `${bytes(vm.maxdisk)} allocated` : "No boot disk"}</span>
             </p>

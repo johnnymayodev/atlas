@@ -60,7 +60,9 @@ shrink routes work on every CT but Atlas's own.
   stops while the restore point is taken). `checkedAt` is when Atlas last
   looked at its Docker containers, in ms, or null before the first check. `checkedSinceBoot` is false
   when the CT booted after that.
-- **vms**: every VM but templates, with `maxdisk` (the size of its boot disk),
+- **vms**: every VM but templates, with its status, CPU, memory and uptime. `mem` is
+  what the VM took from the host, so it can include the guest's own file cache. It's
+  at most `maxmem`. Also `maxdisk` (the size of its boot disk),
   `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
   `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
   minute, and the overview waits 1.5 s for them at most. `vmsError` is set when

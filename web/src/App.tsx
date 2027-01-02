@@ -9,7 +9,7 @@ import { StartError, StartLoading } from "@/components/start-screen";
 import { Nav } from "@/components/nav";
 import type { PageProps } from "@/components/page";
 import { ActivityPage } from "@/components/pages/activity";
-import { ContainersPage } from "@/components/pages/containers";
+import { GuestsPage } from "@/components/pages/guests";
 import { HostPage } from "@/components/pages/host";
 import { UpdatesPage } from "@/components/pages/updates";
 import { ShrinkDialog } from "@/components/shrink-dialog";
@@ -158,7 +158,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[80rem]:pr-[29rem]")}>
           <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} page={page} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
           {done && done.id !== openId && doneNotice}
-          {page === "containers" && <ContainersPage {...props} open={openId} />}
+          {page === "guests" && <GuestsPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} open={openId} />}
           {page === "activity" && <ActivityPage {...props} />}
           {page === "host" && <HostPage {...props} />}

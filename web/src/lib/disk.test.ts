@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { DiskWarning, Overview } from "../../../server/src/api-types";
+import type { DiskWarning, Overview, VmView } from "../../../server/src/api-types";
 import { api } from "./api";
-import { diskAmount, diskName, NO_DISK_REPORT, usageLevel } from "./disk";
+import { diskAmount, diskName, NO_DISK_REPORT, usageLevel, vmDisk } from "./disk";
 
 const GiB = 1024 ** 3;
 const warning = (over: Partial<DiskWarning>): DiskWarning => ({
@@ -23,6 +23,16 @@ test("a warning names the disk, its percent and its size", () => {
   expect(diskAmount({ percent: 86, used: 702 * GiB, total: 816 * GiB })).toBe("86% full, 702 GiB / 816 GiB");
 });
 
+test("the disk of a VM is its fullest filesystem, and unknown without its guest agent", () => {
+  const vm: VmView = {
+    id: 303, name: "nas", status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 2, uptime: 1, maxdisk: 100,
+    usage: "live", filesystems: [{ mount: "/srv", used: 939, total: 1000 }, { mount: "/", used: 1, total: 2 }],
+  };
+  expect(vmDisk(vm)).toEqual({ mount: "/srv", percent: 93 });
+  expect(vmDisk({ ...vm, filesystems: [] })).toBeNull();
+  expect(vmDisk({ ...vm, usage: "no-agent", filesystems: [] })).toBeNull();
+});
+
 describe("the overview", () => {
   const fetched = spyOn(globalThis, "fetch");
   afterEach(() => void fetched.mockReset());
@@ -31,6 +41,13 @@ describe("the overview", () => {
   test("of an older Atlas, after a rollback, has no warnings instead of breaking the page", async () => {
     answer({ version: "v0.5.0", cts: [] });
     expect(await api.overview()).toMatchObject({ version: "v0.5.0", vms: [], vmsError: null, disk: NO_DISK_REPORT });
+  });
+
+  test("of an Atlas that only had the disks of VMs leaves their use unknown", async () => {
+    answer({ cts: [], vms: [{ id: 301, name: "nas", status: "running", maxdisk: 1, usage: "no-agent", filesystems: [] }] });
+    expect((await api.overview()).vms).toEqual([
+      { id: 301, name: "nas", status: "running", maxdisk: 1, usage: "no-agent", filesystems: [], cpu: null, cpus: null, mem: null, maxmem: null, uptime: null },
+    ]);
   });
 
   test("keeps what the server says", async () => {

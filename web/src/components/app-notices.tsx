@@ -69,7 +69,7 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, page, onUpd
           </Notice>
         ))}
       <BrokenNotice overview={overview} atlas={atlas} />
-      <DiskNotices overview={overview} brief={page === "containers"} />
+      <DiskNotices overview={overview} brief={page === "guests"} />
       {overview.atlasCtl.state === "outdated" && (
         <Notice tone="warn" role="status" actions={<Button onClick={onUpdateCtl}>Show the command</Button>}>
           The atlas-ctl on your Proxmox host doesn't match this version of Atlas. Some features may not work until you update it there.

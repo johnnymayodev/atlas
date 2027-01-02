@@ -1,7 +1,7 @@
 import type { ComponentProps, MouseEvent } from "react";
 import { navigate } from "@/hooks/use-route";
 import type { CtView } from "@/lib/api";
-import { ctPath } from "@/lib/route";
+import { ctPath, pagePath } from "@/lib/route";
 import { ctName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -25,3 +25,25 @@ export const CtLink = ({ ct, className }: { ct: Pick<CtView, "id" | "name">; cla
     {ctName(ct)}
   </RouteLink>
 );
+
+export type HostBox = "vm-disks" | "host-details";
+
+/** Opens the Host page at one of its boxes. */
+export function openHostBox(box: HostBox) {
+  navigate(pagePath("host"));
+  // Once the Host page is there. Also when it already was, where the link would do nothing otherwise.
+  setTimeout(() => {
+    const el = document.getElementById(box);
+    el?.scrollIntoView({ block: "start" });
+    el?.focus({ preventScroll: true });
+  }, 50);
+}
+
+export function HostBoxLink({ box, ...props }: Omit<ComponentProps<"a">, "href" | "onClick"> & { box: HostBox }) {
+  const follow = (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openHostBox(box);
+  };
+  return <a {...props} href={pagePath("host")} onClick={follow} />;
+}

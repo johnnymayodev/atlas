@@ -8,7 +8,7 @@ const ct = (vmid: number, disk: number, over: Partial<CtSummary> = {}): CtSummar
   vmid, name: `ct${vmid}`, status: "running", cpus: 1, cpu: 0, mem: 1, maxmem: 2, swap: 0, maxswap: 0, disk, maxdisk: 1000, uptime: 1, ...over,
 });
 const vm = (id: number, over: Partial<VmView> = {}): VmView => ({
-  id, name: `vm${id}`, status: "running", maxdisk: 1000, usage: "live", filesystems: [], ...over,
+  id, name: `vm${id}`, status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 2, uptime: 1, maxdisk: 1000, usage: "live", filesystems: [], ...over,
 });
 const pool = (used: number, over: Partial<StorageStatus> = {}): StorageStatus => ({
   storage: "local-lvm", type: "lvmthin", used, total: 100_000, avail: 0, active: true, ...over,

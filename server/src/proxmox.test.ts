@@ -237,12 +237,17 @@ describe("host and CT details for the overview", () => {
 describe("VMs", () => {
   const FS = "GET /nodes/pve/qemu/301/agent/get-fsinfo";
 
-  test("lists VMs by ID with their allocated size, without templates", async () => {
+  test("lists VMs by ID with their use and allocated size, without templates", async () => {
     const { c } = client({ "GET /nodes/pve/qemu": data(QEMU_LIST) });
     expect(await c.listVms()).toEqual([
-      { vmid: 301, name: "nas", status: "running", maxdisk: 34359738368 },
-      { vmid: 302, name: "windows", status: "stopped", maxdisk: 274877906944 },
+      { vmid: 301, name: "nas", status: "running", cpus: 2, cpu: 0.02, mem: 2147483648, maxmem: 4294967296, maxdisk: 34359738368, uptime: 864000 },
+      { vmid: 302, name: "windows", status: "stopped", cpus: 4, cpu: 0, mem: 0, maxmem: 8589934592, maxdisk: 274877906944, uptime: 0 },
     ]);
+  });
+
+  test("a VM never uses more memory than it has, also when Proxmox counts QEMU's own", async () => {
+    const { c } = client({ "GET /nodes/pve/qemu": data([{ vmid: 301, status: "running", mem: 4400, maxmem: 4096 }]) });
+    expect((await c.listVms())[0]).toMatchObject({ mem: 4096, maxmem: 4096 });
   });
 
   test("filesystems from the guest agent: one per device, the fullest first, no read-only images", async () => {

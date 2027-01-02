@@ -11,6 +11,7 @@ import type {
   PowerAction,
   ShrinkPlan,
   TaskStatus,
+  VmView,
 } from "../../../server/src/api-types";
 import { NO_DISK_REPORT } from "./disk";
 
@@ -66,8 +67,12 @@ const post = async <T>(path: string, body?: unknown) =>
 
 /** Atlas had a CT's job and restore point in `managed` before it could shrink disks. */
 type OlderCt = Omit<CtView, "job" | "restore"> & Partial<Pick<CtView, "job" | "restore">>;
-type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "proxmoxSetUp" | "checking" | "cts"> & Partial<Overview> & { cts: OlderCt[] };
+/** Atlas only had the disks of VMs before it listed them. */
+type OlderVm = Omit<VmView, keyof typeof NO_VM_USE> & Partial<VmView>;
+type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "proxmoxSetUp" | "checking" | "cts"> &
+  Partial<Omit<Overview, "vms" | "cts">> & { cts: OlderCt[]; vms?: OlderVm[] };
 
+const NO_VM_USE = { cpu: null, cpus: null, mem: null, maxmem: null, uptime: null };
 const NO_CTL: AtlasCtlView = { state: "checking", reason: null, checkedAt: null };
 
 export function withJob(ct: OlderCt): CtView {
@@ -83,7 +88,7 @@ export const api = {
   /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
   overview: async (): Promise<Overview> => {
     const o = await get<OlderOverview>("/api/overview");
-    return { vms: [], vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob) };
+    return { vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob), vms: (o.vms ?? []).map((vm) => ({ ...NO_VM_USE, ...vm })) };
   },
   check: () => post<Overview>("/api/check"),
   checkAtlasCtl: () => post<AtlasCtlView>("/api/atlas-ctl/check"),

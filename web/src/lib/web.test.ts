@@ -3,7 +3,7 @@ import type { CtView, Job, ShrinkPlan } from "../../../server/src/api-types";
 import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, defaultSize, fullAfter } from "./shrink";
-import { sortByAttention } from "./ct-list";
+import { sortByAttention } from "./guest-list";
 import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, stillChecking, undoneJob, updateLists } from "./status";
 import { jobSteps, type StepState } from "./steps";
 

@@ -128,15 +128,22 @@ while (cts.length < count) {
 const vms: (VmSummary & { filesystems?: VmFilesystem[] })[] = [
   {
     vmid: 301, name: "home-assistant", status: "running", maxdisk: 32 * GiB,
+    cpus: 2, cpu: 0.04, mem: 1.9 * GiB, maxmem: 4 * GiB, uptime: 1_210_000,
     filesystems: [{ mount: "/mnt/data", used: 19 * GiB, total: 31 * GiB }, { mount: "/mnt/boot", used: 9 * MiB, total: 64 * MiB }],
   },
-  { vmid: 302, name: "windows", status: "running", maxdisk: 256 * GiB },
+  {
+    vmid: 302, name: "windows", status: "running", maxdisk: 256 * GiB,
+    cpus: 4, cpu: 0.12, mem: 15.6 * GiB, maxmem: 16 * GiB, uptime: 93_000,
+  },
   {
     vmid: 303, name: "nas", status: "running", maxdisk: 512 * GiB,
+    cpus: 4, cpu: 0.07, mem: 6.1 * GiB, maxmem: 8 * GiB, uptime: 2_200_000,
     filesystems: [{ mount: "/srv", used: 451 * GiB, total: 480 * GiB }, { mount: "/", used: 11 * GiB, total: 24 * GiB }],
   },
-  { vmid: 304, name: "build-box", status: "stopped", maxdisk: 64 * GiB },
+  { vmid: 304, name: "build-box", status: "stopped", maxdisk: 64 * GiB, cpus: 8, cpu: 0, mem: 0, maxmem: 16 * GiB, uptime: 0 },
 ];
+
+if (!count) vms.length = 0;
 
 const find = (id: number) => {
   const c = cts.find((x) => x.id === id);
@@ -381,7 +388,10 @@ const proxmox: ProxmoxClient = {
   nodeStatus: async () => ({
     cpu: 0.11, cpus: 32, cpuModel: "Stub CPU", memUsed: 12.4 * GiB, memTotal: 62.7 * GiB, uptime: 2_210_000, pveVersion: "stub",
   }),
-  listVms: async () => vms.map(({ vmid, name, status, maxdisk }) => ({ vmid, name, status, maxdisk })),
+  listVms: async () => {
+    reachable();
+    return vms.map(({ filesystems: _, ...vm }) => vm);
+  },
   vmFilesystems: async (id) => {
     const found = vms.find((v) => v.vmid === id)?.filesystems;
     if (!found) throw new ProxmoxError("Proxmox HTTP 500: No QEMU guest agent configured", 500);
