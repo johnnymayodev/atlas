@@ -273,6 +273,13 @@ snapshot in Proxmox first if you want one.
 5. The job ends `upgraded`. The message has the number of packages, and says when
    `/var/run/reboot-required` is there. Atlas never reboots anything by itself.
 
+atlas-ctl looks for that file only once, when the job ends, and `status` keeps saying
+what it found. Atlas takes "needs a reboot" out of the message once the uptime
+Proxmox reports says the guest booted after the job ended, or while it's off. The rest of the
+message stays. Proxmox counts a VM's uptime from when its QEMU process started, so a
+`reboot` inside a VM doesn't show there. Reboot the VM from Proxmox (Reboot, or shut it down
+and start it), or run "Update packages" again, which replaces the message.
+
 A CT is reached with `pct exec`. A VM is reached with `qm guest exec`, through the
 QEMU guest agent. In a VM apt runs in its own systemd unit
 (`atlas-apt-update` or `atlas-apt-upgrade`), because an upgrade of the guest agent would otherwise

@@ -34,6 +34,12 @@ or a VM go through `atlas-ctl` instead (see `update-flow.md`).
 | `taskStatus(upid)` | `GET /nodes/<node>/tasks/<upid>/status` | `running` or `stopped`, with `exitstatus` (`OK` or Proxmox's error) |
 | `waitForTask(upid)` | polls `taskStatus` every 1 s | Up to 120 s by default |
 
+## Uptime
+
+A CT's `uptime` starts again with every boot. A VM's counts from when its QEMU process
+started: a reboot or a stop and start from Proxmox resets it, but a `reboot` inside the VM doesn't.
+Atlas uses it to tell whether a guest booted after a check or after an apt job.
+
 ## VM disks
 
 `/qemu` always says `disk: 0`, because Proxmox can't look into a VM. Only the

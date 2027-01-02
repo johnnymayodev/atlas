@@ -63,7 +63,7 @@ function fakes() {
     version: async (): Promise<string | null> => CTL_SHA,
     remote: { "gitea/gitea:1": GITEA_NEW, "grafana/grafana:latest": "sha256:55c7" } as Record<string, string>,
     proxmoxDown: false,
-    full: {} as Record<number, { disk: number; status?: string }>,
+    full: {} as Record<number, { disk?: number; status?: string; uptime?: number }>,
     vms: [] as VmSummary[],
     vmsDown: false,
     /** What each VM's guest agent does. */
@@ -937,6 +937,82 @@ describe("apt", () => {
     const refused = await get("/api/guests/204/apt");
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "CT 204 has no apt", kind: "refused" });
+  });
+
+  describe("the notice that a guest needs a reboot", () => {
+    const NOW = 1_800_000_000; // what setup() starts at, in seconds
+    const upgraded = (id: number, message: string) => ({
+      ct: id,
+      job: { ...job, status: "upgraded", started: NOW - 120, finished: NOW - 60, message },
+      restore: null,
+    });
+
+    /** CT 204 and VM 301 after an upgrade, both up for longer than that. `see` sets what Proxmox says next, and reads the messages. */
+    async function after(text: (name: string) => string) {
+      const f = await setup();
+      const { state, get, post } = f;
+      state.vms = [{ ...vm301, uptime: 1000 }];
+      state.agents = { 301: async () => [] };
+      state.status204 = upgraded(204, text("CT 204"));
+      state.status301 = upgraded(301, text("VM 301"));
+      for (const id of [204, 301]) expect((await post(`/api/guests/${id}/apt`, { mode: "full" })).status).toBe(202);
+      const see = async (proxmox?: { status: string; uptime: number }) => {
+        if (proxmox) {
+          state.full[204] = { ...state.full[204], ...proxmox };
+          state.vms = [{ ...vm301, ...proxmox }];
+        }
+        const o = await overview(get);
+        return [o.cts.find((c: Json) => c.id === 204), o.vms[0]].map((g: Json) => g.job.message);
+      };
+      return { ...f, see };
+    }
+
+    test("stays until the guest was rebooted after the job, and the rest of the message stays after that", async () => {
+      const { see, get, advance } = await after((name) => `12 packages upgraded; ${name} needs a reboot`);
+      const before = ["12 packages upgraded; CT 204 needs a reboot", "12 packages upgraded; VM 301 needs a reboot"];
+      expect(await see()).toEqual(before);
+      // Time alone changes nothing, and neither does a boot from before the job ended.
+      advance(3600_000);
+      expect(await see({ status: "running", uptime: 4600 })).toEqual(before);
+      expect(await see({ status: "running", uptime: 3660 })).toEqual(before);
+      // Booted a second after it.
+      expect(await see({ status: "running", uptime: 3659 })).toEqual(["12 packages upgraded", "12 packages upgraded"]);
+      // The CT's own page reads atlas-ctl again, which still says what it said when the job ended.
+      expect(((await (await get("/api/cts/204")).json()) as Json).ct.job.message).toBe("12 packages upgraded");
+      // The activity is about what happened back then.
+      expect((await messages(get, 204))[0]).toBe("Packages: 12 packages upgraded; CT 204 needs a reboot.");
+    });
+
+    test("only takes the reboot out, not another problem", async () => {
+      const { see } = await after((name) => `1 package upgraded; some package lists could not be downloaded; ${name} needs a reboot`);
+      const rest = "1 package upgraded; some package lists could not be downloaded";
+      expect(await see({ status: "running", uptime: 5 })).toEqual([rest, rest]);
+    });
+
+    test("isn't there while the guest is off, so it doesn't come back after a reboot", async () => {
+      const { see } = await after((name) => `12 packages upgraded; ${name} needs a reboot`);
+      expect(await see({ status: "stopped", uptime: 0 })).toEqual(["12 packages upgraded", "12 packages upgraded"]);
+    });
+
+    test("is back for a later upgrade that needs another reboot", async () => {
+      const { see, state, post, advance } = await after((name) => `12 packages upgraded; ${name} needs a reboot`);
+      expect((await see({ status: "running", uptime: 5 }))[0]).toBe("12 packages upgraded");
+      advance(600_000);
+      state.status204 = upgraded(204, "2 packages upgraded; CT 204 needs a reboot");
+      state.status204.job = { ...state.status204.job!, started: NOW + 500, finished: NOW + 560 };
+      await post("/api/guests/204/apt", { mode: "full" });
+      expect((await see({ status: "running", uptime: 605 }))[0]).toBe("2 packages upgraded; CT 204 needs a reboot");
+    });
+
+    test("stays when Proxmox can't be asked", async () => {
+      const { see, state, get, post } = await after((name) => `12 packages upgraded; ${name} needs a reboot`);
+      await see({ status: "running", uptime: 5 });
+      await post("/api/check");
+      state.status207 = upgraded(207, "12 packages upgraded; CT 207 needs a reboot");
+      await post("/api/guests/207/apt", { mode: "full" });
+      state.proxmoxDown = true;
+      expect((await overview(get)).cts.find((c: Json) => c.id === 207).job.message).toBe("12 packages upgraded; CT 207 needs a reboot");
+    });
   });
 
   test("only update, only upgrade, and sudo", async () => {
