@@ -32,7 +32,9 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
     );
   }
   const busy = isActive(ct.job);
-  const done = atlas.powered[ct.id];
+  const did = atlas.powered[ct.id];
+  // Not when the container was started or stopped somewhere else since.
+  const done = did && (did === "shutdown" || did === "stop" ? ct.status === "stopped" : ct.status === "running") ? did : undefined;
   // The server says whether it has looked since the boot, so no clock of the browser is involved.
   // Not recheckPending: a job that ended later says nothing about this reboot.
   const rechecked = ct.managed?.checkedSinceBoot !== false;

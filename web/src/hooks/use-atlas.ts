@@ -46,6 +46,8 @@ export function useAtlas() {
 
   const check = async () => {
     setChecking(true);
+    // An overview that was asked for before this is old news when it arrives.
+    requests.current++;
     // Everything that reads the overview says so at once, not at the next poll.
     setOverview((o) => o && { ...o, checking: true });
     setCheckError(null);

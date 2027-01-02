@@ -13,7 +13,7 @@ export type Command = { id: string; label: string } & (
 export type CommandGroup = { label: string; items: Command[] };
 
 /** Other words people type for a power action. */
-const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "restart", shutdown: "stop turn off", stop: "kill" };
+const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "restart", shutdown: "shutdown stop turn off", stop: "kill" };
 
 /**
  * Containers by name, ID, address or image, then pages, then actions. Every word
@@ -67,7 +67,7 @@ function actionsOf(ct: CtView, powering: boolean): { label: string; also?: strin
   const d = decision(ct);
   return [
     ...(canOfferUpdate(ct) && !blockedReason(ct) ? [{ label: `Update ${name}`, action: { kind: "update", id } as const }] : []),
-    ...(d?.rollback ? [{ label: `Roll back ${name}`, action: { kind: "rollback", id } as const }] : []),
+    ...(d?.rollback ? [{ label: `Roll back ${name}`, also: "rollback", action: { kind: "rollback", id } as const }] : []),
     ...(d ? [{ label: d.keepLabel === "Keep as it is" ? `Keep ${name} as it is` : `${d.keepLabel} of ${name}`, action: { kind: "keep", id } as const }] : []),
     ...powerActions(ct).map((action) => ({ label: `${POWER_LABEL[action]} ${name}`, also: ALSO[action], action: { kind: "power", id, action } as const })),
   ];

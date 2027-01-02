@@ -56,16 +56,20 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   const [again] = useState(atlas.overview?.dockerUpdatesEnabled === true);
   // The command makes Atlas ask the host again. For "updates" it also prints lines to add, so the text has to stay.
   const ctl = atlas.overview?.atlasCtl;
-  const [askedBefore] = useState(ctl?.checkedAt ?? null);
+  const [askedBefore, setAskedBefore] = useState(ctl?.checkedAt ?? null);
   // As it was when the dialog opened, so the title doesn't change when the command has run.
   const [wasOutdated] = useState(ctl?.state === "outdated");
-  const updated = again && reason !== "updates" && ctl?.state === "current" && ctl.checkedAt !== askedBefore;
+  const checkedSince = again && reason !== "updates" && ctl !== undefined && ctl.checkedAt !== askedBefore;
+  const updated = checkedSince && ctl.state === "current";
+  // The command ran and used up its token, but Atlas can't reach the helper. Waiting on won't change that.
+  const unreachable = checkedSince && ctl.state === "unreachable";
 
   // Only the answer to the last request counts: each one makes the command before it useless.
   const asked = useRef(0);
   const start = () => {
     const mine = ++asked.current;
     setError(null);
+    setAskedBefore(ctl?.checkedAt ?? null);
     api.pairStart().then(
       (res) => {
         if (mine !== asked.current) return;
@@ -96,7 +100,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
 
   // Poll overview while waiting for the host script to call /api/pair/complete.
   useEffect(() => {
-    if (connected || updated || expired || (again && reason === "updates")) return;
+    if (connected || updated || unreachable || expired || (again && reason === "updates")) return;
     const id = setInterval(() => void atlas.refresh(), POLL_MS);
     return () => clearInterval(id);
   }, [atlas.refresh, connected, updated, expired, again, reason]);
@@ -175,6 +179,11 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
         {updated ? (
           <Notice tone="ok" role="status" className="mt-4">
             Done. atlas-ctl on your Proxmox host now matches this version of Atlas.
+          </Notice>
+        ) : unreachable ? (
+          <Notice tone="bad" role="alert" className="mt-4" actions={<Button variant="secondary" onClick={start}>Get a new command</Button>}>
+            The command ran, but Atlas still can't reach atlas-ctl on your Proxmox host. {sentence(ctl.reason ?? "")} The command works only once, so get a
+            new one to try again.
           </Notice>
         ) : connected ? (
           <FirstCheck atlas={atlas} />

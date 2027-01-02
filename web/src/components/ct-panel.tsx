@@ -33,7 +33,7 @@ export function CtPanel({ id, onClose, notice, ...props }: PageProps & { id: num
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Escape first closes what is open on top, or leaves a field.
-      if (e.key !== "Escape" || e.defaultPrevented || isDialogOpen() || e.target instanceof HTMLInputElement) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isDialogOpen() || document.querySelector("[role=menu]") || e.target instanceof HTMLInputElement) return;
       onClose();
     };
     document.addEventListener("keydown", onKey);

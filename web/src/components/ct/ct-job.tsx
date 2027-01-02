@@ -37,7 +37,8 @@ const STEP_TEXT: Record<StepState, string> = {
 /** The running job, or else the last one: its steps and log. Nothing if there never was one. */
 export function CtJob({ ct, error }: { ct: CtView; error?: string }) {
   const { job } = ct;
-  return job ? <JobPanel key={ct.id} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
+  // A new job starts without the log, the steps and the scroll position of the one before it.
+  return job ? <JobPanel key={`${ct.id}-${job.kind}-${job.started}`} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
 }
 
 function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Job; error?: string }) {

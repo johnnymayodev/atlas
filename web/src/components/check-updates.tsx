@@ -14,12 +14,15 @@ export function CheckButton({ overview, atlas, variant }: Pick<PageProps, "overv
   const fresh = overview.lastCheck !== null && !isStale(overview.lastCheck, Date.now());
   return (
     // It keeps the keyboard's focus while it's off, so the next Tab doesn't start at the top of the page.
-    <Button variant={variant ?? (fresh ? "secondary" : "default")} disabled={atlas.checking || overview.checking} focusableWhenDisabled onClick={atlas.check}>
-      {atlas.checking || overview.checking ? "Checking…" : "Check now"}
+    <>
+      <Button variant={variant ?? (fresh ? "secondary" : "default")} disabled={atlas.checking || overview.checking} focusableWhenDisabled onClick={atlas.check}>
+        {atlas.checking || overview.checking ? "Checking…" : "Check now"}
+      </Button>
+      {/* Next to the button, so it isn't read as part of its name. */}
       <span role="status" className="sr-only">
         {atlas.checking || overview.checking ? "Checking apps and updates…" : ""}
       </span>
-    </Button>
+    </>
   );
 }
 

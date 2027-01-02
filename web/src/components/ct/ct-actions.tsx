@@ -46,26 +46,37 @@ export function CtActions({ ct, atlas, onAction, inList }: CtProps & { inList?: 
   // Start comes first for a critical CT that's off: nothing can be judged before that.
   // Nor has anyone tried an app that's off since its update.
   const wait = criticalOff(ct) || d.wait === true || (ct.job?.status === "healthy" && ct.status === "stopped");
-  return (
+  const keep = (
+    <Button
+      // After a failed rollback the restore point may be the only copy.
+      variant={ct.job?.status === "rollback-failed" ? "destructive" : d.tone === "info" && !wait ? "default" : "secondary"}
+      aria-label={inList ? `${d.keepLabel} for ${name}` : undefined}
+      disabled={busy}
+      onClick={() => onAction({ kind: "keep", id: ct.id })}
+    >
+      {d.keepLabel}
+    </Button>
+  );
+  const rollBack = d.rollback && (
+    <Button
+      variant={d.tone === "bad" && !wait ? "default" : "secondary"}
+      aria-label={inList ? `Roll back ${name}` : undefined}
+      disabled={busy}
+      onClick={() => onAction({ kind: "rollback", id: ct.id })}
+    >
+      Roll back
+    </Button>
+  );
+  // The one to press comes first: Roll back when something went wrong.
+  return d.tone === "bad" ? (
     <>
-      <Button
-        variant={d.tone === "info" && !wait ? "default" : "secondary"}
-        aria-label={inList ? `${d.keepLabel} for ${name}` : undefined}
-        disabled={busy}
-        onClick={() => onAction({ kind: "keep", id: ct.id })}
-      >
-        {d.keepLabel}
-      </Button>
-      {d.rollback && (
-        <Button
-          variant={d.tone === "bad" && !wait ? "default" : "secondary"}
-          aria-label={inList ? `Roll back ${name}` : undefined}
-          disabled={busy}
-          onClick={() => onAction({ kind: "rollback", id: ct.id })}
-        >
-          Roll back
-        </Button>
-      )}
+      {rollBack}
+      {keep}
+    </>
+  ) : (
+    <>
+      {keep}
+      {rollBack}
     </>
   );
 }

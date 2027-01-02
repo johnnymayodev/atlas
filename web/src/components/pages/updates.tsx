@@ -11,7 +11,7 @@ import type { CtView } from "@/lib/api";
 import { navigate } from "@/hooks/use-route";
 import { ctPath, PAGE_TITLE } from "@/lib/route";
 import { shortImage } from "@/lib/format";
-import { blockedReason, canOfferUpdate, checksOf, criticalOff, ctName, ctStatus, isBroken, ctSummary, isActive, updateLists } from "@/lib/status";
+import { blockedReason, canOfferUpdate, checksOf, criticalOff, ctName, ctStatus, decision, isBroken, ctSummary, isActive, updateLists } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 export function UpdatesPage(props: PageProps & { open?: number }) {
@@ -99,7 +99,7 @@ const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtVie
           )}
           <CtActions ct={ct} atlas={atlas} onAction={onAction} inList />
           {/* The one thing that unblocks it from here. */}
-          {canOfferUpdate(ct) && blockedReason(ct) && ct.status === "stopped" && !ct.self && !criticalOff(ct) && (
+          {ct.status === "stopped" && !ct.self && !criticalOff(ct) && !isActive(ct.job) && ((canOfferUpdate(ct) && blockedReason(ct)) || (decision(ct) && ct.job?.status === "healthy")) && (
             <Button variant="secondary" disabled={isPowering(atlas, ct.id)} aria-label={`Start ${ctName(ct)}`} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
               Start
             </Button>
