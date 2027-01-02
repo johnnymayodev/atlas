@@ -1,13 +1,13 @@
 // What each URL path means. No DOM here, so it can be tested.
 
-export const PAGES = ["guests", "updates", "activity", "host"] as const;
+export const PAGES = ["guests", "updates", "activity", "host", "settings"] as const;
 
 export type Page = (typeof PAGES)[number];
 /** A container opens in a panel over the page it was opened from. */
 export type Route = { page: Page } | { page: "ct"; id: number };
 
 /** Guests is what Proxmox calls containers and VMs together. */
-export const PAGE_TITLE: Record<Page, string> = { guests: "Guests", updates: "Updates", activity: "Activity", host: "Host" };
+export const PAGE_TITLE: Record<Page, string> = { guests: "Guests", updates: "Updates", activity: "Activity", host: "Host", settings: "Settings" };
 
 const isPage = (value: unknown): value is Page => (PAGES as readonly unknown[]).includes(value);
 

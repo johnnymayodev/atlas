@@ -1,7 +1,7 @@
 import type { PageProps } from "@/components/page";
 import { Box, Facts, PageHeader, UsageBar } from "@/components/parts";
 import { CtJob } from "@/components/ct/ct-job";
-import { CtLink } from "@/components/route-link";
+import { CtLink, RouteLink } from "@/components/route-link";
 import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
 import { RangePicker, UsageChart } from "@/components/usage-chart";
@@ -9,7 +9,7 @@ import { useHistory } from "@/hooks/use-history";
 import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
 import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
-import { PAGE_TITLE } from "@/lib/route";
+import { PAGE_TITLE, pagePath } from "@/lib/route";
 import { canOfferApt, ctName, vmName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -114,7 +114,8 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
 }
 
 /** The disks of VMs, and apt in them. The list of containers and VMs links here. How full they are is known when the guest agent answers, otherwise just their size. */
-function VirtualMachines({ overview: { vms, vmsError, disk, dockerUpdatesEnabled }, atlas, onAction }: { overview: Overview } & Pick<PageProps, "atlas" | "onAction">) {
+function VirtualMachines({ overview: { vms, vmsError, disk, setup, dockerUpdatesEnabled }, atlas, onAction }: { overview: Overview } & Pick<PageProps, "atlas" | "onAction">) {
+  const canFix = setup.some((i) => i.id === "vm-disks" && i.state === "optional");
   return (
     <Box id="vm-disks" title="Virtual machines" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
       {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
@@ -140,7 +141,14 @@ function VirtualMachines({ overview: { vms, vmsError, disk, dockerUpdatesEnabled
                 );
               })
             ) : (
-              <p className="text-muted-foreground">{NO_USAGE[vm.usage]}</p>
+              <p className="text-muted-foreground">
+                {NO_USAGE[vm.usage]}{" "}
+                {canFix && (vm.usage === "no-agent" || vm.usage === "no-permission") && (
+                  <RouteLink to={pagePath("settings")} className="rounded-xs underline max-split:inline-block max-split:py-2">
+                    How to set it up
+                  </RouteLink>
+                )}
+              </p>
             )}
             {canOfferApt(vm, dockerUpdatesEnabled) && (
               <div>

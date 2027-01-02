@@ -35,7 +35,7 @@ describe("quick search", () => {
   test("without a query it lists containers and pages, but no actions", () => {
     expect(find("  ")).toEqual({
       Containers: ["proxy", "paperless", "gitea", "old-gitea"],
-      Pages: ["Guests", "Updates", "Activity", "Host"],
+      Pages: ["Guests", "Updates", "Activity", "Host", "Settings"],
     });
   });
 

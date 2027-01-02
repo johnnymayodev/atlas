@@ -25,6 +25,8 @@ export function useAtlas() {
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checkingCtl, setCheckingCtl] = useState(false);
   const [ctlError, setCtlError] = useState<string | null>(null);
+  const [checkingSetup, setCheckingSetup] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [jobErrors, setJobErrors] = useState<Record<number, string>>({});
   const [power, setPower] = useState<Record<number, PowerState>>({});
   const [powered, setPowered] = useState<Record<number, PowerAction>>({});
@@ -75,6 +77,21 @@ export function useAtlas() {
       setCtlError(message(err));
     } finally {
       setCheckingCtl(false);
+    }
+  };
+
+  const checkSetup = async () => {
+    setCheckingSetup(true);
+    setSetupError(null);
+    try {
+      const next = await api.checkSetup();
+      requests.current++;
+      setOverview(next);
+      setLoadError(null);
+    } catch (err) {
+      setSetupError(message(err));
+    } finally {
+      setCheckingSetup(false);
     }
   };
 
@@ -137,6 +154,10 @@ export function useAtlas() {
     checkingCtl,
     ctlError,
     checkCtl,
+    /** Looking at the setup again, and why Atlas couldn't be asked to. */
+    checkingSetup,
+    setupError,
+    checkSetup,
     jobErrors,
     power,
     /** The last power action that went through, per CT, until the next one starts. */

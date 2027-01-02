@@ -65,6 +65,8 @@ export class AtlasCtlError extends Error {
      * doesn't know the verb yet).
      */
     readonly kind: "refused" | "usage" | "config" | "transport" | "outdated",
+    /** Why the host didn't let Atlas in, when that's what went wrong. */
+    readonly problem: "host-key" | "key-refused" | null = null,
   ) {
     super(message);
     this.name = "AtlasCtlError";
@@ -234,12 +236,14 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
         });
       });
       client.on("error", (err: Error & { level?: string }) => {
+        const keyRefused = !hostKeyRejected && err.level === "client-authentication";
         const msg = hostKeyRejected
           ? `the host key of ${options.host} doesn't match the pinned ${options.hostKeyFingerprint}`
-          : err.level === "client-authentication"
+          : keyRefused
             ? `${options.host} refused Atlas's SSH key`
             : `cannot reach ${options.host} over SSH (${err.message})`;
-        finish(() => reject(new AtlasCtlError(msg, "transport")));
+        const problem = hostKeyRejected ? "host-key" : keyRefused ? "key-refused" : null;
+        finish(() => reject(new AtlasCtlError(msg, "transport", problem)));
       });
       client.on("close", () =>
         finish(() => reject(new AtlasCtlError(`SSH connection to ${options.host} closed early`, "transport"))),

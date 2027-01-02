@@ -260,12 +260,14 @@ describe("SSH safety", () => {
     const err = await failure(ctl({ fingerprint: wrong }).status(207));
     expect(err.kind).toBe("transport");
     expect(err.message).toBe(`the host key of 127.0.0.1 doesn't match the pinned ${wrong}`);
+    expect(err.problem).toBe("host-key");
     expect(commands).toEqual([]);
   });
 
   test("a key the host doesn't accept is reported as such", async () => {
     const err = await failure(ctl({ key: otherKey.private }).status(207));
     expect(err.message).toBe("127.0.0.1 refused Atlas's SSH key");
+    expect(err.problem).toBe("key-refused");
     expect(err.message).not.toContain("PRIVATE KEY");
   });
 

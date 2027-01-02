@@ -175,9 +175,13 @@ describe("host pairing flow", () => {
   });
 });
 
+const NEEDED = "VM.Audit,VM.PowerMgmt,Sys.Audit,Datastore.Audit";
+/** What Proxmox has: the privileges of the role AtlasOps (null: no such role), whether the token has it, and those it has otherwise. */
+type Pve = { role: string | null; granted: boolean; other: string; agent: boolean };
+
 describe("setup script on the host", () => {
   /** Runs the real script with every host path inside a temp folder, and stubs for the host's commands. */
-  function runSetup(name: string, rows: Record<number, string>, existingConf?: string) {
+  function runSetup(name: string, rows: Record<number, string>, existingConf?: string, pve: Partial<Pve> = {}, tokenId = "atlas@pve!app") {
     const root = join(dir, name);
     const bin = join(root, "bin");
     for (const d of [bin, "usr/local/sbin", "etc/atlas", "etc/pve/priv", "etc/ssh", "root"].map((d) => (d === bin ? d : join(root, d)))) {
@@ -194,16 +198,34 @@ describe("setup script on the host", () => {
       install: `if [[ $1 == -d ]]; then exit 0; fi; cp "\${@: -2:1}" "\${@: -1}"; chmod 755 "\${@: -1}"`,
       "ssh-keygen": `echo "256 ${FINGERPRINT} host (ED25519)"`,
     };
+    const { role, granted, other, agent } = { role: `${NEEDED},VM.GuestAgent.Audit`, granted: true, other: "", agent: true, ...pve };
+    if (role !== null) writeFileSync(join(root, "role"), role);
+    if (granted) writeFileSync(join(root, "granted"), "");
+    writeFileSync(join(root, "calls"), "");
+    const json = `json() { printf '%s' "$1" | tr , '\\n' | awk 'NF{printf "%s\\"%s\\":1", s, $0; s=","}'; }`;
+    stubs.pvesh = `${json}; [[ -f "${root}/role" ]] || exit 2; echo "{$(json "$(cat "${root}/role")")}"`;
+    stubs.pveum = `${json}
+case "$1 $2 $3" in
+  "user token permissions")
+    [[ "$4!$5" == 'atlas@pve!app' ]] || exit 2
+    echo "{\\"/\\":{$(json "${other},$([[ -f "${root}/granted" ]] && cat "${root}/role" 2>/dev/null)")}}" ;;
+  "role modify AtlasOps")
+    echo "$*" >>"${root}/calls"
+    ${agent ? "" : `[[ "$*" != *GuestAgent* ]] || { echo "invalid privilege" >&2; exit 255; }`}
+    printf ',%s' "\${@: -1}" >>"${root}/role" ;;
+  "acl modify /") echo "$*" >>"${root}/calls"; touch "${root}/granted" ;;
+  *) exit 1 ;;
+esac`;
     for (const [cmd, body] of Object.entries(stubs)) {
       writeFileSync(join(bin, cmd), `#!/bin/bash\n${body}\n`);
       chmodSync(join(bin, cmd), 0o755);
     }
-    const script = buildSetupScript({ atlasOrigin: ORIGIN, token: "t", publicKey: "ssh-ed25519 AAAA" }).replace(
+    const script = buildSetupScript({ atlasOrigin: ORIGIN, token: "t", publicKey: "ssh-ed25519 AAAA", tokenId }).replace(
       /(?<![\w}.])\/(usr\/local\/sbin|etc|root)(?=\/)/g,
       `${root}/$1`,
     );
     const r = Bun.spawnSync(["bash"], { stdin: Buffer.from(script), env: { PATH: `${bin}:${process.env.PATH}` }, stderr: "pipe" });
-    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), conf: readFileSync(conf, "utf8") };
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), conf: readFileSync(conf, "utf8"), calls: readFileSync(join(root, "calls"), "utf8") };
   }
 
   const GITEA = "gitea/gitea:1\t/opt/gitea\n";
@@ -231,5 +253,51 @@ describe("setup script on the host", () => {
     const own = runSetup("own", { 211: "atlas:dev\t/opt/atlas\n" });
     expect(own.code).toBe(0);
     expect(own.conf).not.toContain("[211]");
+  });
+
+  const AGENT = "role modify AtlasOps --append 1 --privs VM.GuestAgent.Audit\n";
+  const GRANT = "acl modify / --users atlas@pve --roles AtlasOps\nacl modify / --tokens atlas@pve!app --roles AtlasOps\n";
+
+  test("a token with every permission is left alone", () => {
+    const r = runSetup("perms-ok", {});
+    expect([r.code, r.err, r.calls]).toEqual([0, "", ""]);
+    expect(r.out).toContain("It has all it needs.");
+  });
+
+  test("adds only what the role lacks, and says what", () => {
+    const r = runSetup("perms-add", {}, undefined, { role: "VM.Audit,Sys.Audit,Datastore.Audit" });
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.calls).toBe(`role modify AtlasOps --append 1 --privs VM.PowerMgmt\n${AGENT}`);
+    expect(r.out).toContain("Added to the role AtlasOps: VM.PowerMgmt\n");
+    expect(r.out).toContain("Added to the role AtlasOps: VM.GuestAgent.Audit");
+  });
+
+  test("a Proxmox without the guest agent privilege still gets the rest", () => {
+    const r = runSetup("perms-old", {}, undefined, { role: "VM.Audit", agent: false });
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.calls).toBe(`role modify AtlasOps --append 1 --privs VM.PowerMgmt,Sys.Audit,Datastore.Audit\n${AGENT}`);
+    expect(r.out).toContain("Proxmox VE 9 or later");
+  });
+
+  test("gives the role to a token that doesn't have it", () => {
+    expect(runSetup("perms-grant", {}, undefined, { granted: false }).calls).toBe(GRANT);
+  });
+
+  test("a role with another name stays as it is, and the script says what it lacks", () => {
+    const r = runSetup("perms-named", {}, undefined, { role: null, other: NEEDED });
+    expect([r.code, r.calls]).toEqual([0, ""]);
+    expect(r.out).toContain("It lacks VM.GuestAgent.Audit. There's no role called AtlasOps");
+  });
+
+  test("a token it can't read doesn't stop the setup", () => {
+    const r = runSetup("perms-gone", { 207: GITEA }, undefined, {}, "atlas@pve!gone");
+    expect([r.code, r.calls]).toEqual([0, ""]);
+    expect(r.conf).toContain("[207]");
+  });
+
+  test("a token ID that Proxmox couldn't have never gets into the script", () => {
+    const script = buildSetupScript({ atlasOrigin: ORIGIN, token: "t", publicKey: "ssh-ed25519 AAAA", tokenId: "x'; touch /tmp/y #@pve!a" });
+    expect(script).not.toContain("touch /tmp/y");
+    expect(script).not.toContain("pveum");
   });
 });

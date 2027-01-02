@@ -71,7 +71,7 @@ function atlasCtlFrom(config: Config, db?: Db): Services["atlasCtl"] {
   const hostKey = s.hostKey ?? (db ? getSetting(db, "ssh_host_key") : null);
   if (!s.host) return new NotConfiguredError("atlas-ctl isn't set up: ATLAS_PVE_URL or ATLAS_SSH_HOST is missing");
   if (!hostKey) return new NotConfiguredError("atlas-ctl isn't set up: ATLAS_SSH_HOST_KEY is missing");
-  if (!existsSync(s.keyPath)) return new NotConfiguredError(`atlas-ctl isn't set up: no SSH key at ${s.keyPath}`);
+  if (!existsSync(s.keyPath)) return new NotConfiguredError(`atlas-ctl isn't set up: no SSH key at ${s.keyPath}`, true);
   try {
     return createAtlasCtl({
       host: s.host,
@@ -81,6 +81,6 @@ function atlasCtlFrom(config: Config, db?: Db): Services["atlasCtl"] {
       hostKeyFingerprint: hostKey,
     });
   } catch (err) {
-    return new NotConfiguredError(`atlas-ctl isn't set up: ${(err as Error).message}`);
+    return new NotConfiguredError(`atlas-ctl isn't set up: ${(err as Error).message}`, true);
   }
 }

@@ -27,9 +27,12 @@ The tag is also baked into the image as `ATLAS_VERSION`, which the web app shows
 on the Host page and uses to notice that Atlas was updated.
 
 Installs follow the `v0` tag and change only when someone updates there (see
-"Update Atlas" in `host-setup.md`). If `host/atlas-ctl` changed, say so in the
-notes: installs don't get that by themselves, and Atlas asks people to update it. After a release, set `VERSION` in
+"Update Atlas" in `host-setup.md`). After a release, set `VERSION` in
 `host-setup.md` to it.
+
+Release notes aren't enough for anything people have to change outside Atlas. Most
+won't read them. Atlas has to find it out and say so itself, through a check in
+`server/src/setup.ts`. It already does for a changed `host/atlas-ctl`.
 
 ## First release only
 

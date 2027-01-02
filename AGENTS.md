@@ -48,6 +48,13 @@ Before a commit, run `bun run typecheck && bun test && bun run build`.
 - Never log secrets (API token, password hash, session key, SSH key).
 - Atlas never edits a CT's `.env` or compose files and never runs
   `docker system prune`, `volume prune` or `image prune -a`.
+- **Nobody should have to read a changelog to keep Atlas working.** Anything people
+  have to do outside Atlas (on the host, to the API token, in the compose file or
+  in `cts.conf`) needs a check in `server/src/setup.ts`, in the same change. It
+  finds out by itself whether that was done, and says how to do it. The Settings
+  page and the notices show it. See "Setup checks" in `docs/api.md`. If the setup
+  command (`server/src/pairing.ts`) can do it, let it, so people only ever need
+  that one command on the host.
 - Dark mode is true black with white text. Follow the system color scheme. No
   looping animations or spinners.
 - Ask before adding a dependency.

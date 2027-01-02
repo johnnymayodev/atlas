@@ -14,6 +14,7 @@ panel over the page it was opened from.
 | `/updates` | Containers with something to do, and those that couldn't be checked |
 | `/activity` | The latest events |
 | `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the VMs: their disks and package updates |
+| `/settings` | What Atlas needs outside itself: what has to be fixed and how, what's optional, and what works |
 | `/ct/:id` | One container, in the panel. The page behind it is Guests when the link is opened directly |
 
 Links from older versions with `/images`, `/updates` or `/power` after the ID
@@ -35,7 +36,8 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/ct-panel.tsx`, `components/ct/` | The panel, and its parts: callout, job, power, usage, images, facts, history. The job part also shows a VM's job on the Host page |
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
-| `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action, an `atlas-ctl` that doesn't match |
+| `components/app-notices.tsx` | What went wrong, above every page: no connection, a failed check or power action, and the notices below |
+| `components/setup-notices.tsx`, `lib/setup.ts` | What has to be fixed outside Atlas, as part of those notices, and which checks show where |
 | `components/job-notices.tsx` | An update, shrink or package update that failed and left no restore point, as part of those notices. Also for VMs |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
@@ -48,7 +50,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/check-updates.tsx` | Check now, or a notice with Enable updates while the host isn't paired |
 | `components/parts.tsx`, `components/ui/` | Shared parts, and shadcn-style parts on Base UI |
 | `hooks/use-atlas.ts`, `hooks/use-history.ts` | All server state and actions, and the history of one chart |
-| `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts` | Polling, URL paths, a ticking clock |
+| `hooks/use-poll.ts`, `use-route.ts`, `use-now.ts`, `use-dismissed.ts` | Polling, URL paths, a ticking clock, which notices were dismissed in this browser |
 | `lib/route.ts`, `components/route-link.tsx` | What each URL path means, and links to them |
 | `lib/status.ts` | What each CT's pill and callout say, and which actions are offered |
 | `lib/ct-icon.ts` | Matches an icon to a CT by its images, then its name |
@@ -253,11 +255,32 @@ back. When the packages ask for a reboot, the result says so, and Atlas leaves t
 to you. If `atlas-ctl` is too old for this, the dialog has the same button as for
 shrinking.
 
+## Settings
+
+Shows the setup checks of the API (see "Setup checks" in `api.md`): everything
+outside Atlas that it depends on. People shouldn't have to read release notes to
+find out that they have to change something on the host or in their compose file.
+
+- **What needs fixing** comes first, each with what's wrong and numbered steps with
+  commands to copy. The menu shows how many there are, and a notice above every
+  other page names them until they're fixed. It can't be dismissed.
+- **Optional** is what Atlas works without. When nothing needs fixing, a notice
+  names what's new there. It goes away for good in that browser with Dismiss or
+  after a visit to Settings. It doesn't name `atlas-ctl`, because the pages that
+  need it already have Enable updates.
+- **Can't tell yet** and **Working** are a line each.
+
+Check again makes Atlas look at everything right now. Without it, it finds out by
+itself after a while.
+
+On phones Settings is an icon next to Search, because the bar has no room for a
+fifth page.
+
 ## atlas-ctl
 
-When the host's `atlas-ctl` isn't the one that belongs to this version of Atlas, a
-notice above every page says so until it's replaced. Its button shows the setup
-command. The dialog waits for the command to report back and then says it's done.
+When the host's `atlas-ctl` isn't the one that belongs to this version of Atlas,
+that's one of the [setup checks](#settings). Its button on the Settings page shows
+the setup command. The dialog waits for the command to report back and then says it's done.
 The command works for 15 minutes. After that the dialog says it has expired and
 offers a new one.
 
@@ -349,6 +372,9 @@ fails when text on any surface drops below 4.5:1.
 - CT 211 is Atlas. Its update stops the stub server for a few seconds and starts
   it as a newer version. `ATLAS_STUB=bad-release` makes that update fail and roll
   back.
+- `ATLAS_STUB=setup` has things to fix outside Atlas: a token without
+  `VM.PowerMgmt`, a storage that doesn't exist, an outdated `atlas-ctl`, and a
+  mistake in `cts.conf` that shows once the setup command has run.
 - `ATLAS_STUB=pve-down` makes Proxmox unreachable.
 - `ATLAS_STUB=new` starts before the password is set and the host is paired. To
   finish pairing, paste any `SHA256:` fingerprint of 43 characters.

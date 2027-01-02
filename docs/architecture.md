@@ -65,6 +65,7 @@ table; env vars take precedence when set.
 | `pairing.ts` | Auto-generates Atlas's SSH keypair and serves the one-command host pairing flow |
 | `settings.ts` | Read/write helpers for SQLite `settings` |
 | `ops.ts` | Joins Proxmox, atlas-ctl and the registry; writes `managed_cts`, `image_checks`, `events` |
+| `setup.ts` | The setup checks: what has to be done outside Atlas, and how (see `api.md`) |
 | `api-types.ts` | Types of the API answers, shared with the web app (types only) |
 | `services.ts` | Builds and reloads the Proxmox and atlas-ctl clients from config + settings |
 | `atlas-ctl.ts` | SSH client for the `atlas-ctl` verbs |

@@ -53,7 +53,13 @@ built to limit the damage even if its own container is breached.
   token (valid 15 min, created only by an authenticated admin via
   `POST /api/pair/start`). `POST /api/pair/complete` accepts only a validated
   `SHA256:…` host key fingerprint and optional numeric `selfCt` and consumes
-  the token on success.
+  the token on success. The setup script runs as root on the host. Besides
+  installing `atlas-ctl` and the key, it adds what Atlas's API token lacks to the
+  role `AtlasOps` and prints it. Which privileges those can be is fixed in
+  `server/src/setup.ts` (the ones above), it takes none away, and it leaves a role
+  with another name alone. So a privilege you removed from `AtlasOps` on purpose
+  comes back when you run the command again. Use a role with another name to
+  prevent that.
 - **SSH client** (`server/src/atlas-ctl.ts`, the `ssh2` package). The host
   key is pinned: `ATLAS_SSH_HOST_KEY` (or the fingerprint saved during pairing)
   is compared on every connection, and a mismatch stops the connection before

@@ -61,12 +61,15 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   // The command makes Atlas ask the host again. For "updates" it also prints lines to add, so the text has to stay.
   const ctl = atlas.overview?.atlasCtl;
   const [askedBefore, setAskedBefore] = useState(ctl?.checkedAt ?? null);
+  const [pairedBefore, setPairedBefore] = useState(ctl?.pairedAt ?? null);
   // As it was when the dialog opened, so the title doesn't change when the command has run.
   const [wasOutdated] = useState(ctl?.state === "outdated");
   const checkedSince = again && reason !== "updates" && ctl !== undefined && ctl.checkedAt !== askedBefore;
   const updated = checkedSince && ctl.state === "current";
   // The command ran and used up its token, but Atlas can't reach the helper. Waiting on won't change that.
-  const unreachable = checkedSince && ctl.state === "unreachable";
+  // Atlas also asks by itself while the helper is away, so an answer alone doesn't mean that the command ran.
+  const ran = checkedSince && ctl.pairedAt !== null && ctl.pairedAt !== pairedBefore && (ctl.checkedAt ?? 0) >= ctl.pairedAt;
+  const unreachable = ran && ctl.state === "unreachable";
 
   // Only the answer to the last request counts: each one makes the command before it useless.
   const asked = useRef(0);
@@ -76,6 +79,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
     // The command before is used up or about to be.
     setPairing(null);
     setAskedBefore(ctl?.checkedAt ?? null);
+    setPairedBefore(ctl?.pairedAt ?? null);
     api.pairStart().then(
       (res) => {
         if (mine !== asked.current) return;
@@ -181,10 +185,17 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
               : "Run this command once as root on your Proxmox host: in the Proxmox web UI, select your node, open Shell, and paste it there. Don't run it inside a container. It installs a restricted helper, authorizes Atlas's SSH key, and finds your Docker Compose containers automatically."}
           </AlertDialogDescription>
         )}
+        {!updated && !connected && (
+          <p className="mt-2 text-sm text-muted-foreground">
+            It also adds the permissions Atlas's API token lacks to its role, like the read-only one for how full VM disks are, and prints what it added.
+          </p>
+        )}
 
         {updated ? (
           <Notice tone="ok" role="status" className="mt-4">
             Done. atlas-ctl on your Proxmox host now matches this version of Atlas.
+            {atlas.overview?.setup.some((i) => i.id === "permissions" && i.state === "attention") &&
+              " The API token still lacks permissions. The command printed why."}
           </Notice>
         ) : unreachable ? (
           <Notice tone="bad" role="alert" className="mt-4" actions={<Button variant="secondary" onClick={start}>Get a new command</Button>}>

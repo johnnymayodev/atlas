@@ -16,7 +16,7 @@ export type CommandGroup = { label: string; items: Command[] };
 const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "restart", shutdown: "shutdown stop turn off", stop: "kill" };
 
 /** Other words people type for a page. */
-const PAGE_ALSO: Partial<Record<Page, string>> = { guests: "containers cts vms virtual machines" };
+const PAGE_ALSO: Partial<Record<Page, string>> = { guests: "containers cts vms virtual machines", settings: "setup problems fix help health permissions" };
 
 /**
  * Containers by name, ID, address or image, then pages, then actions. Every word

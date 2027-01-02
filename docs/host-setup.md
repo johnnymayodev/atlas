@@ -75,6 +75,11 @@ That command:
 - Appends Atlas's auto-generated SSH public key to `/etc/pve/priv/authorized_keys`
   with `restrict,command="/usr/local/sbin/atlas-ctl"` (backing up the file to
   `/root/authorized_keys.before-atlas` first).
+- Adds what Atlas's API token lacks to the role `AtlasOps`, and prints what it
+  added. That's the four privileges from step 1 and, on Proxmox VE 9 or later, the
+  read-only `VM.GuestAgent.Audit` for [VM disk usage](#see-how-full-vm-disks-are).
+  If the token or its user doesn't have the role, they get it on `/`. Nothing is
+  taken away, and a role with another name stays as it is.
 - Scans your running LXC containers for Docker Compose apps and creates
   `/etc/atlas/cts.conf` (leaving any existing `cts.conf` untouched).
 - Sends the host's SSH key fingerprint (and Atlas's own CT ID, if detected)
@@ -99,6 +104,13 @@ VM has to be shut down and started once after turning it on.
 
 Make a full backup of a container before updating or shrinking it with Atlas for
 the first time. Restore points live on the same host as the container.
+
+## When something doesn't work
+
+Open **Settings** in Atlas. It lists everything outside Atlas that it needs, like
+the token's permissions, `atlas-ctl` and `cts.conf`, and shows the steps for
+whatever is missing. Atlas also shows a notice when something there needs you,
+for example after an update.
 
 ## Optional hardening & settings
 
@@ -139,7 +151,8 @@ Compose would read its `$` signs as variables.
 Proxmox can't look inside a VM, so without this Atlas only shows the size of its
 disk and can't warn about it. Containers and storage need nothing extra.
 
-On **Proxmox VE 9 or later**, add one read-only privilege to Atlas's role:
+This needs **Proxmox VE 9 or later**, and one more read-only privilege in Atlas's
+role. The command from step 3 adds it. Without that command, add it yourself:
 
 ```bash
 pveum role modify AtlasOps --append 1 --privs VM.GuestAgent.Audit

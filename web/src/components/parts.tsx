@@ -24,21 +24,24 @@ export const boxClass = "min-w-0 rounded-lg border bg-card";
 
 /** A titled box on a page. */
 /** With an `id`, a link elsewhere can scroll to it and put the keyboard there. */
-export function Box({ id, title, aside, className, children }: { id?: string; title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
+export function Box({ id, title, icon, aside, className, children }: { id?: string; title: string; icon?: ReactNode; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
     <section id={id} tabIndex={id ? -1 : undefined} className={cn(boxClass, "scroll-mt-4 p-4", className)}>
-      <Section title={title} aside={aside}>
+      <Section title={title} icon={icon} aside={aside}>
         {children}
       </Section>
     </section>
   );
 }
 
-export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function Section({ title, icon, aside, children }: { title: string; icon?: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h2 className="text-sm font-semibold">{title}</h2>
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
+          {icon}
+          {title}
+        </h2>
         {aside && <div className="text-xs text-muted-foreground">{aside}</div>}
       </div>
       {children}

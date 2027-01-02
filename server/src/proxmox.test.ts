@@ -134,6 +134,7 @@ describe("setup", () => {
     const err = await rejects(() => c.listCts());
     expect(err.message).toContain("multiple nodes (pve1, pve2)");
     expect(err.message).toContain("ATLAS_PVE_NODE");
+    expect((err as ProxmoxError).problem).toBe("node");
   });
 
   test("fails clearly when no nodes are returned", async () => {
@@ -219,6 +220,19 @@ describe("host and CT details for the overview", () => {
       active: true,
     });
     await rejects(() => c.storageStatus("../x"));
+  });
+
+  test("the storages, and which can hold containers", async () => {
+    const { c } = client({
+      "GET /nodes/pve/storage": data([{ storage: "local", content: "iso,vztmpl,backup" }, { storage: "local-zfs", content: "images,rootdir" }, { storage: "x y" }]),
+    });
+    expect(await c.storages()).toEqual([{ name: "local", guests: false }, { name: "local-zfs", guests: true }]);
+  });
+
+  test("the token's privileges, from every path, also those that don't propagate", async () => {
+    const { c } = client({ "GET /access/permissions": data({ "/": { "Sys.Audit": 1 }, "/vms": { "Sys.Audit": 1, "VM.Audit": 0 } }) });
+    expect([...(await c.privileges())].sort()).toEqual(["Sys.Audit", "VM.Audit"]);
+    expect((await client({ "GET /access/permissions": data({}) }).c.privileges()).size).toBe(0);
   });
 
   test("CT IP from net0", async () => {
@@ -498,6 +512,7 @@ describe("errors never leak the token", () => {
     );
     const err = await rejects(() => c.listCts());
     expect(err.message).toBe("Proxmox did not answer within 0.05 s");
+    expect((err as ProxmoxError).problem).toBe("unreachable");
   });
 });
 
@@ -561,6 +576,7 @@ describe("TLS verification against the cluster CA", () => {
     const err = await rejects(() => real(evil.port!).listCts());
     expect(err).toBeInstanceOf(ProxmoxError);
     expect(err.message).toBe(`cannot reach Proxmox at 127.0.0.1:${evil.port} (self signed certificate)`);
+    expect((err as ProxmoxError).problem).toBe("certificate");
   });
 
   test("a self-signed cert is accepted when no CA is set (default LAN mode)", async () => {

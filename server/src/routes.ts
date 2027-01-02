@@ -72,6 +72,14 @@ export function installRoutes(app: Hono, ops: Ops) {
     }
   });
 
+  app.post("/api/setup/check", async (c) => {
+    try {
+      return c.json(await ops.recheckSetup());
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
   app.post("/api/atlas-ctl/check", async (c) => c.json(await ops.checkAtlasCtl()));
 
   app.get("/api/events", (c) => {
