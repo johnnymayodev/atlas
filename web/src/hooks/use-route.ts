@@ -14,7 +14,7 @@ function subscribe(fn: () => void) {
 
 const currentPage = () => pageOf(location.pathname, (history.state as { under?: unknown } | null)?.under);
 
-/** Opens a page at its top. A container opens over the page that's there, which stays where it is. */
+/** Opens a page at its top. A container or a VM opens over the page that's there, which stays where it is. */
 export function navigate(path: string) {
   if (path === location.pathname) return;
   const under = currentPage();
@@ -24,7 +24,7 @@ export function navigate(path: string) {
   for (const fn of listeners) fn();
 }
 
-/** What the URL asks for, and the page to show: with a container open, the one behind it. */
+/** What the URL asks for, and the page to show: with a panel open, the one behind it. */
 export function useRoute() {
   const path = useSyncExternalStore(subscribe, () => location.pathname);
   const page = useSyncExternalStore(subscribe, currentPage);

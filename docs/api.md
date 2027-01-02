@@ -23,10 +23,11 @@ from 1 to 9999, or for apt one of three modes and whether to use sudo. Proxmox g
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `POST /api/atlas-ctl/check` | Ask the host which `atlas-ctl` it has. Answers with `atlasCtl` as in the [overview](#overview), also when the host can't be reached |
 | `POST /api/setup/check` | Look at everything outside Atlas again, for Check again in Settings. Reads the token's permissions and asks the host for its `atlas-ctl`. Does a whole check when one of the [setup checks](#setup-checks) that come from it isn't `ok`. Answers with the new overview |
-| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, only that CT's events, without the host-wide checks |
+| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, only the events of that CT or VM, without the host-wide checks |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed or has a job or restore point, and its 50 latest events |
 | `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
 | `GET /api/cts/:id/history?range=day` | The same for one CT |
+| `GET /api/vms/:id/history?range=day` | The same for one VM |
 | `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point. Also for a VM's ID, after apt ran in it |
 | `GET /api/cts/:id/log` | The last job's log, as plain text. Also for a VM's ID |
 | `POST /api/cts/:id/update` | Start an update. 202 with `{ct, job, unit}` |
@@ -188,7 +189,8 @@ Follow the job with `GET /api/cts/:id/job`, and end it with `finalize` or
 
 `{"points": [{"at": 1800000000000, "cpu": 0.12, "mem": 536870912}]}`, oldest
 first. `at` is in ms, `cpu` is 0–1 of the cores, `mem` is in bytes. `cpu` and
-`mem` are null where Proxmox recorded nothing, e.g. while a CT was off.
+`mem` are null where Proxmox recorded nothing, e.g. while a CT or VM was off. A VM's `mem` can
+include its own file cache, and is never more than the memory it has.
 
 | `range` | One point per |
 |---|---|
@@ -197,7 +199,7 @@ first. `at` is in ms, `cpu` is 0–1 of the cores, `mem` is in bytes. `cpu` and
 | `week` | 30 minutes |
 
 Any other range is a 400. The numbers come from Proxmox's own records on every
-request. Atlas stores none, so a container has history from before Atlas was
+request. Atlas stores none, so a container or VM has history from before Atlas was
 installed.
 
 ## Errors

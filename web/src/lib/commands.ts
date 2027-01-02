@@ -1,11 +1,12 @@
 // What quick search finds. No DOM here, so it can be tested.
-import type { CtView, PowerAction } from "../../../server/src/api-types";
+import type { CtView, PowerAction, VmView } from "../../../server/src/api-types";
 import { shortImage } from "./format";
-import { ctPath, PAGE_TITLE, PAGES, type Page, pagePath } from "./route";
-import { type ConfirmRequest, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions } from "./status";
+import { ctPath, PAGE_TITLE, PAGES, type Page, pagePath, vmPath } from "./route";
+import { type ConfirmRequest, blockedReason, canOfferUpdate, ctName, decision, isActive, POWER_LABEL, powerActions, vmName } from "./status";
 
 export type Command = { id: string; label: string } & (
   | { type: "ct"; ct: CtView; path: string; detail: string }
+  | { type: "vm"; path: string; detail: string }
   | { type: "page"; page: Page; path: string }
   | { type: "action"; action: ConfirmRequest }
 );
@@ -19,11 +20,11 @@ const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "rest
 const PAGE_ALSO: Partial<Record<Page, string>> = { guests: "containers cts vms virtual machines", settings: "setup problems fix help health permissions" };
 
 /**
- * Containers by name, ID, address or image, then pages, then actions. Every word
+ * Containers by name, ID, address or image, VMs by name or ID, then pages, then actions. Every word
  * has to match. Without a query there are no actions, because each container has
  * a few. `powering` holds the CTs with a power task running.
  */
-export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query: string): CommandGroup[] {
+export function findCommands(cts: CtView[], vms: VmView[], powering: ReadonlySet<number>, query: string): CommandGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const typed = words.join(" ");
   const matches = (text: string) => words.every((w) => text.toLowerCase().includes(w));
@@ -40,6 +41,9 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
     const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}${ct.status === "stopped" ? ", stopped" : ""}`;
     return [{ type: "ct", id: `ct-${ct.id}`, label: ctName(ct), ct, path: ctPath(ct.id), detail }];
   });
+  const machines = vms
+    .filter((vm) => matches(`${vmName(vm)} VM ${vm.id}`))
+    .map((vm): Command => ({ type: "vm", id: `vm-${vm.id}`, label: vmName(vm), path: vmPath(vm.id), detail: `VM ${vm.id}${vm.status === "stopped" ? ", stopped" : ""}` }));
   const pages: Command[] = PAGES.filter((p) => matches(`${PAGE_TITLE[p]} ${PAGE_ALSO[p] ?? ""}`)).map(
     (page): Command => ({ type: "page", id: page, label: PAGE_TITLE[page], page, path: pagePath(page) }),
   );
@@ -56,6 +60,7 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
 
   return [
     { label: "Containers", items: sorted(containers) },
+    { label: "Virtual machines", items: sorted(machines) },
     { label: "Pages", items: sorted(pages) },
     { label: "Actions", items: sorted(actions) },
   ].filter((g) => g.items.length > 0);

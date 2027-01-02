@@ -1,11 +1,11 @@
 // Small pieces that several pages use.
 import type { ReactNode } from "react";
-import { CtLink } from "@/components/route-link";
+import { CtLink, VmLink } from "@/components/route-link";
 import { Meter } from "@/components/ui/meter";
 import type { CtView, DiskThresholds, EventView, VmView } from "@/lib/api";
 import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { ago } from "@/lib/format";
-import { vmName, withoutKept } from "@/lib/status";
+import { withoutKept } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** The title of a page, what's new, and what to do on it. */
@@ -88,9 +88,16 @@ export function UsageBar({ label, text, pct, plain, limits, note }: {
   );
 }
 
-/** `cts` adds the name of the container each event is about, as a link if it's still there. `vms` does that for VMs, without a link. */
-export function History({ events, now, cts, vms }: { events: EventView[]; now: number; cts?: CtView[]; vms?: VmView[] }) {
-  if (!events.length) return <p className="text-muted-foreground">Nothing yet. {cts ? "Checks, updates" : "Updates"} and power actions show up here.</p>;
+/** `cts` and `vms` add the name of the one each event is about, as a link if it's still there. */
+export function History({ events, now, cts, vms, empty }: {
+  events: EventView[];
+  now: number;
+  cts?: CtView[];
+  vms?: VmView[];
+  /** What to say when there are none. */
+  empty?: string;
+}) {
+  if (!events.length) return <p className="text-muted-foreground">{empty ?? `Nothing yet. ${cts ? "Checks, updates" : "Updates"} and power actions show up here.`}</p>;
   return (
     <ul className="divide-y">
       {events.map((e) => {
@@ -99,7 +106,7 @@ export function History({ events, now, cts, vms }: { events: EventView[]; now: n
         return (
           <li key={e.id} className="flex justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
             <div className="min-w-0 wrap-anywhere">
-              {cts && e.ct !== 0 && <p>{ct ? <CtLink ct={ct} /> : <span className="font-semibold">{vm ? vmName(vm) : `CT ${e.ct}`}</span>}</p>}
+              {cts && e.ct !== 0 && <p>{ct ? <CtLink ct={ct} /> : vm ? <VmLink vm={vm} /> : <span className="font-semibold">{`CT ${e.ct}`}</span>}</p>}
               {/* The server writes events as sentences, and those about something that went wrong say "failed". */}
               <p className={cn(/\bfailed\b/i.test(e.message) ? "text-destructive" : cts && e.ct !== 0 && "text-muted-foreground")}>{withoutKept(e.message)}</p>
             </div>

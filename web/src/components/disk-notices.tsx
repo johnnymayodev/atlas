@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { CtLink, HostBoxLink } from "@/components/route-link";
+import { CtLink, HostBoxLink, RouteLink } from "@/components/route-link";
 import { Notice } from "@/components/ui/notice";
 import type { DiskLevel, DiskWarning, Overview } from "@/lib/api";
 import { diskAmount, diskName, LEVEL_TEXT } from "@/lib/disk";
+import { vmPath } from "@/lib/route";
 
 const LEVELS: { level: DiskLevel; title: string }[] = [
   { level: "critical", title: "Almost full" },
@@ -39,13 +40,13 @@ export function DiskNotices({ overview: { disk, cts }, brief }: {
   );
 }
 
-/** A container opens its panel. VMs and the storage are on the Host page, with their sizes: the link goes to their box there. */
+/** A container or a VM opens its panel. The storage is on the Host page: the link goes to its box there. */
 export function DiskLink({ warning: w, cts, children }: { warning: DiskWarning; cts: Overview["cts"]; children?: ReactNode }) {
   const ct = w.kind === "ct" ? cts.find((c) => c.id === w.id) : undefined;
   if (ct) return <CtLink ct={ct} className="underline max-split:inline-block max-split:py-2" />;
-  return (
-    <HostBoxLink box={w.kind === "vm" ? "vm-disks" : "host-details"} className="rounded-xs font-semibold underline max-split:inline-block max-split:py-2">
-      {children ?? [diskName(w).name, w.mount].filter(Boolean).join(" ")}
-    </HostBoxLink>
-  );
+  const link = {
+    className: "rounded-xs font-semibold underline max-split:inline-block max-split:py-2",
+    children: children ?? [diskName(w).name, w.mount].filter(Boolean).join(" "),
+  };
+  return w.kind === "vm" && w.id !== null ? <RouteLink to={vmPath(w.id)} {...link} /> : <HostBoxLink box="host-details" {...link} />;
 }

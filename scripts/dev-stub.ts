@@ -506,7 +506,7 @@ const proxmox: ProxmoxClient = {
   history: async (id, range) => {
     reachable();
     if (id === null) return madeUpHistory(range, 3, { cpu: 0.11, mem: 12.4 * GiB, maxmem: 62.7 * GiB });
-    const c = find(id);
+    const c = vms.find((v) => v.vmid === id) ?? find(id);
     if (c.status === "running") return madeUpHistory(range, id, c);
     // Off for the last third of whatever is shown.
     const [slot, count] = SLOTS[range];

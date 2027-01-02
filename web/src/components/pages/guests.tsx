@@ -43,7 +43,7 @@ export function GuestsPage(props: PageProps & { open?: number }) {
 /** The host at a glance. CPU and memory show their last day, and lead to the full charts. The last cell is the verdict on the containers. */
 function HostStrip({ overview, now, away, onAttention }: { overview: Overview; now: number; away: boolean; onAttention: () => void }) {
   const { host, cts, vms, disk } = overview;
-  const history = useHistory(null, "day");
+  const history = useHistory("host", "day");
   const storage = host?.storage;
   const running = (guests: { status: string | null }[]) => guests.filter((g) => g.status === "running").length;
   return (

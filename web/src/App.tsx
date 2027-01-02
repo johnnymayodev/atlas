@@ -17,15 +17,16 @@ import { UpdatesPage } from "@/components/pages/updates";
 import { ShrinkDialog } from "@/components/shrink-dialog";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { VmPanel } from "@/components/vm-panel";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
 import { navigate, useRoute } from "@/hooks/use-route";
 import { useWide } from "@/hooks/use-wide";
 import { api, type HistoryRange, setSignedOutHandler } from "@/lib/api";
-import { ctPath, PAGE_TITLE, pagePath } from "@/lib/route";
+import { ctPath, PAGE_TITLE, pagePath, vmPath } from "@/lib/route";
 import { needsSetup } from "@/lib/setup";
 import { cn } from "@/lib/utils";
-import { type ActionRequest, ctName, isBroken, updateLists } from "@/lib/status";
+import { type ActionRequest, ctName, isBroken, updateLists, vmName } from "@/lib/status";
 
 type Session = { authenticated: boolean; passwordSet: boolean };
 
@@ -52,7 +53,7 @@ export function App() {
   return <Shell onSignOut={() => setSession({ ...session, authenticated: false })} />;
 }
 
-/** Loads the data and owns the dialogs. The pages and the container panel show it. */
+/** Loads the data and owns the dialogs. The pages and the panel show it. */
 function Shell({ onSignOut }: { onSignOut: () => void }) {
   const atlas = useAtlas();
   const { route, page } = useRoute();
@@ -69,41 +70,43 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const { overview } = atlas;
   const ct = route.page === "ct" ? overview?.cts.find((c) => c.id === route.id) : undefined;
-  const title = route.page !== "ct" ? PAGE_TITLE[route.page] : ct && ctName(ct);
+  const vm = route.page === "vm" ? overview?.vms.find((v) => v.id === route.id) : undefined;
+  const title = "id" in route ? (ct ? ctName(ct) : vm && vmName(vm)) : PAGE_TITLE[route.page];
 
   useEffect(() => {
     document.title = title ? `${title} · Atlas` : "Atlas";
   }, [title]);
 
   const main = useRef<HTMLElement>(null);
-  const openId = route.page === "ct" ? route.id : undefined;
+  // Proxmox never gives a container and a VM the same ID.
+  const openId = "id" in route ? route.id : undefined;
+  const openPath = "id" in route ? (route.page === "vm" ? vmPath : ctPath)(route.id) : undefined;
   const closePanel = useCallback(() => navigate(pagePath(page)), [page]);
 
-  // When the panel goes, the keyboard goes back to the container it was about.
+  // When the panel goes, the keyboard goes back to the container or VM it was about.
   // The page gets narrower next to the panel, and a notice about a failed job pushes it down. Both can move the open row out of view.
-  const openCt = overview?.cts.find((c) => c.id === openId);
   // Good news about one container is old news on another page or in another container's panel.
   // Also when its own panel closes: it was read there.
   useEffect(() => setDone((d) => (d && d.id !== openId ? null : d)), [openId]);
   useEffect(() => setDone(null), [page]);
-  const openBroken = openCt ? isBroken(openCt) : false;
+  const openBroken = ct ? isBroken(ct) : false;
   useEffect(() => {
-    if (openId === undefined) return;
-    requestAnimationFrame(() => main.current?.querySelector(`[data-slot=ct-list] a[href="${ctPath(openId)}"]`)?.closest("tr, li")?.scrollIntoView({ block: "nearest" }));
-  }, [openId, openBroken]);
+    if (openPath === undefined) return;
+    requestAnimationFrame(() => main.current?.querySelector(`[data-slot=ct-list] a[href="${openPath}"]`)?.closest("tr, li")?.scrollIntoView({ block: "nearest" }));
+  }, [openPath, openBroken]);
 
   useEffect(() => {
-    if (openId === undefined) return;
+    if (openPath === undefined) return;
     return () => {
       requestAnimationFrame(() => {
-        if (document.activeElement !== document.body || document.querySelector("[data-slot=ct-panel]")) return;
+        if (document.activeElement !== document.body || document.querySelector("[data-slot=guest-panel]")) return;
         // Its row in the list, not its name in a notice above it.
-        const at = `a[href="${ctPath(openId)}"]`;
+        const at = `a[href="${openPath}"]`;
         const link = main.current?.querySelector<HTMLElement>(`[data-slot=ct-list] ${at}`) ?? main.current?.querySelector<HTMLElement>(at);
         (link ?? main.current)?.focus({ preventScroll: true });
       });
     };
-  }, [openId]);
+  }, [openPath]);
 
   const signOut = () => api.logout().then(onSignOut, (err: Error) => setSignOutError(err.message));
 
@@ -169,9 +172,11 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {page === "settings" && <SettingsPage {...props} />}
         </main>
       </div>
-      {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} notice={done?.id === openId && doneNotice} />}
+      {route.page === "vm" && <VmPanel {...props} id={route.id} onClose={closePanel} />}
+      {route.page === "ct" && <CtPanel {...props} id={route.id} onClose={closePanel} notice={done?.id === route.id && doneNotice} />}
       <QuickSearch
         cts={overview.cts}
+        vms={overview.vms}
         atlas={atlas}
         open={searchOpen}
         onOpenChange={setSearchOpen}

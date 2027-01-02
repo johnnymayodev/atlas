@@ -5,6 +5,7 @@ import type {
   CtDetail,
   CtStatus,
   CtView,
+  EventView,
   History,
   HistoryRange,
   JobStarted,
@@ -18,6 +19,9 @@ import type {
 import { NO_DISK_REPORT } from "./disk";
 
 export type * from "../../../server/src/api-types";
+
+/** What a history is of, as its path in the API. */
+export type HistoryOf = "host" | `${"cts" | "vms"}/${number}`;
 
 export class ApiError extends Error {
   constructor(
@@ -98,9 +102,9 @@ export const api = {
   pairStart: () => post<PairingStart>("/api/pair/start"),
   pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),
   ct: (id: number) => get<CtDetail>(`/api/cts/${id}`),
-  /** Null is the host. */
-  history: (id: number | null, range: HistoryRange) =>
-    get<History>(`/api/${id === null ? "host" : `cts/${id}`}/history?range=${range}`),
+  /** The latest events of one CT or VM. */
+  events: async (id: number) => (await get<{ events: EventView[] }>(`/api/events?limit=50&ct=${id}`)).events,
+  history: (of: HistoryOf, range: HistoryRange) => get<History>(`/api/${of}/history?range=${range}`),
   /** Also for a VM, like the log. */
   job: (id: number) => get<CtStatus>(`/api/cts/${id}/job`),
   log: async (id: number) => (await request(`/api/cts/${id}/log`)).text(),

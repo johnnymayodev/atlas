@@ -5,7 +5,7 @@ import { CtRowActions } from "@/components/ct/ct-actions";
 import { CtIcon } from "@/components/ct-icon";
 import type { PageProps } from "@/components/page";
 import { boxClass } from "@/components/parts";
-import { CtLink, HostBoxLink, openHostBox } from "@/components/route-link";
+import { CtLink, RouteLink, VmLink } from "@/components/route-link";
 import { RunState, StatusPill } from "@/components/status-pill";
 import { Input } from "@/components/ui/input";
 import { Meter } from "@/components/ui/meter";
@@ -15,8 +15,8 @@ import type { CtView, DiskThresholds, VmView } from "@/lib/api";
 import { GUEST_FILTERS, type GuestFilter, isVm, matchesGuest, nextSort, type Sort, type SortKey, sortByAttention, sortGuests } from "@/lib/guest-list";
 import { LEVEL_TEXT, NO_USAGE, USAGE_LIMITS, usageLevel, vmDisk } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
-import { ctPath } from "@/lib/route";
-import { type Checks, ctStatus, isBroken, vmName } from "@/lib/status";
+import { ctPath, vmPath } from "@/lib/route";
+import { type Checks, ctStatus, isBroken, jobStatus, vmName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** Columns that go away as the table gets narrower. The narrowest shows them under the name. */
@@ -60,7 +60,7 @@ export function GuestTable({ cts, vms, limits, checks, open, filter, onFilter, a
   const shown = guests.filter((g) => has(g, limits) && matchesGuest(g, query));
   const rows = !sort && filter === "attention" ? sortByAttention(shown, limits) : sortGuests(shown, sort);
 
-  // The whole row opens the container, or the disks of the VM. The name is the link, for the keyboard and new tabs.
+  // The whole row opens the panel. The name is the link, for the keyboard and new tabs.
   const openRow = (e: MouseEvent, open: () => void) => {
     if ((e.target as Element).closest("a, button, [role=menu]") || !e.currentTarget.contains(e.target as Node)) return;
     if (!getSelection()?.isCollapsed) return; // copying an address
@@ -139,7 +139,7 @@ export function GuestTable({ cts, vms, limits, checks, open, filter, onFilter, a
           </thead>
           <tbody className="divide-y @max-2xl:border-t">
             {rows.map((ct) => {
-              if (isVm(ct)) return <VmRow key={ct.id} vm={ct} limits={limits} onClick={(e) => openRow(e, () => openHostBox("vm-disks"))} />;
+              if (isVm(ct)) return <VmRow key={ct.id} vm={ct} limits={limits} open={ct.id === open} onClick={(e) => openRow(e, () => navigate(vmPath(ct.id)))} />;
               const power = atlas.power[ct.id];
               const on = ct.status === "running";
               const disk = on ? percent(ct.disk, ct.maxdisk) : null;
@@ -193,25 +193,25 @@ export function GuestTable({ cts, vms, limits, checks, open, filter, onFilter, a
   );
 }
 
-/** A VM's row. Atlas doesn't check its apps, so there's nothing about them. Its packages are updated on the Host page, where the row leads. */
-function VmRow({ vm, limits, onClick }: { vm: VmView; limits: DiskThresholds; onClick: (e: MouseEvent) => void }) {
+/** A VM's row. Atlas doesn't check its apps, so there's nothing about them but a package update that runs. */
+function VmRow({ vm, limits, open, onClick }: { vm: VmView; limits: DiskThresholds; open: boolean; onClick: (e: MouseEvent) => void }) {
   const on = vm.status === "running";
   const disk = vmDisk(vm);
   const low = usageLevel(disk?.percent ?? null, limits);
+  const job = jobStatus(vm.job);
   return (
-    <tr onClick={onClick} className="h-11.5 cursor-pointer hover:bg-muted">
+    <tr onClick={onClick} className={cn("h-11.5 cursor-pointer hover:bg-muted", open && "bg-selected hover:bg-selected")}>
       <td className={cn("py-1.5 pr-2.5 pl-4", low && ROW_MARK[low])}>
         <div className="flex items-center gap-2.5">
           <Monitor aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
             <p className="flex items-baseline gap-2">
-              <HostBoxLink box="vm-disks" className="rounded-xs font-semibold wrap-anywhere hover:underline">
-                {vmName(vm)}
-              </HostBoxLink>
+              <VmLink vm={vm} className="wrap-anywhere" />
               <span className="text-xs whitespace-nowrap text-muted-foreground">VM {vm.id}</span>
             </p>
-            <p className="@2xl:hidden">
+            <p className="flex flex-wrap gap-x-3 @2xl:hidden">
               <RunState ct={vm} />
+              {job && <StatusPill status={job} />}
             </p>
             {disk && low && (
               <p className={cn("font-semibold wrap-anywhere @4xl:hidden", LEVEL_TEXT[low])}>
@@ -224,9 +224,7 @@ function VmRow({ vm, limits, onClick }: { vm: VmView; limits: DiskThresholds; on
       <td className={cn("px-2.5", WIDE_CELL)}>
         <RunState ct={vm} />
       </td>
-      <td className={cn("px-2.5", WIDE_CELL)}>
-        <None />
-      </td>
+      <td className={cn("px-2.5", WIDE_CELL)}>{job ? <StatusPill status={job} /> : <None />}</td>
       <td className={cn("px-2.5", WIDER_CELL)}>{on && vm.cpu !== null ? `${Math.round(vm.cpu * 100)}%` : <None />}</td>
       <td className={cn("px-2.5", WIDER_CELL)}>
         {/* Never marked as too high: it counts the guest's file cache, so a healthy VM can sit near 100%. */}
@@ -239,9 +237,9 @@ function VmRow({ vm, limits, onClick }: { vm: VmView; limits: DiskThresholds; on
       <td className="w-px pr-3 pl-1">
         <div className="flex justify-end gap-1">
           {low === "critical" && (
-            <HostBoxLink box="vm-disks" aria-label={`See why the disk of ${vmName(vm)} needs attention`} className={cn(buttonVariants({ variant: "secondary" }))}>
+            <RouteLink to={vmPath(vm.id)} aria-label={`See why the disk of ${vmName(vm)} needs attention`} className={cn(buttonVariants({ variant: "secondary" }))}>
               See why
-            </HostBoxLink>
+            </RouteLink>
           )}
           {/* As wide as the menu of a container, so the buttons line up. */}
           <span className="size-11 split:size-8" />

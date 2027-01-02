@@ -162,9 +162,9 @@ function fakes() {
       if (!state.storages.some((x) => x.name === s)) throw new ProxmoxError(`Proxmox HTTP 500: storage '${s}' does not exist`, 500);
       return { storage: s, type: "lvmthin", ...state.pool, avail: 3, active: true };
     },
-    history: async (id: number | null, range: string) => {
+    history: async (id: number | null, range: string, kind = "lxc") => {
       down();
-      calls.push(`history ${id ?? "host"} ${range}`);
+      calls.push(`history ${id === null ? "host" : `${kind} ${id}`} ${range}`);
       return [{ at: 1_800_000_000_000, cpu: 0.5, mem: 256 }];
     },
     storages: async () => state.storages,
@@ -235,18 +235,19 @@ async function setup(services?: Services, opts: { recheckAfterPowerMs?: number; 
 }
 
 describe("history", () => {
-  test("of the host and of a CT, a day unless told otherwise", async () => {
+  test("of the host, a CT and a VM, a day unless told otherwise", async () => {
     const { get, calls } = await setup();
     const res = await get("/api/host/history");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ points: [{ at: 1_800_000_000_000, cpu: 0.5, mem: 256 }] });
     expect((await get("/api/cts/207/history?range=week")).status).toBe(200);
-    expect(calls).toEqual(["history host day", "history 207 week"]);
+    expect((await get("/api/vms/301/history?range=hour")).status).toBe(200);
+    expect(calls).toEqual(["history host day", "history lxc 207 week", "history qemu 301 hour"]);
   });
 
   test("a range or an ID it doesn't know never reaches Proxmox", async () => {
     const { get, calls } = await setup();
-    for (const path of ["/api/host/history?range=year", "/api/cts/207/history?range=", "/api/cts/2/history", "/api/cts/x/history"]) {
+    for (const path of ["/api/host/history?range=year", "/api/cts/207/history?range=", "/api/cts/2/history", "/api/cts/x/history", "/api/vms/301/history?range=year", "/api/vms/x/history"]) {
       expect((await get(path)).status).toBe(400);
     }
     expect(calls).toEqual([]);
@@ -391,7 +392,7 @@ describe("overview and Check now", () => {
 
   test("everything here needs a session", async () => {
     const { app } = await setup();
-    for (const path of ["/api/overview", "/api/cts/207", "/api/cts/207/log", "/api/cts/207/history", "/api/host/history", "/api/events"]) {
+    for (const path of ["/api/overview", "/api/cts/207", "/api/cts/207/log", "/api/cts/207/history", "/api/vms/301/history", "/api/host/history", "/api/events"]) {
       expect((await app.request(path, {}, IP)).status).toBe(401);
     }
   });

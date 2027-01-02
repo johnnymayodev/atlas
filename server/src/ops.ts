@@ -904,9 +904,9 @@ export function createOps(db: Db, services: Services, opts: {
     return status;
   }
 
-  /** Past CPU and memory use of a CT, or of the host for null. Proxmox keeps it; Atlas stores none. */
-  async function history(ct: number | null, range: HistoryRange): Promise<History> {
-    return { points: await need(services.proxmox).history(ct, range) };
+  /** Past CPU and memory use of a CT or, with `qemu`, a VM, or of the host for null. Proxmox keeps it; Atlas stores none. */
+  async function history(id: number | null, range: HistoryRange, kind: "lxc" | "qemu" = "lxc"): Promise<History> {
+    return { points: await need(services.proxmox).history(id, range, kind) };
   }
 
   return {

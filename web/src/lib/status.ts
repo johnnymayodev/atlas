@@ -38,6 +38,9 @@ const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback:
 export const JOB_NAME: Record<JobKind, string> = { update: "update", rollback: "rollback", shrink: "shrink", apt: "package update" };
 
 
+/** What a job that runs is doing. Null when none does. */
+export const jobStatus = (job: Job | null): Status | null => (job && isActive(job) ? { tone: "info", text: DOING_JOB[job.kind] } : null);
+
 /**
  * A job changed the apps after Atlas last looked at them, or the CT booted since. Atlas looks again by itself, so
  * until then what it saw before is out of date: the health from before a rollback or a reboot isn't the health now.
@@ -109,7 +112,8 @@ const stillStarting = (names: string[]) => `${names.join(", ")} ${names.length =
 /** Until there was a check, nobody knows which CTs are in cts.conf, so none is called "Not managed". */
 export function ctStatus(ct: CtView, checks: Checks = "checked"): Status {
   const { managed: m, job, restore } = ct;
-  if (job && isActive(job)) return { tone: "info", text: DOING_JOB[job.kind] };
+  const running = jobStatus(job);
+  if (running) return running;
   if (restore) {
     if (job?.status === "healthy") {
       // The health check passed back then. What the last check saw counts for more.

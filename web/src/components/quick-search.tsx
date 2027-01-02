@@ -1,5 +1,5 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import { Check, CircleArrowUp, type LucideIcon, Search, Undo2, X } from "lucide-react";
+import { Check, CircleArrowUp, type LucideIcon, Monitor, Search, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PAGE_ICON } from "@/components/nav";
 import { CtIcon } from "@/components/ct-icon";
@@ -10,7 +10,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle, isDialogOpen } from "@
 import { pageFocus } from "@/components/page";
 import type { Atlas } from "@/hooks/use-atlas";
 import { navigate } from "@/hooks/use-route";
-import type { CtView } from "@/lib/api";
+import type { CtView, VmView } from "@/lib/api";
 import { type Command, type CommandGroup, findCommands } from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { type Checks, checksOf, type ConfirmRequest, ctStatus } from "@/lib/status";
@@ -20,6 +20,7 @@ export const SEARCH_KEYS = isMac ? "⌘ K" : "Ctrl K";
 
 type Props = {
   cts: CtView[];
+  vms: VmView[];
   atlas: Atlas;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -27,7 +28,7 @@ type Props = {
   onAction: (a: ConfirmRequest) => void;
 };
 
-/** Goes to a container or a page, or asks to run an action. Ctrl K or Cmd K opens it. */
+/** Goes to a container, a VM or a page, or asks to run an action. Ctrl K or Cmd K opens it. */
 export function QuickSearch({ open, onOpenChange, onAction, ...props }: Props) {
   const picked = useRef<Command["type"] | null>(null);
 
@@ -71,10 +72,10 @@ export function QuickSearch({ open, onOpenChange, onAction, ...props }: Props) {
   );
 }
 
-function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick: (c: Command) => void }) {
+function Results({ cts, vms, atlas, onPick }: Pick<Props, "cts" | "vms" | "atlas"> & { onPick: (c: Command) => void }) {
   const [query, setQuery] = useState("");
   const powering = new Set(Object.entries(atlas.power).flatMap(([id, p]) => (p.error ? [] : [Number(id)])));
-  const groups = findCommands(cts, powering, query);
+  const groups = findCommands(cts, vms, powering, query);
 
   return (
     <Autocomplete.Root
@@ -91,8 +92,8 @@ function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick
       <div className="flex items-center gap-3 border-b pr-2 pl-4">
         <Search aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />
         <Autocomplete.Input
-          aria-label="Search containers, pages and actions"
-          placeholder="Go to a container or run an action"
+          aria-label="Search containers, VMs, pages and actions"
+          placeholder="Go to a container or VM, or run an action"
           enterKeyHint="go"
           autoCapitalize="none"
           autoCorrect="off"
@@ -132,15 +133,15 @@ function Results({ cts, atlas, onPick }: Pick<Props, "cts" | "atlas"> & { onPick
 const ACTION_ICON: Record<Exclude<ConfirmRequest["kind"], "power">, LucideIcon> = { update: CircleArrowUp, rollback: Undo2, keep: Check };
 
 function Row({ command: c, checks }: { command: Command; checks: Checks }) {
-  if (c.type === "ct") {
+  if (c.type === "ct" || c.type === "vm") {
     return (
       <>
-        <CtIcon ct={c.ct} className="size-4.5 text-muted-foreground" />
+        {c.type === "ct" ? <CtIcon ct={c.ct} className="size-4.5 text-muted-foreground" /> : <Monitor aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{c.label}</span>
           <span className="block truncate text-xs text-muted-foreground">{c.detail}</span>
         </span>
-        <StatusPill status={ctStatus(c.ct, checks)} />
+        {c.type === "ct" && <StatusPill status={ctStatus(c.ct, checks)} />}
       </>
     );
   }
