@@ -97,13 +97,13 @@ const List = ({ cts, overview, atlas, onAction, open }: PageProps & { cts: CtVie
               Start
             </Button>
           )}
-          <CtActions ct={ct} atlas={atlas} onAction={onAction} inList />
           {/* The one thing that unblocks it from here. */}
           {ct.status === "stopped" && !ct.self && !criticalOff(ct) && !isActive(ct.job) && ((canOfferUpdate(ct) && blockedReason(ct)) || (decision(ct) && ct.job?.status === "healthy")) && (
             <Button variant="secondary" disabled={isPowering(atlas, ct.id)} aria-label={`Start ${ctName(ct)}`} onClick={() => onAction({ kind: "power", id: ct.id, action: "start" })}>
               Start
             </Button>
           )}
+          <CtActions ct={ct} atlas={atlas} onAction={onAction} inList />
         </div>
       </li>
     ))}

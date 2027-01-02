@@ -68,7 +68,7 @@ export function CtActions({ ct, atlas, onAction, inList }: CtProps & { inList?: 
     </Button>
   );
   // The one to press comes first: Roll back when something went wrong.
-  return d.tone === "bad" ? (
+  return d.tone !== "info" ? (
     <>
       {rollBack}
       {keep}

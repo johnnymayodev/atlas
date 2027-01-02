@@ -69,6 +69,8 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
   const start = () => {
     const mine = ++asked.current;
     setError(null);
+    // The command before is used up or about to be.
+    setPairing(null);
     setAskedBefore(ctl?.checkedAt ?? null);
     api.pairStart().then(
       (res) => {
@@ -103,7 +105,7 @@ export function DockerUpdatesDialog({ atlas, reason, onClose }: { atlas: Atlas; 
     if (connected || updated || unreachable || expired || (again && reason === "updates")) return;
     const id = setInterval(() => void atlas.refresh(), POLL_MS);
     return () => clearInterval(id);
-  }, [atlas.refresh, connected, updated, expired, again, reason]);
+  }, [atlas.refresh, connected, updated, unreachable, expired, again, reason]);
 
   // As soon as pairing succeeds, run an initial check automatically.
   useEffect(() => {

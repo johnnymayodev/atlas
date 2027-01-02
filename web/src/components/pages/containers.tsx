@@ -79,7 +79,10 @@ const ToHost = ({ label, value, children }: { label: string; value: string; chil
 );
 
 const VERDICT = "flex items-start gap-1.5 font-semibold [&>svg]:mt-0.5";
-const PRESS = "rounded-xs text-left hover:underline max-split:-my-2.5 max-split:py-3";
+const PRESS = "rounded-xs text-left hover:underline max-split:py-3";
+// On a phone the room to press sticks out of the line, but not into a disk link next to it.
+const UP = "max-split:-mt-2.5";
+const DOWN = "max-split:-mb-2.5";
 
 /**
  * One line on all containers: how many have a problem, and how many wait for a review, which is an update or a
@@ -130,7 +133,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
   if (problems) {
     return (
       <>
-        <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-destructive")}>
+        <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, UP, !otherDisks && DOWN, "text-destructive")}>
           <CircleX aria-hidden className="size-4 shrink-0" />
           <span>
             {problems} problem{problems === 1 ? "" : "s"}
@@ -155,7 +158,7 @@ function Verdict({ overview, now, away, onAttention }: { overview: Overview; now
     return (
       <>
         {otherDisks}
-        <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, "text-warning", otherDisks && "mt-1")}>
+        <button type="button" onClick={onAttention} className={cn(VERDICT, PRESS, DOWN, otherDisks ? "mt-1" : UP, "text-warning")}>
           <TriangleAlert aria-hidden className="size-4 shrink-0" />
           <span>
             {calm && <span className="font-normal text-foreground">No problems, </span>}
