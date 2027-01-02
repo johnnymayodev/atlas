@@ -15,10 +15,10 @@ import { Notice } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import type { Atlas } from "@/hooks/use-atlas";
 import { api, ApiError, type AptMode, type AptPlan, type CtView, type VmView } from "@/lib/api";
-import { APT_CONFIRM, aptCommand } from "@/lib/apt";
+import { APT_CONFIRM, aptCommand, sudoByDefault } from "@/lib/apt";
 import { ctName, sentence, vmName } from "@/lib/status";
 
-const MODES: readonly { id: AptMode; label: string }[] = [
+export const APT_MODES: readonly { id: AptMode; label: string }[] = [
   { id: "full", label: "Both" },
   { id: "update", label: "Update only" },
   { id: "upgrade", label: "Upgrade only" },
@@ -29,6 +29,18 @@ const WHAT: Record<AptMode, string> = {
   update: "Only gets the latest package lists, and says how many packages can be upgraded. Installs nothing.",
   upgrade: "Only upgrades the packages, going by the package lists it already has.",
 };
+
+/** What an upgrade means, before it starts. */
+export const UpgradeFacts = () => (
+  <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-3">
+    <dt className="text-muted-foreground">Restore point</dt>
+    <dd>None. Atlas can't roll this back, so take a snapshot in Proxmox first if you want one.</dd>
+    <dt className="text-muted-foreground">Downtime</dt>
+    <dd>Services may restart when their packages are upgraded. Nothing is rebooted.</dd>
+    <dt className="text-muted-foreground">Settings</dt>
+    <dd>Configuration files you changed stay as they are.</dd>
+  </dl>
+);
 
 export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
   /** One of the two. Both undefined when it's gone. */
@@ -58,8 +70,7 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
       (p) => {
         if (stale) return;
         setPlan(p);
-        // VMs are often set up around sudo, containers around root.
-        setSudo(isVm && p.sudo);
+        setSudo(sudoByDefault(isVm, p));
       },
       (err: Error) => !stale && setError(err),
     );
@@ -102,7 +113,7 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
           )}
           {plan && (
             <fieldset disabled={pending} className="mt-4 flex flex-col gap-4 text-sm">
-              <Segmented label="What to run" value={mode} options={MODES} onChange={setMode} className="flex" />
+              <Segmented label="What to run" value={mode} options={APT_MODES} onChange={setMode} className="flex" />
               {plan.sudo && (
                 <label className="flex cursor-pointer items-start gap-3">
                   <input
@@ -121,16 +132,7 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
                 <p className="text-muted-foreground">Does the same as</p>
                 <p className="mt-1.5 rounded-md bg-muted px-3 py-2 font-mono text-xs/5 wrap-anywhere">{aptCommand(mode, sudo)}</p>
               </div>
-              {upgrades && (
-                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-3">
-                  <dt className="text-muted-foreground">Restore point</dt>
-                  <dd>None. Atlas can't roll this back, so take a snapshot in Proxmox first if you want one.</dd>
-                  <dt className="text-muted-foreground">Downtime</dt>
-                  <dd>Services may restart when their packages are upgraded. Nothing is rebooted.</dd>
-                  <dt className="text-muted-foreground">Settings</dt>
-                  <dd>Configuration files you changed stay as they are.</dd>
-                </dl>
-              )}
+              {upgrades && <UpgradeFacts />}
               {ct?.self && upgrades && (
                 <Notice tone="info">Atlas runs here. This page may lose its connection if Atlas restarts, and reconnects by itself.</Notice>
               )}

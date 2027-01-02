@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
 import { AptDialog } from "@/components/apt-dialog";
+import { AptManyDialog } from "@/components/apt-many-dialog";
 import { AppNotices } from "@/components/app-notices";
 import { CtPanel } from "@/components/ct-panel";
 import { DockerUpdatesDialog, type SetupReason } from "@/components/docker-updates-dialog";
@@ -61,7 +62,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const now = useNow(30_000);
   const [range, setRange] = useState<HistoryRange>("day");
   const [action, setAction] = useState<ActionRequest | null>(null);
-  // What the last action did, when its row went away with it.
+  // What the last action did, when its row went away with it. ID 0 is for one that wasn't about a single container.
   const [done, setDone] = useState<{ id: number; text: string } | null>(null);
   // Quick search can act on a container that's nowhere on the page, so its power actions open the panel.
   const [fromSearch, setFromSearch] = useState(false);
@@ -186,7 +187,18 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           setAction(a);
         }}
       />
-      {action?.kind === "apt" ? (
+      {action?.kind === "apt-many" ? (
+        <AptManyDialog
+          overview={overview}
+          atlas={atlas}
+          onClose={() => setAction(null)}
+          onDone={(text) => setDone({ id: 0, text })}
+          onSetup={() => {
+            setAction(null);
+            setSetup("apt");
+          }}
+        />
+      ) : action?.kind === "apt" ? (
         <AptDialog
           ct={overview.cts.find((c) => c.id === action.id)}
           vm={overview.vms.find((v) => v.id === action.id)}

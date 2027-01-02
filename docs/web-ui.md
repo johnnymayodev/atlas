@@ -47,6 +47,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/action-dialog.tsx` | The confirm dialog of every action but shrinking and updating packages. Updating or rolling back a critical CT asks for the same tick as rebooting it; only the power actions are also checked by the server |
 | `components/shrink-dialog.tsx`, `lib/shrink.ts` | The dialog that asks for a new disk size, and the check of that number |
 | `components/apt-dialog.tsx`, `lib/apt.ts` | The dialog that asks which apt commands to run, and the words for them |
+| `components/apt-many-dialog.tsx` | The same for several containers and VMs at once, from the Guests page |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates, or for updating `atlas-ctl` |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/start-screen.tsx` | The card of sign-in and of errors without a page, and the loading text |
@@ -67,7 +68,7 @@ order. Usage starts with the highest. Rows without a value go last.
 
 VMs are in the same table, with a screen icon and "VM" before their ID. They have no
 apps, image updates or power actions here. While a package update runs, the row says so.
-Their disk is the fullest
+How system packages are updated is [below](#updating-system-packages). Their disk is the fullest
 filesystem their guest agent reports, or a dash without one. Pointing at it shows the
 path, or why there's nothing. Their memory is never marked as too high, because it
 counts the guest's own file cache. A click on a VM opens [its panel](#a-vms-panel). When
@@ -265,6 +266,27 @@ that there's no restore point, that services may restart, and that changed
 configuration files stay as they are. For a container in `ATLAS_CRITICAL_CTS`, an
 upgrade needs a ticked box; only getting the package lists doesn't. The server
 doesn't check that box.
+
+### In several at once
+
+"Update packages" at the top of the Guests page lists every container and VM where a
+single one could be updated, and says how many it leaves out. Nothing is picked at
+first. Each row has its own choice of both, only update or only upgrade, and its own
+sudo box under the same rules as above. The choice at the top sets all rows, and a row
+can still be changed after that. Atlas doesn't remember the choices.
+
+The host looks into 4 guests at a time when the dialog opens. A row can already be
+picked meanwhile, and one where apt can't run says why and can't be picked. The
+button works once everything picked was looked into. When an upgrade is picked for a
+container in `ATLAS_CRITICAL_CTS`, a box has to be ticked, which names the containers. Picking
+another critical one asks for a new tick.
+
+The jobs run at the same time, with Atlas's own container last. When all of them
+started, the dialog closes and the table shows where apt runs. When some didn't, it
+stays open: those rows say why and stay picked, so they can be tried again.
+Results come as Activity entries and, for a failed one, as a notice.
+
+### While it runs, and after
 
 The steps, log and result are shown like those of an update, without Keep or Roll
 back. When the packages ask for a reboot, the result says so, and Atlas leaves that

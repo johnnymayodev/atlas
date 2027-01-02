@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { AddressInfo } from "node:net";
 import { type ParsedKey, Server, utils } from "ssh2";
-import { AtlasCtlError, createAtlasCtl, fingerprintOf } from "./atlas-ctl";
+import { AtlasCtlError, createAtlasCtl, fingerprintOf, MAX_CONNECTIONS } from "./atlas-ctl";
 
 type Reply = { stdout?: string; stderr?: string; code?: number; hang?: boolean };
 
@@ -18,9 +18,13 @@ const commands: string[] = [];
 let replies: Record<string, Reply> = {};
 let server: Server;
 let port = 0;
+/** Connections that are open right now, and the most there were. */
+const open = { now: 0, most: 0 };
 
 beforeAll(async () => {
   server = new Server({ hostKeys: [hostKey.private] }, (conn) => {
+    open.most = Math.max(open.most, ++open.now);
+    conn.on("close", () => open.now--);
     conn.on("authentication", (ctx) => {
       if (
         ctx.method === "publickey" &&
@@ -297,6 +301,18 @@ describe("SSH safety", () => {
     replies = { "log 207": { hang: true } };
     const err = await failure(ctl({ timeoutMs: 300 }).log(207));
     expect(err.message).toBe("atlas-ctl did not finish within 0.3 s");
+  });
+
+  test("many questions at once wait for their turn, also behind ones that fail", async () => {
+    const ids = Array.from({ length: 4 * MAX_CONNECTIONS }, (_, i) => 201 + i);
+    replies = Object.fromEntries(ids.map((id) => [`log ${id}`, id % 3 ? { stdout: `log of ${id}` } : { stderr: "atlas-ctl: no log", code: 1 }]));
+    open.most = 0;
+    const client = ctl();
+    const logs = await Promise.all(ids.map((id) => client.log(id).catch((err: Error) => err.message)));
+    expect(logs).toEqual(ids.map((id) => (id % 3 ? `log of ${id}` : "no log")));
+    expect(open.most).toBeGreaterThan(1);
+    // The server notices the end of a connection a moment after the client has started the next one.
+    expect(open.most).toBeLessThan(10);
   });
 
   test("the fingerprint must be in ssh-keygen's format", () => {

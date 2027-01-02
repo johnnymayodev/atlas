@@ -18,7 +18,7 @@ start/stop/reboot, and moving a container onto a smaller disk.
    containers.
 4. *(Optional)* Click **Enable updates** in Atlas and run the one-line
    command on your Proxmox host to unlock Docker image checks, one-click
-   updates and package updates.
+   updates and package updates, in one or several containers and VMs at once.
 
 ## Development
 

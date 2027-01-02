@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 /** Buttons in one frame, of which one is on. */
 export function Segmented<T extends string>({ label, value, options, onChange, className }: {
   label: string;
-  value: T;
+  /** Null when none is on. */
+  value: T | null;
   options: readonly { id: T; label: ReactNode }[];
   onChange: (value: T) => void;
   className?: string;

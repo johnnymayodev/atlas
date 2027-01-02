@@ -4,8 +4,8 @@ import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, defaultSize, fullAfter } from "./shrink";
 import { sortByAttention } from "./guest-list";
-import { blockedReason, canOfferApt, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, stillChecking, undoneJob, updateLists, vmName } from "./status";
-import { aptCommand } from "./apt";
+import { blockedReason, canOfferApt, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, jobStatus, needsAttention, recheckPending, rolledBack, selfJob, stillChecking, undoneJob, updateLists, vmName } from "./status";
+import { aptChoice, aptCommand, commonMode } from "./apt";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -253,6 +253,28 @@ describe("apt", () => {
     expect(aptCommand("full", true)).toBe("sudo apt update && sudo apt upgrade -y");
     expect(aptCommand("update", true)).toBe("sudo apt update");
     expect(aptCommand("upgrade", false)).toBe("apt upgrade -y");
+  });
+
+  test("in several at once, each follows the choice for all until it has its own", () => {
+    const [ct, vm] = [{ id: 203, isVm: false }, { id: 301, isVm: true }];
+    const [works, none] = [{ sudo: true }, { sudo: false }];
+    expect(aptChoice(ct, works, {}, "update")).toEqual({ id: 203, mode: "update", sudo: false });
+    expect(aptChoice(ct, works, { mode: "upgrade", sudo: true }, "update")).toEqual({ id: 203, mode: "upgrade", sudo: true });
+    // As in the dialog of a single one: ticked for a VM, unless it was unticked.
+    expect(aptChoice(vm, works, {}, "full")).toEqual({ id: 301, mode: "full", sudo: true });
+    expect(aptChoice(vm, works, { sudo: false }, "full").sudo).toBe(false);
+    // The host would refuse it.
+    for (const guest of [ct, vm]) expect(aptChoice(guest, none, { sudo: true }, "full").sudo).toBe(false);
+
+    expect(commonMode([], "full")).toBe("full");
+    expect(commonMode(["update", "update"], "full")).toBe("update");
+    expect(commonMode(["update", "full"], "full")).toBeNull();
+  });
+
+  test("the table says when it runs in a VM, and nothing once it's over", () => {
+    expect(jobStatus(null)).toBeNull();
+    for (const status of ["queued", "running"]) expect(jobStatus(job(status, "apt"))).toEqual({ tone: "info", text: "Updating packages" });
+    for (const status of ["upgraded", "failed"]) expect(jobStatus(job(status, "apt"))).toBeNull();
   });
 
   test("while it runs, and after: only what was installed makes Atlas look at the apps again", () => {

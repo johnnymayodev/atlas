@@ -74,6 +74,8 @@ export class AtlasCtlError extends Error {
 }
 
 const MAX_OUTPUT = 8 * 1024 * 1024;
+/** sshd starts to drop logins when 10 are under way (MaxStartups), and apt can run in every guest at once. */
+export const MAX_CONNECTIONS = 6;
 const FINGERPRINT_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 
 export function fingerprintOf(rawKey: Buffer): string {
@@ -190,8 +192,25 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
   const timeoutMs = options.timeoutMs ?? 120_000;
   const makeClient = options.createClient ?? (() => new Client());
 
-  /** Run one atlas-ctl command over a fresh connection. */
-  function run(command: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  let connections = 0;
+  const waiting: (() => void)[] = [];
+
+  /** Run one atlas-ctl command, once there are few enough connections. Its timeout doesn't count the wait. */
+  async function run(command: string) {
+    if (connections < MAX_CONNECTIONS) connections++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await connect(command);
+    } finally {
+      // The next one takes over the place, so nothing can slip in between.
+      const next = waiting.shift();
+      if (next) next();
+      else connections--;
+    }
+  }
+
+  /** Over a fresh connection. */
+  function connect(command: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
       const client = makeClient();
       let settled = false;

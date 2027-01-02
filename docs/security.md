@@ -36,7 +36,8 @@ built to limit the damage even if its own container is breached.
     the caller picks the ID, one of three modes (`update`, `upgrade`, `full`) and whether to use sudo.
     No package name, option or command ever comes from Atlas: the scripts that run
     in the CT or VM are fixed text in atlas-ctl. What gets installed comes from the
-    package sources set up in it.
+    package sources set up in it. Starting it in several at once is one such `apt`
+    per CT or VM, with the same checks.
   - `rollback` and `finalize` take any CT, but only act on a restore point
     atlas-ctl recorded itself. The path of an archive never comes from Atlas.
 - **Atlas's own CT is never shrunk.** The job would take Atlas down and a failure
@@ -68,7 +69,9 @@ built to limit the damage even if its own container is breached.
   (ssh2 accepts any host key when no `hostVerifier` is set, so one is always
   set.) No password or keyboard-interactive login. Each call opens a new
   connection with a fixed command line (`<verb>`, `<verb> <id>`,
-  `shrink <id> <gib>` or `apt <id> <mode> [sudo]`), a timeout and an 8 MiB output cap. The private key is read from `/data/ssh/id_ed25519`
+  `shrink <id> <gib>` or `apt <id> <mode> [sudo]`), a timeout and an 8 MiB output cap.
+  At most 6 are open at once and the rest wait, because sshd drops logins when many
+  come in together. The private key is read from `/data/ssh/id_ed25519`
   and never logged or put in an error message.
 - **What `atlas-ctl` accepts.** Over SSH it reads only
   `SSH_ORIGINAL_COMMAND`, which must match

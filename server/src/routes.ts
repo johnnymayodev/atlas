@@ -3,7 +3,7 @@
 // choosing: atlas-ctl gets a fixed verb, a numeric CT or VM ID, for a shrink
 // a size in GiB and for apt one of three modes, Proxmox gets a fixed power action. See docs/api.md.
 import type { Context, Hono } from "hono";
-import type { HistoryRange } from "./api-types";
+import type { AptChoice, AptStart, HistoryRange } from "./api-types";
 import { AtlasCtlError, isAptMode, isGib } from "./atlas-ctl";
 import { NotConfiguredError, type Ops } from "./ops";
 import { HISTORY_RANGES, POWER_ACTIONS, PowerGuardError, type PowerAction, ProxmoxError } from "./proxmox";
@@ -20,8 +20,33 @@ function fail(c: Context, err: unknown) {
     return c.json({ error: err.message, kind: err.kind }, status);
   }
   if (err instanceof ProxmoxError) return c.json({ error: err.message }, 502);
+  return c.json({ error: unexpected(c, err) }, 500);
+}
+
+/** Logs an error nobody planned for. The answer doesn't say what it was. */
+function unexpected(c: Context, err: unknown): string {
   console.error(`unexpected error on ${c.req.method} ${c.req.path}: ${(err as Error)?.message ?? err}`);
-  return c.json({ error: "internal error" }, 500);
+  return "internal error";
+}
+
+/** What to run with apt, and whether to use sudo. Null when it's anything else. */
+function aptOptions(v: unknown): Omit<AptChoice, "id"> | null {
+  const { mode, sudo } = (v ?? {}) as { mode?: unknown; sudo?: unknown };
+  return isAptMode(mode) && (sudo === undefined || typeof sudo === "boolean") ? { mode, sudo: sudo === true } : null;
+}
+
+/** The choices for several guests, each of them once. Null when any of it is wrong, so nothing starts then. */
+function aptChoices(body: unknown): AptChoice[] | null {
+  const guests = (body as { guests?: unknown } | null)?.guests;
+  if (!Array.isArray(guests) || !guests.length) return null;
+  const out = new Map<number, AptChoice>();
+  for (const g of guests as unknown[]) {
+    const id = (g as { id?: unknown } | null)?.id;
+    const options = aptOptions(g);
+    if (typeof id !== "number" || !ID_RE.test(String(id)) || !options || out.has(id)) return null;
+    out.set(id, { id, ...options });
+  }
+  return [...out.values()];
 }
 
 function ctId(c: Context): number | null {
@@ -150,13 +175,27 @@ export function installRoutes(app: Hono, ops: Ops) {
   app.post(
     "/api/guests/:id/apt",
     guard(async (c, id) => {
-      const body = (await c.req.json().catch(() => null)) as { mode?: unknown; sudo?: unknown } | null;
-      if (!isAptMode(body?.mode) || !["undefined", "boolean"].includes(typeof body.sudo)) {
-        return c.json({ error: 'send JSON: {"mode": "update|upgrade|full", "sudo": false}' }, 400);
-      }
-      return c.json(await ops.startApt(id, body.mode, body.sudo === true), 202);
+      const options = aptOptions(await c.req.json().catch(() => null));
+      if (!options) return c.json({ error: 'send JSON: {"mode": "update|upgrade|full", "sudo": false}' }, 400);
+      return c.json(await ops.startApt(id, options.mode, options.sudo), 202);
     }),
   );
+  // Several at once, each with its own choice. The answer says for each whether it started.
+  app.post("/api/guests/apt", async (c) => {
+    const choices = aptChoices(await c.req.json().catch(() => null));
+    if (!choices) {
+      return c.json({ error: 'send JSON: {"guests": [{"id": 201, "mode": "update|upgrade|full", "sudo": false}]}, with each ID once' }, 400);
+    }
+    try {
+      const results = (await ops.startApts(choices)).map(({ id, error }): AptStart => {
+        if (!error) return { id, error: null };
+        return error instanceof AtlasCtlError ? { id, error: error.message, kind: error.kind } : { id, error: unexpected(c, error) };
+      });
+      return c.json({ results }, 202);
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
 
   app.post(
     "/api/cts/:id/power",

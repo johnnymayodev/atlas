@@ -37,15 +37,33 @@ from 1 to 9999, or for apt one of three modes and whether to use sudo. Proxmox g
 | `POST /api/cts/:id/shrink` | Body `{"gib": 16, "confirmOutage": true?}`. Start moving the CT onto a root disk of that size. 202 with `{ct, job, unit}` |
 | `GET /api/guests/:id/apt` | Asks `atlas-ctl apt-plan` whether apt in that CT or VM can go through sudo, and changes nothing: `{"sudo": false}`. 409 with the reason when apt can't run there. Takes a few seconds |
 | `POST /api/guests/:id/apt` | Body `{"mode": "update\|upgrade\|full", "sudo": true?}`. Start apt in a CT or a VM: get the package lists, upgrade the packages, or both. 202 with `{ct, job, unit}` |
+| `POST /api/guests/apt` | The same in several at once, each with its own mode and sudo. Body `{"guests": [{"id": 201, "mode": "update\|upgrade\|full", "sudo": true?}]}`. See [Apt in several at once](#apt-in-several-at-once) |
 | `POST /api/cts/:id/power` | Body `{"action": "start\|shutdown\|stop\|reboot", "confirmOutage": true?}`. 202 with `{upid}` |
 | `GET /api/tasks/:upid` | Proxmox task status for that UPID |
 
 `update` only works on managed CTs: CTs in `/etc/atlas/cts.conf` that a Check now
 has seen. `job`, `log`, `rollback` and `finalize` also work on other CTs that
 Atlas knows a job or a restore point of, from a shrink or from apt. Others get 404. The
-shrink routes work on every CT but Atlas's own. The apt route works on every CT and
+shrink routes work on every CT but Atlas's own. The apt routes work on every CT and
 VM that runs; what else it needs is in `update-flow.md`. Follow it with `job` and
 `log`. There's nothing to keep or roll back after it.
+
+### Apt in several at once
+
+`POST /api/guests/apt` starts one apt job per entry and answers 202 once each has
+started or been refused:
+
+```json
+{"results": [{"id": 201, "error": null}, {"id": 202, "error": "a job is already running for 202", "kind": "refused"}]}
+```
+
+- One that can't start doesn't stop the others. `error` says why, and `kind` is as
+  in [Errors](#errors).
+- The list needs 1 entry or more. When one entry is bad, or an ID is in it
+  twice, the answer is 400 and nothing starts.
+- The jobs run at the same time. Atlas's own CT is started last, because an
+  upgrade in it can restart Atlas.
+- The server starts all of them, also when the browser leaves before the answer.
 
 ## Overview
 

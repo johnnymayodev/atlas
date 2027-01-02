@@ -3,6 +3,7 @@
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { and, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import type {
+  AptChoice,
   AptMode,
   AptPlan,
   AtlasCtlView,
@@ -852,6 +853,23 @@ export function createOps(db: Db, services: Services, opts: {
     return started;
   }
 
+  /**
+   * Run apt in several at once. One that's refused doesn't stop the others. Atlas's own CT goes last:
+   * an upgrade there can restart Atlas, and then nobody would start the rest.
+   */
+  async function startApts(choices: AptChoice[]): Promise<{ id: number; error: unknown }[]> {
+    need(services.atlasCtl);
+    const start = ({ id, mode, sudo }: AptChoice) =>
+      startApt(id, mode, sudo).then(
+        () => ({ id, error: null }),
+        (error: unknown) => ({ id, error }),
+      );
+    const own = choices.filter((c) => c.id === services.power.selfCt);
+    const results = await Promise.all(choices.filter((c) => !own.includes(c)).map(start));
+    for (const c of own) results.push(await start(c));
+    return results;
+  }
+
   async function rollback(ct: number) {
     const started = await need(services.atlasCtl).rollback(ct);
     logEvent(ct, "rollback", "Rollback started.");
@@ -927,6 +945,7 @@ export function createOps(db: Db, services: Services, opts: {
     aptPlan,
     startShrink,
     startApt,
+    startApts,
     rollback,
     finalize,
     power,
