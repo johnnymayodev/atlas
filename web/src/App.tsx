@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
+import { AptDialog } from "@/components/apt-dialog";
 import { AppNotices } from "@/components/app-notices";
 import { CtPanel } from "@/components/ct-panel";
 import { DockerUpdatesDialog, type SetupReason } from "@/components/docker-updates-dialog";
@@ -176,7 +177,18 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           setAction(a);
         }}
       />
-      {action?.kind === "shrink" ? (
+      {action?.kind === "apt" ? (
+        <AptDialog
+          ct={overview.cts.find((c) => c.id === action.id)}
+          vm={overview.vms.find((v) => v.id === action.id)}
+          atlas={atlas}
+          onClose={() => setAction(null)}
+          onSetup={() => {
+            setAction(null);
+            setSetup("apt");
+          }}
+        />
+      ) : action?.kind === "shrink" ? (
         <ShrinkDialog
           ct={overview.cts.find((c) => c.id === action.id)}
           atlas={atlas}

@@ -72,7 +72,7 @@ describe("sorting", () => {
 describe("VMs next to containers", () => {
   const limits = { warn: 80, critical: 90 };
   const vm = (id: number, name: string, over: Partial<VmView> = {}): VmView => ({
-    id, name, status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 10, uptime: 1, maxdisk: 100, usage: "no-agent", filesystems: [], ...over,
+    id, name, status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 10, uptime: 1, maxdisk: 100, usage: "no-agent", filesystems: [], job: null, ...over,
   });
   const full = (percent: number): Partial<VmView> => ({ usage: "live", filesystems: [{ mount: "/srv", used: percent, total: 100 }] });
   const guests: Guest[] = [

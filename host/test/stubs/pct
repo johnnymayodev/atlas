@@ -101,7 +101,12 @@ case $sub in
   exec)
     shift 2
     [[ ${1:-} == -- ]] && shift
-    export STUB_CT=$id
+    export STUB_CT=$id STUB_GUEST=$d
+    # without: a command the CT doesn't have.
+    args=("$@")
+    args=("${args[@]//\/var\/run\/reboot-required/$d/reboot-required}")
+    if [[ -f $d/without ]]; then args=("${args[@]//$(cat "$d/without")/stub-not-installed}"); fi
+    set -- "${args[@]}"
     # exec_together: wait until that many CTs have been entered, or fail.
     if [[ -f $STUB_DIR/exec_together ]]; then
       touch "$d/entered"

@@ -6,8 +6,8 @@ has to pass the same-origin check (403). See `security.md`. Code:
 answers' types are in `server/src/api-types.ts`, which the web app uses too.
 
 No route runs a command of the caller's choosing. atlas-ctl gets a fixed verb,
-a CT ID that matches `^[1-9][0-9]{2,8}$` and, for a shrink, a whole number of GiB
-from 1 to 9999. Proxmox gets one of four power actions.
+a CT or VM ID that matches `^[1-9][0-9]{2,8}$` and, for a shrink, a whole number of GiB
+from 1 to 9999, or for apt one of three modes and whether to use sudo. Proxmox gets one of four power actions.
 
 ## Routes
 
@@ -26,20 +26,23 @@ from 1 to 9999. Proxmox gets one of four power actions.
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed or has a job or restore point, and its 50 latest events |
 | `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
 | `GET /api/cts/:id/history?range=day` | The same for one CT |
-| `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point |
-| `GET /api/cts/:id/log` | The last job's log, as plain text |
+| `GET /api/cts/:id/job` | `atlas-ctl status`: the job and the open restore point. Also for a VM's ID, after apt ran in it |
+| `GET /api/cts/:id/log` | The last job's log, as plain text. Also for a VM's ID |
 | `POST /api/cts/:id/update` | Start an update. 202 with `{ct, job, unit}` |
 | `POST /api/cts/:id/rollback` | Start a rollback to the restore point. 202 |
 | `POST /api/cts/:id/finalize` | Keep the update or the smaller disk, and delete the restore point |
 | `GET /api/cts/:id/shrink` | What a shrink could do. See [Shrink](#shrink). Takes a few seconds |
 | `POST /api/cts/:id/shrink` | Body `{"gib": 16, "confirmOutage": true?}`. Start moving the CT onto a root disk of that size. 202 with `{ct, job, unit}` |
+| `POST /api/guests/:id/apt` | Body `{"mode": "update\|upgrade\|full", "sudo": true?}`. Start apt in a CT or a VM: get the package lists, upgrade the packages, or both. 202 with `{ct, job, unit}` |
 | `POST /api/cts/:id/power` | Body `{"action": "start\|shutdown\|stop\|reboot", "confirmOutage": true?}`. 202 with `{upid}` |
 | `GET /api/tasks/:upid` | Proxmox task status for that UPID |
 
 `update` only works on managed CTs: CTs in `/etc/atlas/cts.conf` that a Check now
 has seen. `job`, `log`, `rollback` and `finalize` also work on other CTs that
-Atlas knows a job or a restore point of, from a shrink. Others get 404. The
-shrink routes work on every CT but Atlas's own.
+Atlas knows a job or a restore point of, from a shrink or from apt. Others get 404. The
+shrink routes work on every CT but Atlas's own. The apt route works on every CT and
+VM that runs; what else it needs is in `update-flow.md`. Follow it with `job` and
+`log`. There's nothing to keep or roll back after it.
 
 ## Overview
 
@@ -51,7 +54,7 @@ shrink routes work on every CT but Atlas's own.
   the CTs in `ATLAS_CRITICAL_CTS`).
 - **job** and **restore** of a CT: its running or last job and its open restore
   point, or null. Not part of `managed`, because a CT that isn't managed has them
-  after a shrink.
+  after a shrink or a package update.
 - **managed**: what atlas-ctl and the registry said at the last check: recipe,
   free disk, and each container's image with its status
   (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also
@@ -64,7 +67,7 @@ shrink routes work on every CT but Atlas's own.
   what the VM took from the host, so it can include the guest's own file cache. It's
   at most `maxmem`. Also `maxdisk` (the size of its boot disk),
   `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
-  `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
+  `waiting`, `no-permission`, `no-agent`), and `job`: the running or last apt job in it, or null. Guest agents are asked at most once a
   minute, and the overview waits 1.5 s for them at most. `vmsError` is set when
   only the VMs couldn't be read.
 - **atlasCtl**: whether the host's `atlas-ctl` is the one that belongs to this
@@ -157,7 +160,7 @@ Errors are JSON `{"error": "…"}`.
 |---|---|
 | 400 | Bad CT ID, bad body, bad task ID, or atlas-ctl usage error (`kind: "usage"`) |
 | 404 | CT not found, not managed, or without a job or restore point |
-| 409 | atlas-ctl refused (`kind: "refused"`: preflight failed, a job is running, no restore point), it's too old to shrink disks (`kind: "outdated"`), or a guard on Atlas's own and critical CTs (`code: "self"` or `"confirm-required"`) |
+| 409 | atlas-ctl refused (`kind: "refused"`: preflight failed, a job is running, no restore point), it's too old to shrink disks or to run apt (`kind: "outdated"`), or a guard on Atlas's own and critical CTs (`code: "self"` or `"confirm-required"`) |
 | 502 | atlas-ctl config error or SSH failure (`kind: "config"` or `"transport"`), or the Proxmox API failed |
 | 503 | A service isn't set up: no Proxmox URL, token secret, CA file, SSH key or host key pin. The message names what's missing |
 | 500 | Anything else. Details go to the server log, not the response |
@@ -165,9 +168,9 @@ Errors are JSON `{"error": "…"}`.
 ## Events
 
 Each action writes an event: `check` (CT 0, the whole host), `update`, `shrink`,
-`rollback`, `finalize` and `power`. A job's result (healthy, failed, rolled
+`rollback`, `finalize`, `apt` and `power`. For a VM, `ct` is the VM's ID. A job's result (healthy, failed, rolled
 back…) is logged the first time Atlas reads the finished job's status, and
-only once. After an update or rollback finishes with changes, Atlas re-checks
+only once. After an update, a rollback or a package upgrade finishes with changes, Atlas re-checks
 that CT's images in the background. A power action writes "… requested." when
 Proxmox takes it. Atlas then asks Proxmox about the task every 2 seconds, for up
 to 10 minutes. When it ends, a failed one writes "… failed: <reason>.", and a

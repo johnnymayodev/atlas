@@ -1,5 +1,5 @@
 // Tests for host/atlas-ctl. They run the real script with bash and put stub
-// pct/docker/vzdump/pvesm/zstd/tar/systemd-run/flock/curl/df first on PATH
+// pct/qm/docker/apt-get/sudo/vzdump/pvesm/zstd/tar/systemd-run/systemctl/flock/curl/df first on PATH
 // (host/test/stubs).
 // Nothing here touches a real host.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -222,6 +222,18 @@ describe("command validation", () => {
     "shrink-plan",
     "shrink-plan 207 16",
     "job shrink 207 16",
+    "apt",
+    "apt 207",
+    "apt full",
+    "apt 207 remove",
+    "apt 207 dist-upgrade",
+    "apt 207 full sudo sudo",
+    "apt 207 full root",
+    "apt 207 full; id",
+    "apt 207 full -o Foo=bar",
+    "apt 207  sudo",
+    "apt 0207 full",
+    "job apt 207 full",
   ])("rejects SSH command %p without touching the host", async (cmd) => {
     const r = ssh(cmd);
     expect(r.code).toBe(2);
@@ -1011,6 +1023,189 @@ describe("shrink", () => {
     for (const verb of ["rollback", "finalize"]) expect(ssh(`${verb} 204`)).toMatchObject({ code: 1, stderr: "atlas-ctl: CT 204 has no open restore point\n" });
     expect(await status(204)).toEqual({ ct: 204, job: null, restore: null });
     expect(await changing()).toEqual([]);
+  });
+});
+
+describe("apt", () => {
+  // Another guest than any in cts.conf, and one of each kind.
+  const guests = [
+    { what: "a CT", id: 300, name: "CT 300", dir: "ct300" },
+    { what: "a VM", id: 301, name: "VM 301", dir: "vm301" },
+  ];
+
+  /** Files of the stub guest: pending = 3 packages to upgrade, and so on. */
+  async function guest(g: { id: number; dir: string }, files: Record<string, string> = {}) {
+    mkdirSync(join(stub, g.dir), { recursive: true });
+    if (g.dir.startsWith("vm")) await ctFlag(g.id, "gone");
+    for (const [name, value] of Object.entries(files)) await flag(join(g.dir, name), value);
+  }
+
+  /** apt-get as it ran in the guest, without the simulations that count. */
+  const aptCalls = async () => (await calls()).filter((l) => /^(ct|vm)\d+ (sudo$|apt-get (?!-s ))/.test(l));
+
+  const UPDATE = "apt-get -q update [noninteractive]";
+  const UPGRADE =
+    "apt-get -q -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade [noninteractive]";
+
+  beforeEach(async () => {
+    await writeConf();
+  });
+
+  describe.each(guests)("in $what", (g) => {
+    test("full: gets the lists, upgrades, and says what it did", async () => {
+      await guest(g, { pending: "0", pending_after_update: "12", reboot_after_upgrade: "" });
+      const r = ssh(`apt ${g.id} full`);
+      expect([r.code, r.stderr]).toEqual([0, ""]);
+      expect(JSON.parse(r.stdout)).toEqual({ ct: g.id, job: "apt", unit: `atlas-apt-${g.id}` });
+      const s = await status(g.id);
+      expect(s.job).toMatchObject({ kind: "apt", status: "upgraded", message: `12 packages upgraded; ${g.name} needs a reboot` });
+      expect(s.restore).toBeNull();
+      expect(await aptCalls()).toEqual([`${g.dir} ${UPDATE}`, `${g.dir} ${UPGRADE}`]);
+
+      const log = await jobLog(g.id);
+      const at = [`apt update and upgrade in ${g.id}\n`, "updating the package lists", "Get:1 http://deb", "upgrading 12 packages", "Setting up pkg0", "result: upgraded"].map(
+        (t) => log.indexOf(t),
+      );
+      expect(at.every((n) => n >= 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+      // What apt prints arrives as it is, apart from secrets.
+      expect(log).toContain('a "quoted" \\ line, and API_TOKEN=');
+      expect(log).not.toContain("supersecret");
+      // No restore point, and the power isn't touched.
+      const c = await calls();
+      expect(c.filter((l) => /^(vzdump|pct (snapshot|stop|start|shutdown|set|restore)|qm (set|stop|start|shutdown|snapshot))/.test(l))).toEqual([]);
+      expect(readdirSync(dirs.tmp)).toEqual([]);
+    });
+
+    test("update alone only gets the lists, and says what there is", async () => {
+      await guest(g, { pending: "0", pending_after_update: "1" });
+      expect(ssh(`apt ${g.id} update`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "listed", message: "package lists updated, 1 package can be upgraded" });
+      expect(await aptCalls()).toEqual([`${g.dir} ${UPDATE}`]);
+
+      await guest(g, { pending_after_update: "0" });
+      expect(ssh(`apt ${g.id} update`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "listed", message: "package lists updated, nothing to upgrade" });
+    });
+
+    test("upgrade alone doesn't get the lists", async () => {
+      await guest(g, { pending: "3" });
+      expect(ssh(`apt ${g.id} upgrade`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "upgraded", message: "3 packages upgraded" });
+      expect(await aptCalls()).toEqual([`${g.dir} ${UPGRADE}`]);
+
+      // Nothing is left to do now.
+      expect(ssh(`apt ${g.id} upgrade`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "up-to-date", message: "no packages to upgrade" });
+      expect(await aptCalls()).toHaveLength(1);
+    });
+
+    test("with sudo, everything that changes something goes through it", async () => {
+      await guest(g, { pending: "2" });
+      expect(ssh(`apt ${g.id} full sudo`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "upgraded", message: "2 packages upgraded" });
+      expect(await jobLog(g.id)).toContain(`apt update and upgrade in ${g.id} with sudo`);
+      const c = await aptCalls();
+      expect(c.filter((l) => l.includes("apt-get"))).toEqual([`${g.dir} ${UPDATE}`, `${g.dir} ${UPGRADE}`]);
+      expect(c[c.indexOf(`${g.dir} ${UPDATE}`) - 1]).toBe(`${g.dir} sudo`);
+      // Without the option, sudo isn't used.
+      expect(ssh(`apt ${g.id} update`).code).toBe(0);
+      expect((await aptCalls()).slice(c.length)).toEqual([`${g.dir} ${UPDATE}`]);
+    });
+
+    test("a failing apt update stops before the upgrade", async () => {
+      await guest(g, { pending: "2", fail_apt_update: "" });
+      expect(ssh(`apt ${g.id} full`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "error", message: "apt update failed" });
+      expect(await aptCalls()).toEqual([`${g.dir} ${UPDATE}`]);
+      expect(await jobLog(g.id)).toContain("The repository is not signed");
+    });
+
+    test("a failing apt upgrade says so", async () => {
+      await guest(g, { pending: "2", fail_apt_upgrade: "" });
+      expect(ssh(`apt ${g.id} full`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "failed", message: "apt upgrade failed" });
+      expect(await jobLog(g.id)).toContain("returned an error code (1)");
+    });
+
+    test.each([
+      ["update", "0", "error", "some package lists could not be downloaded"],
+      ["full", "0", "error", "some package lists could not be downloaded, and the others have nothing new"],
+      ["full", "4", "upgraded", "4 packages upgraded; some package lists could not be downloaded"],
+    ])("%s with %s packages to upgrade says when lists couldn't be downloaded", async (mode, pending, result, message) => {
+      await guest(g, { pending, apt_partial: "" });
+      expect(ssh(`apt ${g.id} ${mode}`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: result, message });
+    });
+
+    test("upgrades when it can't tell how many packages there are", async () => {
+      await guest(g, { pending: "?" });
+      expect(ssh(`apt ${g.id} upgrade`).code).toBe(0);
+      expect((await status(g.id)).job).toMatchObject({ status: "upgraded", message: "packages upgraded" });
+    });
+
+    test.each([
+      ["it isn't running", { status: "stopped" }, "full", `${g.name} is stopped, not running`],
+      ["it has no apt", { without: "apt-get" }, "full", `${g.name} has no apt`],
+      ["sudo asks for a password", { no_sudo: "" }, "full sudo", `sudo isn't installed in ${g.name}, or it asks for a password`],
+      ["it has no sudo", { without: "sudo" }, "update sudo", `sudo isn't installed in ${g.name}`],
+    ])("refuses when %s", async (_what, files, options, message) => {
+      await guest(g, { pending: "2", ...files });
+      const r = ssh(`apt ${g.id} ${options}`);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain(message);
+      expect((await aptCalls()).filter((l) => l.includes("apt-get"))).toEqual([]);
+      expect((await status(g.id)).job).toBeNull();
+    });
+
+    test("refuses while another job runs", async () => {
+      await guest(g, { pending: "2" });
+      await flag("lock_held");
+      const r = ssh(`apt ${g.id} full`);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain(`a job is already running for ${g.id}`);
+      expect(await aptCalls()).toEqual([]);
+    });
+  });
+
+  test("a CT with an open restore point has to be decided first", async () => {
+    await ct(207, { containers: [giteaOld], pull: { [giteaOld.ref]: "sha256:new" } });
+    expect(ssh("update 207").code).toBe(0);
+    const r = ssh("apt 207 full");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("CT 207 has an open restore point: keep or roll back first");
+    expect(await aptCalls()).toEqual([]);
+  });
+
+  test("refuses an ID that is neither a CT nor a VM", async () => {
+    await ct(300, { containers: [] });
+    await ctFlag(300, "gone");
+    const r = ssh("apt 300 full");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("there is no CT or VM 300 on this host");
+  });
+
+  describe("only in a VM", () => {
+    const vm = guests[1]!;
+
+    test.each([
+      ["the guest agent doesn't answer", { no_agent: "" }, "the guest agent of VM 301 doesn't answer"],
+      ["it has no systemd", { without: "systemd-run" }, "VM 301 has no systemd"],
+      ["apt still runs from an earlier job", { active: "" }, "apt still runs in VM 301 from an earlier job"],
+    ])("refuses when %s", async (_what, files, message) => {
+      await guest(vm, files);
+      const r = ssh("apt 301 full");
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain(message);
+      expect(await aptCalls()).toEqual([]);
+    });
+
+    test("waits for the guest agent when apt restarts it", async () => {
+      await guest(vm, { pending: "2", agent_away: "3" });
+      expect(ssh("apt 301 upgrade").code).toBe(0);
+      expect((await status(301)).job).toMatchObject({ status: "upgraded", message: "2 packages upgraded" });
+      expect((await jobLog(301)).match(/Setting up pkg0/g)).toHaveLength(1);
+    });
   });
 });
 

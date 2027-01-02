@@ -1,8 +1,8 @@
 # atlas
 
 A LAN-only web app for a Proxmox VE host: container and VM status, Docker image update
-checks, one-click updates with a restore point, start/stop/reboot, and moving a
-container onto a smaller disk.
+checks, one-click updates with a restore point, apt updates in containers and VMs,
+start/stop/reboot, and moving a container onto a smaller disk.
 
 ## Quick start
 
@@ -17,8 +17,8 @@ container onto a smaller disk.
 3. Open `http://<this-host>:8080`, create your admin password, and view your
    containers.
 4. *(Optional)* Click **Enable updates** in Atlas and run the one-line
-   command on your Proxmox host to unlock Docker image checks and one-click
-   updates.
+   command on your Proxmox host to unlock Docker image checks, one-click
+   updates and package updates.
 
 ## Development
 

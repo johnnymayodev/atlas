@@ -2,7 +2,7 @@
 
 `server/src/proxmox.ts` reads CT status and runs power actions through the
 Proxmox VE API on the host (`ATLAS_PVE_URL`). Changes inside a CT
-go through `atlas-ctl` instead (see `update-flow.md`).
+or a VM go through `atlas-ctl` instead (see `update-flow.md`).
 
 ## Access
 

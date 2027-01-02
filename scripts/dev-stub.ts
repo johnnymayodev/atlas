@@ -4,8 +4,11 @@
 // seconds. CT 210's update fails its health check. CT 204, CT 206,
 // VM 303 and the storage are low on disk, and VM 302 has no guest agent.
 // CT 202 and CT 205 can be shrunk, CT 208 doesn't start after that, and the
-// rest is too small. `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking,
-// until the setup command reports back.
+// rest is too small. apt runs in every CT and VM that's on: the upgrade fails in
+// CT 204, CT 203 has no sudo, CT 208 can't download all its package lists, VM 303
+// needs a reboot afterwards, and VM 302 is refused.
+// `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking and apt, until the
+// setup command reports back.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
 // version. `ATLAS_STUB=bad-release` makes that update fail and roll back.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
@@ -14,7 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../server/src/app";
-import type { HistoryPoint, HistoryRange, Job, RestorePoint, ShrinkPlan, TaskStatus, VmFilesystem } from "../server/src/api-types";
+import type { AptMode, HistoryPoint, HistoryRange, Job, RestorePoint, ShrinkPlan, TaskStatus, VmFilesystem } from "../server/src/api-types";
 import { type AtlasCtl, AtlasCtlError, type ContainerLine, type CtLine } from "../server/src/atlas-ctl";
 import { hashPassword } from "../server/src/auth";
 import { loadConfig } from "../server/src/config";
@@ -36,10 +39,21 @@ const digest = (text: string) => `sha256:${new Bun.CryptoHasher("sha256").update
 const old = (image: string) => digest(`old ${image}`);
 const latest = (image: string) => digest(`new ${image}`);
 
-type Fake = {
+/** What a job needs, in a CT or a VM. */
+type Guest = {
   id: number;
-  name: string;
   status: string;
+  job: Job | null;
+  jobStart: number;
+  endLog: string;
+  /** The running or last apt job. */
+  apt?: { mode: AptMode; sudo: boolean; packages: number };
+  /** How many packages can be upgraded. */
+  packages?: number;
+};
+
+type Fake = Guest & {
+  name: string;
   cpu: number;
   cores: number;
   mem: number;
@@ -60,10 +74,7 @@ type Fake = {
   images: { name: string; image: string; id: string; previous?: string }[];
   /** The running or last shrink. */
   shrink?: { gib: number; wasOn: boolean };
-  job: Job | null;
   restore: RestorePoint | null;
-  jobStart: number;
-  endLog: string;
 };
 
 const ct = (id: number, name: string, over: Partial<Fake> & { use?: [mem: number, max: number, disk: number, size: number] }): Fake => {
@@ -125,7 +136,8 @@ while (cts.length < count) {
   cts.push(ct(id, `${name}-${id}`, { recipe: "compose", images: [img(name, image, id % 5 === 0)], ...(id % 9 === 0 && { status: "stopped" }) }));
 }
 
-const vms: (VmSummary & { filesystems?: VmFilesystem[] })[] = [
+type FakeVm = VmSummary & Guest & { filesystems?: VmFilesystem[] };
+const vms: FakeVm[] = ([
   {
     vmid: 301, name: "home-assistant", status: "running", maxdisk: 32 * GiB,
     cpus: 2, cpu: 0.04, mem: 1.9 * GiB, maxmem: 4 * GiB, uptime: 1_210_000,
@@ -141,7 +153,7 @@ const vms: (VmSummary & { filesystems?: VmFilesystem[] })[] = [
     filesystems: [{ mount: "/srv", used: 451 * GiB, total: 480 * GiB }, { mount: "/", used: 11 * GiB, total: 24 * GiB }],
   },
   { vmid: 304, name: "build-box", status: "stopped", maxdisk: 64 * GiB, cpus: 8, cpu: 0, mem: 0, maxmem: 16 * GiB, uptime: 0 },
-];
+] as (VmSummary & { filesystems?: VmFilesystem[] })[]).map((v) => ({ ...v, id: v.vmid, job: null, jobStart: 0, endLog: "" }));
 
 if (!count) vms.length = 0;
 
@@ -150,7 +162,9 @@ const find = (id: number) => {
   if (!c) throw new Error(`no CT ${id}`);
   return c;
 };
-const active = (c: Fake) => c.job?.status === "running";
+/** A CT or a VM. */
+const guest = (id: number): Guest => vms.find((v) => v.vmid === id) ?? find(id);
+const active = (c: Guest) => c.job?.status === "running";
 const free = (c: Fake) => c.maxdisk - c.disk;
 
 const stamp = (ms: number) => {
@@ -174,6 +188,46 @@ function planOf(c: Fake): ShrinkPlan {
         ? `CT ${c.id} uses ${gib(used)} and needs a disk of at least ${minGib} GiB; it has ${gib(c.maxdisk)}`
         : null,
   };
+}
+
+const plural = (n: number) => `${n} package${n === 1 ? "" : "s"}`;
+
+/** The same for apt, whose output goes into the log as it is. */
+function aptScript(g: Guest): string[][] {
+  const { mode, sudo, packages } = g.apt!;
+  return [
+    [`apt ${mode === "full" ? "update and upgrade" : mode} in ${g.id}${sudo ? " with sudo" : ""}`],
+    ...(mode === "upgrade"
+      ? []
+      : [[
+          "updating the package lists",
+          ">Hit:1 http://deb.debian.org/debian stable InRelease",
+          ">Get:2 http://security.debian.org/debian-security stable-security InRelease [43.4 kB]",
+          ...(g.id === 208 ? [">W: Some index files failed to download. They have been ignored, or old ones used instead."] : []),
+          ">Reading package lists...",
+        ]]),
+    ...(mode === "update" || !packages
+      ? []
+      : [[
+          `upgrading ${plural(packages)}`,
+          ">The following packages will be upgraded:",
+          ">  base-files curl libc6 openssl",
+          `>${packages} upgraded, 0 newly installed, 0 to remove and 0 not upgraded.`,
+          ">Setting up libc6 (2.41-12) ...",
+          ...(g.id === 204 ? [">dpkg: error processing package openssl (--configure):", ">E: Sub-process /usr/bin/dpkg returned an error code (1)"] : [">Setting up openssl (3.5.1-1) ..."]),
+        ]]),
+  ];
+}
+
+/** How that apt job ends, in the words of host/atlas-ctl. */
+function aptResult(g: Guest): [status: string, message: string] {
+  const { mode, packages } = g.apt!;
+  if (mode !== "upgrade" && g.id === 208) return ["error", `some package lists could not be downloaded${mode === "full" ? ", and the others have nothing new" : ""}`];
+  if (mode === "update") return ["listed", `package lists updated, ${packages ? `${plural(packages)} can be upgraded` : "nothing to upgrade"}`];
+  if (!packages) return ["up-to-date", "no packages to upgrade"];
+  if (g.id === 204) return ["failed", "apt upgrade failed"];
+  g.packages = 0;
+  return ["upgraded", `${plural(packages)} upgraded${g.id === 303 ? "; VM 303 needs a reboot" : ""}`];
 }
 
 /** The log lines per step, worded like host/atlas-ctl. */
@@ -212,16 +266,18 @@ function script(c: Fake): string[][] {
   return c.fails ? start : [...start, ["removing dangling images", ">Total reclaimed space: 212MB"]];
 }
 
-function logOf(c: Fake): string {
+const stepsOf = (g: Guest) => (g.job?.kind === "apt" ? aptScript(g) : script(g as Fake));
+
+function logOf(c: Guest): string {
   if (!c.job) return "";
   const elapsed = active(c) ? Math.floor((Date.now() - c.jobStart) / STEP_MS) : Infinity;
-  const lines = script(c)
+  const lines = stepsOf(c)
     .slice(0, elapsed + 1)
     .flatMap((step, i) => step.map((l) => (l.startsWith(">") ? l.slice(1) : `${stamp(c.jobStart + i * STEP_MS)} ${l}`)));
   return `${lines.join("\n")}\n${c.endLog}`;
 }
 
-function startJob(c: Fake, kind: Job["kind"], finish: () => [status: string, message: string]) {
+function startJob(c: Guest, kind: Job["kind"], finish: () => [status: string, message: string]) {
   c.job = { kind, status: "running", started: sec(), finished: null, message: "", resolution: null };
   c.jobStart = Date.now();
   c.endLog = "";
@@ -229,14 +285,14 @@ function startJob(c: Fake, kind: Job["kind"], finish: () => [status: string, mes
     const [status, message] = finish();
     Object.assign(c.job!, { status, message, finished: sec() });
     c.endLog = `${stamp(Date.now())} result: ${status}${message && ` (${message})`}\n`;
-  }, script(c).length * STEP_MS);
+  }, stepsOf(c).length * STEP_MS);
   return { ct: c.id, job: kind, unit: `atlas-${kind}-${c.id}` };
 }
 
 const oldCtl = () => process.env.ATLAS_STUB === "old-ctl" && !getSetting(db, "ssh_host_key");
-const refuseOldCtl = () => {
+const refuseOldCtl = (what: string) => {
   if (oldCtl()) {
-    throw new AtlasCtlError("The atlas-ctl on the Proxmox host is too old to shrink disks. Run Atlas's setup command there again to update it.", "outdated");
+    throw new AtlasCtlError(`The atlas-ctl on the Proxmox host is too old to ${what}. Run Atlas's setup command there again to update it.`, "outdated");
   }
 };
 
@@ -287,13 +343,13 @@ const atlasCtl: AtlasCtl = {
   },
   shrinkPlan: async (id) => {
     await Bun.sleep(900);
-    refuseOldCtl();
+    refuseOldCtl("shrink disks");
     const c = find(id);
     if (active(c)) throw new AtlasCtlError(`a job is already running for CT ${id}`, "refused");
     return planOf(c);
   },
   shrink: async (id, gib) => {
-    refuseOldCtl();
+    refuseOldCtl("shrink disks");
     const c = find(id);
     const plan = planOf(c);
     if (active(c)) throw new AtlasCtlError(`a job is already running for CT ${id}`, "refused");
@@ -315,6 +371,21 @@ const atlasCtl: AtlasCtl = {
       return ["healthy", `${from} GiB to ${gib} GiB; keep or roll back`];
     });
   },
+  apt: async (id, mode, sudo) => {
+    await Bun.sleep(500);
+    refuseOldCtl("update packages");
+    const g = guest(id);
+    const name = vms.some((v) => v.vmid === id) ? `VM ${id}` : `CT ${id}`;
+    if (active(g)) throw new AtlasCtlError(`a job is already running for ${id}`, "refused");
+    if ((g as Partial<Fake>).restore) throw new AtlasCtlError(`${name} has an open restore point: keep or roll back first`, "refused");
+    if (g.status !== "running") throw new AtlasCtlError(`${name} is ${g.status}, not running`, "refused");
+    if (id === 302) {
+      throw new AtlasCtlError("the guest agent of VM 302 doesn't answer: install qemu-guest-agent in it, and turn on QEMU Guest Agent in its options in Proxmox", "refused");
+    }
+    if (sudo && id === 203) throw new AtlasCtlError("sudo isn't installed in CT 203, or it asks for a password", "refused");
+    g.apt = { mode, sudo, packages: id === 208 ? 0 : (g.packages ?? 12) };
+    return startJob(g, "apt", () => aptResult(g));
+  },
   rollback: async (id) => {
     const c = find(id);
     if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");
@@ -332,8 +403,8 @@ const atlasCtl: AtlasCtl = {
       return ["rolled-back", ""];
     });
   },
-  status: async (id) => ({ ct: id, job: structuredClone(find(id).job), restore: find(id).restore }),
-  log: async (id) => logOf(find(id)),
+  status: async (id) => ({ ct: id, job: structuredClone(guest(id).job), restore: (guest(id) as Partial<Fake>).restore ?? null }),
+  log: async (id) => logOf(guest(id)),
   finalize: async (id) => {
     const c = find(id);
     if (!c.restore) throw new AtlasCtlError(`CT ${id} has no open restore point`, "refused");

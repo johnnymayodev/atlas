@@ -1,7 +1,7 @@
 // All server state for the signed-in app: the overview, running jobs, and
 // power tasks. Components read from here and call these actions.
 import { useCallback, useRef, useState } from "react";
-import { api, type CtStatus, type Overview, type PowerAction } from "@/lib/api";
+import { api, type AptMode, type CtStatus, type Overview, type PowerAction } from "@/lib/api";
 import { isActive } from "@/lib/status";
 import { usePoll } from "./use-poll";
 
@@ -84,10 +84,11 @@ export function useAtlas() {
         o && {
           ...o,
           cts: o.cts.map((c) => (c.id === status.ct ? { ...c, job: status.job, restore: status.restore } : c)),
+          vms: o.vms.map((v) => (v.id === status.ct ? { ...v, job: status.job } : v)),
         },
     );
 
-  const running = (overview?.cts ?? []).filter((c) => isActive(c.job)).map((c) => c.id);
+  const running = [...(overview?.cts ?? []), ...(overview?.vms ?? [])].filter((c) => isActive(c.job)).map((c) => c.id);
   usePoll(running.length ? running.join() : null, JOB_MS, async () => {
     const done = await Promise.all(
       running.map(async (id) => {
@@ -151,6 +152,10 @@ export function useAtlas() {
     },
     shrink: async (id: number, gib: number, confirmOutage: boolean) => {
       await api.shrink(id, gib, confirmOutage);
+      await refresh();
+    },
+    apt: async (id: number, mode: AptMode, sudo: boolean) => {
+      await api.apt(id, mode, sudo);
       await refresh();
     },
     rollback: async (id: number) => {

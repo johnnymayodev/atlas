@@ -20,8 +20,8 @@ export type ConfirmRequest =
   | { kind: "update" | "rollback" | "keep"; id: number }
   | { kind: "power"; id: number; action: PowerAction };
 
-/** What a user can ask for. A shrink needs a size, so it has a dialog of its own. */
-export type ActionRequest = ConfirmRequest | { kind: "shrink"; id: number };
+/** What a user can ask for. A shrink needs a size and apt needs options, so they have dialogs of their own. The `id` for apt can be a VM's. */
+export type ActionRequest = ConfirmRequest | { kind: "shrink"; id: number } | { kind: "apt"; id: number };
 
 export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";
 
@@ -32,8 +32,11 @@ export const vmName = (vm: Pick<VmView, "id" | "name">) => vm.name || `VM ${vm.i
 /** Looks up names for the event list. A deleted CT keeps its ID. */
 export const ctNames = (cts: CtView[]) => (id: number) => ctName(cts.find((c) => c.id === id) ?? { id, name: "" });
 
-const DOING_JOB: Record<JobKind, string> = { update: "Updating", rollback: "Rolling back", shrink: "Shrinking disk" };
-const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback: "Rollback failed", shrink: "Shrink failed" };
+const DOING_JOB: Record<JobKind, string> = { update: "Updating", rollback: "Rolling back", shrink: "Shrinking disk", apt: "Updating packages" };
+const JOB_FAILED: Record<JobKind, string> = { update: "Update failed", rollback: "Rollback failed", shrink: "Shrink failed", apt: "Package update failed" };
+/** As it's called in a sentence. */
+export const JOB_NAME: Record<JobKind, string> = { update: "update", rollback: "rollback", shrink: "shrink", apt: "package update" };
+
 
 /**
  * A job changed the apps after Atlas last looked at them, or the CT booted since. Atlas looks again by itself, so
@@ -45,7 +48,7 @@ export function recheckPending(ct: CtView): boolean {
   if (managed?.checkedSinceBoot === false && ct.status === "running") return true;
   if (!job || job.finished === null || managed?.checkedAt == null) return false;
   // These changed nothing, so nothing is looked at again.
-  if (job.status === "up-to-date" || job.status === "error") return false;
+  if (job.status === "up-to-date" || job.status === "error" || job.status === "listed") return false;
   return job.finished * 1000 > managed.checkedAt;
 }
 
@@ -172,6 +175,11 @@ export function canOfferUpdate(ct: CtView): boolean {
  */
 export function canOfferShrink(ct: CtView, dockerUpdatesEnabled: boolean): boolean {
   return dockerUpdatesEnabled && !ct.self && ct.status !== null && !ct.restore && !isActive(ct.job);
+}
+
+/** Offer "Update packages", in a CT or a VM. Whether apt is in it is something only the host can say. */
+export function canOfferApt(guest: { status: string | null; job: Job | null; restore?: RestorePoint | null }, dockerUpdatesEnabled: boolean): boolean {
+  return dockerUpdatesEnabled && guest.status === "running" && !guest.restore && !isActive(guest.job);
 }
 
 export const POWER_LABEL: Record<PowerAction, string> = {
@@ -316,7 +324,7 @@ export function decision(ct: CtView): Decision | null {
         tone: "bad",
         text:
           job.status === "interrupted"
-            ? `had its ${job.kind} interrupted.`
+            ? `had its ${JOB_NAME[job.kind]} interrupted.`
             : shrink
               ? "didn't come back cleanly on the smaller disk."
               : "didn't update cleanly.",
@@ -343,12 +351,14 @@ export function ctSummary(ct: CtView, checks: Checks): { tone: Tone; title: stri
         ? "The container is off while it's backed up and restored. That takes minutes, and longer for a full disk."
         : what === "rollback" && ct.restore?.kind === "vzdump"
           ? "The container stays down while the backup is restored, which can take minutes."
-          : "The app may be down for a moment.";
+          : what === "apt"
+            ? "Services may restart when their packages are upgraded."
+            : "The app may be down for a moment.";
     return {
       tone,
       title,
-      text: `You can close this page. The ${what} keeps running on your Proxmox host. ${
-        ct.self ? "Atlas restarts during it, and this page reconnects by itself." : down
+      text: `You can close this page. The ${JOB_NAME[what]} keeps running on your Proxmox host. ${
+        ct.self ? `Atlas ${what === "apt" ? "may restart" : "restarts"} during it, and this page reconnects by itself.` : down
       }`,
     };
   }
@@ -455,11 +465,16 @@ export const isStale = (lastCheck: number, now: number) => now - lastCheck > STA
  * What to say about a job that failed and left nothing to decide: it stopped before any change, or it was
  * undone. Null for any other job, and for one that ended more than a day before `now`.
  */
-export function undoneJob(ct: CtView, now: number): string | null {
+export function undoneJob(ct: Pick<CtView, "id" | "name" | "job"> & Partial<Pick<CtView, "restore">>, now: number, name = ctName(ct)): string | null {
   const { job } = ct;
   if (!job || job.kind === "rollback" || ct.restore || job.finished === null || now - job.finished * 1000 > DAY_MS) return null;
-  const what = `${job.kind === "shrink" ? "Shrink" : "Update"} of ${ctName(ct)}`;
   const why = job.message ? ` ${jobWhy(job.message)}` : "";
+  // Nothing undoes a package upgrade, so one that failed halfway needs someone to look at it.
+  if (job.kind === "apt") {
+    if (job.status === "error") return `Package update of ${name} stopped.${why}`;
+    return job.status === "failed" || job.status === "interrupted" ? `Package update of ${name} ${job.status === "failed" ? "failed" : "was interrupted"}.${why} Its log says more.` : null;
+  }
+  const what = `${job.kind === "shrink" ? "Shrink" : "Update"} of ${name}`;
   if (job.status === "rolled-back") return `${what} failed and was rolled back.${why}`;
   if (job.status === "error") return `${what} stopped before any change.${why}`;
   return null;

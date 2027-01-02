@@ -22,8 +22,8 @@ const POLL_MS = 2_500;
 /** Names that mean "this computer", which is a different one on the Proxmox host. */
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
-/** Why the command is shown: for updates, because atlas-ctl is too old to shrink disks, or to update it for its own sake. */
-export type SetupReason = "updates" | "shrink" | "ctl";
+/** Why the command is shown: for updates, because atlas-ctl is too old to shrink disks or to run apt, or to update it for its own sake. */
+export type SetupReason = "updates" | "shrink" | "apt" | "ctl";
 
 const AGAIN: Record<SetupReason, { title: string; text: string }> = {
   updates: {
@@ -33,6 +33,10 @@ const AGAIN: Record<SetupReason, { title: string; text: string }> = {
   shrink: {
     title: "Update atlas-ctl",
     text: "Run this command as root on your Proxmox host. It installs the atlas-ctl that belongs to this version of Atlas and leaves your /etc/atlas/cts.conf as it is. Then you can shrink disks.",
+  },
+  apt: {
+    title: "Update atlas-ctl",
+    text: "Run this command as root on your Proxmox host. It installs the atlas-ctl that belongs to this version of Atlas and leaves your /etc/atlas/cts.conf as it is. Then you can update packages.",
   },
   ctl: {
     title: "Update atlas-ctl",

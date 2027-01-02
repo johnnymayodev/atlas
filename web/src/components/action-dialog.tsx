@@ -1,5 +1,5 @@
 // Every action that changes a container goes through this confirm dialog, or
-// through shrink-dialog.tsx. It says what will happen, and shows the server's
+// through shrink-dialog.tsx or apt-dialog.tsx. It says what will happen, and shows the server's
 // reason if it's refused.
 import { type ReactNode, useState } from "react";
 import {
@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, startingApps, unseenSinceBoot, wasAt } from "@/lib/status";
+import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, JOB_NAME, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, startingApps, unseenSinceBoot, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -254,7 +254,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
           : off
           ? `${name} is marked as critical, and it's off, so nobody has tried it since. `
           : failed
-            ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
+            ? `The ${JOB_NAME[ct.job?.kind ?? "update"]} didn't end well, and ${name} may not be working. `
             : healthy && ct.status === "stopped"
               ? `${name} is off, so it hasn't been tried since. `
               : ""
@@ -272,6 +272,8 @@ const BEFORE: Record<JobKind, string> = {
   shrink: "before the shrink, with its old disk size",
   // A rollback that failed. What it was for isn't known any more.
   rollback: "when the restore point was taken",
+  // Never needed: apt doesn't run while a restore point is open, and leaves none.
+  apt: "when the restore point was taken",
 };
 
 const RESTORE_TEXT = {

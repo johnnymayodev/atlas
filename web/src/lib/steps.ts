@@ -1,7 +1,7 @@
 // Turns an atlas-ctl job log into the steps shown in the UI. Only lines that
 // atlas-ctl itself writes ("[2026-12-21 10:00:00] …") count, not the output of
-// docker or pct. The wording comes from job_update, job_shrink and job_rollback
-// in host/atlas-ctl.
+// docker or pct. The wording comes from job_update, job_shrink, job_rollback
+// and job_apt in host/atlas-ctl.
 import type { Job, JobKind } from "../../../server/src/api-types";
 
 export type StepState = "done" | "running" | "failed" | "waiting" | "skipped";
@@ -33,7 +33,18 @@ const ROLLBACK: [name: string, marker: RegExp][] = [
   ["Delete restore point", /^removed restore point /],
 ];
 
-const STEPS: Record<JobKind, typeof SHRINK> = { update: UPDATE, shrink: SHRINK, rollback: ROLLBACK };
+const APT: [name: string, marker: RegExp][] = [
+  ["Preflight", /^apt (update|upgrade|update and upgrade) in \d+/],
+  ["Update package lists", /^updating the package lists/],
+  ["Upgrade packages", /^upgrading /],
+];
+/** The step that only an update or only an upgrade doesn't have, by the first line of its log. */
+const NOT_ASKED: [step: string, marker: RegExp][] = [
+  ["Upgrade packages", /^apt update in /],
+  ["Update package lists", /^apt upgrade in /],
+];
+
+const STEPS: Record<JobKind, typeof SHRINK> = { update: UPDATE, shrink: SHRINK, rollback: ROLLBACK, apt: APT };
 
 /** What a failed update with auto_rollback, or a failed shrink, goes on with. */
 const ROLLED_BACK = "Roll back";
@@ -41,7 +52,9 @@ const ROLLED_BACK = "Roll back";
 const LINE = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] (.*)$/;
 
 export function jobSteps(job: Pick<Job, "kind" | "status">, log: string): Step[] {
-  const defs = STEPS[job.kind];
+  const first = log.split("\n", 1).map((l) => LINE.exec(l)?.[1] ?? "")[0]!;
+  const without = job.kind === "apt" ? NOT_ASKED.find(([, marker]) => marker.test(first))?.[0] : undefined;
+  const defs = STEPS[job.kind].filter(([name]) => name !== without);
   const seen = new Set<number>();
   let at = 0;
   let undoing = false;
@@ -69,7 +82,7 @@ export function jobSteps(job: Pick<Job, "kind" | "status">, log: string): Step[]
 }
 
 function stateOf(i: number, at: number, status: string): StepState {
-  if (status === "healthy" || status === "rolled-back") return "done";
+  if (["healthy", "rolled-back", "listed", "upgraded"].includes(status)) return "done";
   if (status === "up-to-date") return i <= at ? "done" : "skipped";
   if (i < at) return "done";
   if (status === "queued") return "waiting";

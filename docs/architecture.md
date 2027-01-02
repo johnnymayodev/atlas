@@ -14,6 +14,7 @@ Browser ──HTTP(S)──▶ Atlas CT: Docker container "atlas" (uid 1000)
                              ▼
                      host root ──pct exec──▶ CTs in cts.conf
                                ──vzdump, pct restore──▶ CTs (rollback, shrink)
+                               ──pct exec, qm guest exec──▶ apt in CTs and VMs
 ```
 
 ## Runtime
@@ -51,7 +52,7 @@ table; env vars take precedence when set.
 | `events` | Activity history: CT ID, kind, message, time |
 | `sessions` | Signed-in sessions: SHA-256 of the cookie token, created, last seen |
 | `settings` | Persisted runtime settings: `password_hash`, `ssh_host_key`, `self_ct` |
-| `managed_cts` | What atlas-ctl last said per managed CT: recipe, free disk, restore point, job, and what an update would do (disk needed, restore method, quiesce). Also the job and restore point of CTs that aren't in `cts.conf` but were shrunk; their recipe is empty |
+| `managed_cts` | What atlas-ctl last said per managed CT: recipe, free disk, restore point, job, and what an update would do (disk needed, restore method, quiesce). Also the job and restore point of CTs that aren't in `cts.conf` but were shrunk, and the job of CTs and VMs that apt ran in; their recipe is empty |
 | `image_checks` | The last check of each container's image: status, remote digest, reason |
 
 `events.ct_id` 0 means the whole host (a Check now).

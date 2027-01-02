@@ -13,7 +13,7 @@ import { Section } from "@/components/parts";
 import { SelfNotices } from "@/components/self-notices";
 import { Button } from "@/components/ui/button";
 import { isDialogOpen } from "@/components/ui/dialog";
-import { canOfferShrink, ctName, isActive } from "@/lib/status";
+import { canOfferApt, canOfferShrink, ctName, isActive } from "@/lib/status";
 
 /** One container, over the page it was opened from. On phones it covers the page. */
 export function CtPanel({ id, onClose, notice, ...props }: PageProps & { id: number; onClose: () => void; notice?: ReactNode }) {
@@ -25,7 +25,7 @@ export function CtPanel({ id, onClose, notice, ...props }: PageProps & { id: num
 
   useEffect(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), [id]);
 
-  // A job's progress is at the top, and "Shrink disk" is further down.
+  // A job's progress is at the top, and "Shrink disk" and "Update packages" are further down.
   useEffect(() => {
     if (working) body.current?.scrollTo({ top: 0 });
   }, [id, working]);
@@ -73,6 +73,22 @@ export function CtPanel({ id, onClose, notice, ...props }: PageProps & { id: num
       </Section>
       {/* What Atlas manages is here for its apps, so they come before the charts. */}
       {ct.managed && images}
+      {overview.dockerUpdatesEnabled && ct.status !== null && (
+        <Section title="System packages">
+          <p className="text-sm text-muted-foreground">
+            {ct.status !== "running"
+              ? "Start the container to update its packages."
+              : ct.restore
+                ? "Keep or roll back first. Then you can update its packages."
+                : "Gets new package lists and upgrades what's installed, with apt. For Debian, Ubuntu and the like."}
+          </p>
+          <div>
+            <Button variant="secondary" disabled={powering || !canOfferApt(ct, true)} onClick={() => onAction({ kind: "apt", id })}>
+              Update packages
+            </Button>
+          </div>
+        </Section>
+      )}
       <CtUsage
         ct={ct}
         now={now}

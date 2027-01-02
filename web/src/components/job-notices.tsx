@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { RouteLink } from "@/components/route-link";
+import { HostBoxLink, RouteLink } from "@/components/route-link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
-import type { CtView } from "@/lib/api";
+import type { CtView, VmView } from "@/lib/api";
 import { ctPath } from "@/lib/route";
-import { ctName, undoneJob } from "@/lib/status";
+import { ctName, undoneJob, vmName } from "@/lib/status";
 
 const KEY = "atlas.dismissed-jobs";
 const read = (): string[] => {
@@ -16,15 +16,16 @@ const read = (): string[] => {
 };
 
 /**
- * An update or shrink that failed without leaving a restore point. The row looks as it did before then, so
+ * A job that failed without leaving a restore point. The row looks as it did before then, so
  * this is the only sign of it outside the panel. It goes when it's dismissed, or after a day. The CT whose
- * panel is open shows the job itself.
+ * panel is open shows the job itself. A VM has no panel: its job is on the Host page.
  */
-export function JobNotices({ cts, openId, now }: { cts: CtView[]; openId?: number; now: number }) {
+export function JobNotices({ cts, vms, openId, now }: { cts: CtView[]; vms: VmView[]; openId?: number; now: number }) {
   const [dismissed, setDismissed] = useState(read);
+  const guests = [...cts.map((ct) => ({ guest: ct, name: ctName(ct), vm: false })), ...vms.map((vm) => ({ guest: vm, name: vmName(vm), vm: true }))];
   const dismiss = (key: string) => {
     // Only what can still show is worth remembering.
-    const next = [...dismissed, key].filter((k) => cts.some((c) => `${c.id}:${c.job?.started}` === k));
+    const next = [...dismissed, key].filter((k) => guests.some(({ guest: g }) => `${g.id}:${g.job?.started}` === k));
     setDismissed(next);
     try {
       localStorage.setItem(KEY, JSON.stringify(next));
@@ -32,12 +33,13 @@ export function JobNotices({ cts, openId, now }: { cts: CtView[]; openId?: numbe
       // Private windows may refuse. It stays dismissed until the page is loaded again.
     }
   };
-  return cts.map((ct) => {
-    const text = undoneJob(ct, now);
-    const key = `${ct.id}:${ct.job?.started}`;
+  return guests.map(({ guest, name, vm }) => {
+    const text = undoneJob(guest, now, name);
+    const key = `${guest.id}:${guest.job?.started}`;
+    const review = { "aria-label": `Review ${name}`, className: buttonVariants({ variant: "secondary" }), children: "Review" };
     return (
       text &&
-      ct.id !== openId &&
+      guest.id !== openId &&
       !dismissed.includes(key) && (
         <Notice
           key={key}
@@ -45,9 +47,7 @@ export function JobNotices({ cts, openId, now }: { cts: CtView[]; openId?: numbe
           role="alert"
           actions={
             <>
-              <RouteLink to={ctPath(ct.id)} aria-label={`Review ${ctName(ct)}`} className={buttonVariants({ variant: "secondary" })}>
-                Review
-              </RouteLink>
+              {vm ? <HostBoxLink box="vm-disks" {...review} /> : <RouteLink to={ctPath(guest.id)} {...review} />}
               <Button variant="secondary" onClick={() => dismiss(key)}>
                 Dismiss
               </Button>

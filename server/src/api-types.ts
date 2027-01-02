@@ -6,7 +6,11 @@ export type PowerAction = "start" | "shutdown" | "stop" | "reboot";
 
 export type RestorePoint = { kind: "snapshot" | "vzdump"; name: string; created: number | null };
 
-export type JobKind = "update" | "rollback" | "shrink";
+export type JobKind = "update" | "rollback" | "shrink" | "apt";
+
+/** What to run with apt: get the package lists, upgrade the packages, or both. */
+export const APT_MODES = ["update", "upgrade", "full"] as const;
+export type AptMode = (typeof APT_MODES)[number];
 
 export type Job = {
   kind: JobKind;
@@ -19,6 +23,7 @@ export type Job = {
   resolution: "kept" | "rolled-back" | null;
 };
 
+/** `ct` is the ID of the VM for an apt job in one. */
 export type CtStatus = { ct: number; job: Job | null; restore: RestorePoint | null };
 export type JobStarted = { ct: number; job: JobKind; unit: string };
 
@@ -136,6 +141,8 @@ export type VmView = {
   usage: VmUsage;
   /** The fullest first. Empty unless `usage` is `live`. */
   filesystems: VmFilesystem[];
+  /** The last apt job in it. */
+  job: Job | null;
 };
 
 /** Percent from which a disk counts as low or as nearly full. */
@@ -191,7 +198,7 @@ export type Overview = {
     storage: { name: string; used: number; total: number } | null;
   } | null;
   cts: CtView[];
-  /** QEMU VMs, without templates. Atlas only shows them. */
+  /** QEMU VMs, without templates. Atlas shows them and can update their packages. */
   vms: VmView[];
   /** Why the VMs are missing, when only they couldn't be read. */
   vmsError: string | null;

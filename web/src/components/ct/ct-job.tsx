@@ -4,9 +4,9 @@ import { Section } from "@/components/parts";
 import { Notice } from "@/components/ui/notice";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { api, NOT_ANSWERING, type CtView, type Job, type JobKind } from "@/lib/api";
+import { api, NOT_ANSWERING, type Job, type JobKind } from "@/lib/api";
 import { duration } from "@/lib/format";
-import { isActive, jobWhy } from "@/lib/status";
+import { isActive, jobWhy, sentence } from "@/lib/status";
 import { jobSteps, type StepState } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
@@ -22,9 +22,11 @@ const RESULT: Record<string, string> = {
   interrupted: "Interrupted",
 };
 
+const APT_RESULT: Record<string, string> = { listed: "Done", upgraded: "Done", "up-to-date": "Nothing to upgrade", error: "Stopped" };
+
 const FAILED = ["failed", "error", "interrupted", "rollback-failed"];
 
-const KIND: Record<JobKind, string> = { update: "Update", rollback: "Rollback", shrink: "Shrink" };
+const KIND: Record<JobKind, string> = { update: "Update", rollback: "Rollback", shrink: "Shrink", apt: "Package update" };
 
 const STEP_TEXT: Record<StepState, string> = {
   done: "Done",
@@ -34,11 +36,11 @@ const STEP_TEXT: Record<StepState, string> = {
   skipped: "Skipped",
 };
 
-/** The running job, or else the last one: its steps and log. Nothing if there never was one. */
-export function CtJob({ ct, error }: { ct: CtView; error?: string }) {
+/** The running job of a container or a VM, or else the last one: its steps and log. Nothing if there never was one. */
+export function CtJob({ ct, error }: { ct: { id: number; self?: boolean; job: Job | null }; error?: string }) {
   const { job } = ct;
   // A new job starts without the log, the steps and the scroll position of the one before it.
-  return job ? <JobPanel key={`${ct.id}-${job.kind}-${job.started}`} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
+  return job ? <JobPanel key={`${ct.id}-${job.kind}-${job.started}`} id={ct.id} self={ct.self === true} job={job} error={isActive(job) ? error : undefined} /> : null;
 }
 
 function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Job; error?: string }) {
@@ -68,6 +70,8 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
   // The update or shrink failed and atlas-ctl undid it, or tried to.
   const undone = job.kind !== "rollback" && (job.status === "rolled-back" || job.status === "rollback-failed");
   const kind = KIND[job.kind];
+  const apt = job.kind === "apt";
+  const result = (apt && APT_RESULT[job.status]) || (job.kind === "shrink" && job.status === "healthy" ? "Done" : (RESULT[job.status] ?? job.status));
   const steps = jobSteps(job, log);
   const at = steps.find((s) => s.state === "running")?.name;
 
@@ -76,7 +80,7 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
       title={active ? `${kind} in progress` : `Last ${kind.toLowerCase()}`}
       aside={
         <span className="tabular-nums">
-          {job.kind === "shrink" && job.status === "healthy" ? "Done" : (RESULT[job.status] ?? job.status)}
+          {result}
           {took && `, ${took}`}
           {job.resolution === "kept" && ", kept"}
         </span>
@@ -84,10 +88,16 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
     >
       {/* For screen readers: where the job is, and how it ended. */}
       <p role="status" className="sr-only">
-        {kind}: {active ? (at ?? RESULT[job.status]) : (RESULT[job.status] ?? job.status)}
+        {kind}: {active ? (at ?? RESULT[job.status]) : result}
       </p>
       {problem(error) && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
-      {(job.status === "error" || undone) && job.message && <Notice tone="bad">{jobWhy(job.message)}</Notice>}
+      {(job.status === "error" || undone || (apt && FAILED.includes(job.status))) && job.message && <Notice tone="bad">{jobWhy(job.message)}</Notice>}
+      {/* How many packages, and whether a reboot is needed. Nothing else says so. */}
+      {apt &&
+        !active &&
+        !FAILED.includes(job.status) &&
+        job.message &&
+        (job.message.includes(";") ? <Notice tone="warn">{sentence(job.message)}</Notice> : <p className="text-sm text-muted-foreground">{sentence(job.message)}</p>)}
       <ol className="flex flex-col gap-2 text-sm">
         {steps.map((s) => (
           <li key={s.name} className="flex items-center gap-2.5">

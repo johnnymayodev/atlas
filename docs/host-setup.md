@@ -90,6 +90,13 @@ aren't in `cts.conf`. The container is off while it's backed up and restored, an
 the backup needs space on the `local` storage (`dump_storage` in `cts.conf`) until
 you choose Keep or Roll back.
 
+It also unlocks **Update packages**, which runs `apt update`, `apt upgrade -y` or
+both in a running container or VM, with or without sudo. That works for everything
+with apt (Debian, Ubuntu and the like), and needs no entry in `cts.conf`. There's no
+restore point for it, so take a snapshot in Proxmox first if you want one. A VM needs
+`qemu-guest-agent` installed and running, and **Options → QEMU Guest Agent** turned on in Proxmox. The
+VM has to be shut down and started once after turning it on.
+
 Make a full backup of a container before updating or shrinking it with Atlas for
 the first time. Restore points live on the same host as the container.
 
@@ -142,7 +149,8 @@ Then, for each VM, install `qemu-guest-agent` in it and turn on **Options → QE
 Guest Agent** in Proxmox. The VM has to be shut down and started once after that.
 
 The privilege lets Atlas ask guest agents for information. It can't run commands
-or read files in a VM. Proxmox VE 8 has no such read-only privilege (only
+or read files in a VM. **Update packages** in a VM doesn't need it: that goes through
+`atlas-ctl`. Proxmox VE 8 has no such read-only privilege (only
 `VM.Monitor`, which allows far more), so leave it out there.
 
 ## Update Atlas

@@ -1,11 +1,11 @@
 // SSH client for atlas-ctl on the Proxmox host. The key is forced to
-// /usr/local/sbin/atlas-ctl, so the only thing sent is one verb, a CT ID and
-// for a shrink a size; atlas-ctl validates them again. See docs/update-flow.md.
+// /usr/local/sbin/atlas-ctl, so the only thing sent is one verb, a CT or VM
+// ID, for a shrink a size and for apt a mode; atlas-ctl validates them again. See docs/update-flow.md.
 import { createHash } from "node:crypto";
 import { Client, type ConnectConfig } from "ssh2";
-import type { CtStatus, Job, JobKind, JobStarted, RestorePoint, ShrinkPlan } from "./api-types";
+import { APT_MODES, type AptMode, type CtStatus, type Job, type JobKind, type JobStarted, type RestorePoint, type ShrinkPlan } from "./api-types";
 
-export const VERBS = ["inventory", "version", "update", "shrink-plan", "shrink", "status", "log", "rollback", "finalize"] as const;
+export const VERBS = ["inventory", "version", "update", "shrink-plan", "shrink", "apt", "status", "log", "rollback", "finalize"] as const;
 export type Verb = (typeof VERBS)[number];
 
 export type CtLine = {
@@ -86,6 +86,8 @@ function checkId(id: number): number {
 /** Whole GiB, as atlas-ctl takes them. */
 export const isGib = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 9999;
 
+export const isAptMode = (v: unknown): v is AptMode => (APT_MODES as readonly unknown[]).includes(v);
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const numOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const strOr = (v: unknown, d = "") => (typeof v === "string" ? v : d);
@@ -95,7 +97,7 @@ function parseRestore(v: unknown): RestorePoint | null {
   return { kind: v.kind, name: v.name, created: numOrNull(v.created) };
 }
 
-const JOB_KINDS: readonly unknown[] = ["update", "rollback", "shrink"] satisfies JobKind[];
+const JOB_KINDS: readonly unknown[] = ["update", "rollback", "shrink", "apt"] satisfies JobKind[];
 export const isJobKind = (v: unknown): v is JobKind => JOB_KINDS.includes(v);
 
 function parseJob(v: unknown): Job | null {
@@ -267,22 +269,22 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
   }
 
   /** Run a verb and turn a non-zero exit into an AtlasCtlError carrying atlas-ctl's own reason. */
-  async function call(verb: Verb, id?: number, gib?: number): Promise<string> {
-    if (gib !== undefined && !isGib(gib)) throw new AtlasCtlError(`bad size ${gib}`, "usage");
-    const command = [verb, ...(id === undefined ? [] : [checkId(id)]), ...(gib === undefined ? [] : [gib])].join(" ");
+  async function call(verb: Verb, id?: number, args: (number | AptMode | "sudo")[] = []): Promise<string> {
+    const command = [verb, ...(id === undefined ? [] : [checkId(id)]), ...args].join(" ");
     const { code, stdout, stderr } = await run(command);
     if (code === 0) return stdout;
     const reason = stderr.trim().replace(/^atlas-ctl:\s*/, "") || `exit ${code}`;
     // Updating Atlas doesn't update atlas-ctl. The arguments are fine, so it's the verb it doesn't know.
-    if (code === 2 && reason.startsWith("usage:") && verb.startsWith("shrink")) {
-      throw new AtlasCtlError("The atlas-ctl on the Proxmox host is too old to shrink disks. Run Atlas's setup command there again to update it.", "outdated");
+    const cant = verb === "apt" ? "update packages" : verb.startsWith("shrink") ? "shrink disks" : null;
+    if (code === 2 && reason.startsWith("usage:") && cant) {
+      throw new AtlasCtlError(`The atlas-ctl on the Proxmox host is too old to ${cant}. Run Atlas's setup command there again to update it.`, "outdated");
     }
     const kind = code === 1 ? "refused" : code === 2 ? "usage" : code === 3 ? "config" : "transport";
     throw new AtlasCtlError(reason, kind);
   }
 
-  async function started(verb: JobKind, id: number, gib?: number): Promise<JobStarted> {
-    const v = parseJson((await call(verb, id, gib)).trim(), verb);
+  async function started(verb: JobKind, id: number, args?: (number | AptMode | "sudo")[]): Promise<JobStarted> {
+    const v = parseJson((await call(verb, id, args)).trim(), verb);
     if (!isObj(v) || typeof v.unit !== "string") throw new AtlasCtlError(`atlas-ctl ${verb} sent no job`, "transport");
     return { ct: id, job: verb, unit: v.unit };
   }
@@ -310,7 +312,15 @@ export function createAtlasCtl(options: AtlasCtlOptions) {
     async shrinkPlan(id: number): Promise<ShrinkPlan> {
       return parsePlan(parseJson((await call("shrink-plan", id)).trim(), "shrink-plan"));
     },
-    shrink: (id: number, gib: number) => started("shrink", id, gib),
+    async shrink(id: number, gib: number) {
+      if (!isGib(gib)) throw new AtlasCtlError(`bad size ${gib}`, "usage");
+      return started("shrink", id, [gib]);
+    },
+    /** Run apt in a CT or a VM. atlas-ctl always does it as root; `sudo` puts sudo before it. */
+    async apt(id: number, mode: AptMode, sudo: boolean) {
+      if (!isAptMode(mode)) throw new AtlasCtlError(`bad apt mode ${mode}`, "usage");
+      return started("apt", id, [mode, ...(sudo === true ? (["sudo"] as const) : [])]);
+    },
     async status(id: number): Promise<CtStatus> {
       const v = parseJson((await call("status", id)).trim(), "status");
       if (!isObj(v)) throw new AtlasCtlError("atlas-ctl status sent no object", "transport");

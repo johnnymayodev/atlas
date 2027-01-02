@@ -187,6 +187,32 @@ describe("atlas-ctl over SSH", () => {
     expect(commands).toEqual(["shrink-plan 204", "shrink-plan 205", "shrink 204 16", "status 204"]);
   });
 
+  test("apt sends the mode, and sudo only when asked", async () => {
+    commands.length = 0;
+    const reply = { stdout: '{"ct":301,"job":"apt","unit":"atlas-apt-301"}\n' };
+    replies = {
+      "apt 301 full": reply,
+      "apt 301 update": reply,
+      "apt 301 upgrade sudo": reply,
+      "status 301": {
+        stdout: '{"ct":301,"job":{"kind":"apt","status":"upgraded","started":1797800000,"finished":1797800060,"message":"12 packages upgraded","resolution":null},"restore":null}\n',
+      },
+    };
+    const c = ctl();
+    expect(await c.apt(301, "full", false)).toEqual({ ct: 301, job: "apt", unit: "atlas-apt-301" });
+    await c.apt(301, "update", false);
+    await c.apt(301, "upgrade", true);
+    expect((await c.status(301)).job).toMatchObject({ kind: "apt", status: "upgraded", message: "12 packages upgraded" });
+    const sent = ["apt 301 full", "apt 301 update", "apt 301 upgrade sudo", "status 301"];
+    expect(commands).toEqual(sent);
+
+    for (const mode of ["remove", "full; id", "", undefined]) {
+      expect((await failure(c.apt(301, mode as "full", false))).kind).toBe("usage");
+    }
+    await c.apt(301, "full", "; id" as unknown as boolean);
+    expect(commands).toEqual([...sent, "apt 301 full"]);
+  });
+
   test("version is a checksum, or null from an atlas-ctl that doesn't know the verb", async () => {
     replies = { version: { stdout: '{"sha256":"ab12"}\n' } };
     expect(await ctl().version()).toBe("ab12");
@@ -196,13 +222,15 @@ describe("atlas-ctl over SSH", () => {
     expect((await failure(ctl().version())).kind).toBe("transport");
   });
 
-  test("an atlas-ctl from before shrinking says so, instead of its usage", async () => {
+  test("an atlas-ctl from before shrinking or apt says so, instead of its usage", async () => {
     replies = {}; // everything gets the usage line
     for (const call of [() => ctl().shrinkPlan(204), () => ctl().shrink(204, 16)]) {
       const err = await failure(call());
       expect(err.kind).toBe("outdated");
       expect(err.message).toContain("too old to shrink disks");
     }
+    const apt = await failure(ctl().apt(204, "full", false));
+    expect([apt.kind, apt.message]).toEqual(["outdated", expect.stringContaining("too old to update packages")]);
     expect((await failure(ctl().status(204))).kind).toBe("usage");
   });
 

@@ -1,10 +1,10 @@
 // The /api routes the UI uses. All of them sit behind the session check and
 // the same-origin check (auth.ts). None runs a command of the caller's
-// choosing: atlas-ctl gets a fixed verb, a numeric CT ID and for a shrink a
-// size in GiB, Proxmox gets a fixed power action. See docs/api.md.
+// choosing: atlas-ctl gets a fixed verb, a numeric CT or VM ID, for a shrink
+// a size in GiB and for apt one of three modes, Proxmox gets a fixed power action. See docs/api.md.
 import type { Context, Hono } from "hono";
 import type { HistoryRange } from "./api-types";
-import { AtlasCtlError, isGib } from "./atlas-ctl";
+import { AtlasCtlError, isAptMode, isGib } from "./atlas-ctl";
 import { NotConfiguredError, type Ops } from "./ops";
 import { HISTORY_RANGES, POWER_ACTIONS, PowerGuardError, type PowerAction, ProxmoxError } from "./proxmox";
 
@@ -131,6 +131,18 @@ export function installRoutes(app: Hono, ops: Ops) {
       const body = (await c.req.json().catch(() => null)) as { gib?: unknown; confirmOutage?: unknown } | null;
       if (!isGib(body?.gib)) return c.json({ error: 'send JSON: {"gib": 16}, in whole GiB' }, 400);
       return c.json(await ops.startShrink(id, body.gib, body.confirmOutage === true), 202);
+    }),
+  );
+
+  // A CT or a VM. Its job and log are under /api/cts/:id, for a VM too.
+  app.post(
+    "/api/guests/:id/apt",
+    guard(async (c, id) => {
+      const body = (await c.req.json().catch(() => null)) as { mode?: unknown; sudo?: unknown } | null;
+      if (!isAptMode(body?.mode) || !["undefined", "boolean"].includes(typeof body.sudo)) {
+        return c.json({ error: 'send JSON: {"mode": "update|upgrade|full", "sudo": false}' }, 400);
+      }
+      return c.json(await ops.startApt(id, body.mode, body.sudo === true), 202);
     }),
   );
 

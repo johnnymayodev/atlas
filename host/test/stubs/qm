@@ -1,0 +1,51 @@
+#!/bin/bash
+# Test stub for qm. A VM exists when $STUB_DIR/vm<id>/ does.
+# guest exec runs the command here, and prints the JSON the real one prints: qm
+# exits 0 whatever the command did.
+# Files: status, without (a command the VM doesn't have), no_agent, agent_away
+# (how many guest execs fail before the next one works, once apt has started).
+set -u
+printf 'qm %s\n' "$(printf '%s' "$*" | head -n 1)" >>"$STUB_DIR/calls.log"
+sub=$1
+[[ $sub == guest ]] && { sub="guest $2"; shift; }
+id=$2
+d="$STUB_DIR/vm$id"
+[[ -d $d ]] || { echo "Configuration file 'nodes/pve/qemu-server/$id.conf' does not exist" >&2; exit 2; }
+
+agent() {
+  [[ -e $d/no_agent ]] && { echo "QEMU guest agent is not running" >&2; exit 255; }
+  return 0
+}
+
+case $sub in
+  config) echo "agent: 1" ;;
+  status) printf 'status: %s\n' "$(cat "$d/status" 2>/dev/null || echo running)" ;;
+  "guest cmd") agent ;;
+  "guest exec")
+    agent
+    away=$(cat "$d/agent_away" 2>/dev/null || echo 0)
+    if [[ -d $d/atlas-apt ]] && ((away > 0)); then
+      echo $((away - 1)) >"$d/agent_away"
+      echo "QEMU guest agent is not running" >&2
+      exit 255
+    fi
+    shift 2
+    [[ $1 == -- ]] && shift
+    export STUB_VM=$id STUB_GUEST=$d
+    args=("${@//\/run\/atlas-apt/$d/atlas-apt}")
+    args=("${args[@]//\/var\/run\/reboot-required/$d/reboot-required}")
+    if [[ -f $d/without ]]; then args=("${args[@]//$(cat "$d/without")/stub-not-installed}"); fi
+    out=$("${args[@]}" 2>/dev/null; printf 'x%s' "$?")
+    code=${out##*x}
+    out=${out%x*}
+    out=${out//\\/\\\\}
+    out=${out//\"/\\\"}
+    printf '{\n   "exitcode" : %s,\n   "exited" : 1' "$code"
+    [[ -n $out ]] && printf ',\n   "out-data" : "%s"' "${out//$'\n'/\\n}"
+    printf '\n}\n'
+    ;;
+  *)
+    echo "stub qm: unexpected $sub" >&2
+    exit 99
+    ;;
+esac
