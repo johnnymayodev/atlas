@@ -1,21 +1,21 @@
 import type { PageProps } from "@/components/page";
 import { Box, Facts, PageHeader, UsageBar } from "@/components/parts";
-import { CtJob } from "@/components/ct/ct-job";
-import { CtLink, RouteLink } from "@/components/route-link";
+import { CtLink, VmLink } from "@/components/route-link";
 import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
 import { RangePicker, UsageChart } from "@/components/usage-chart";
+import { VmDisks } from "@/components/vm/vm-disks";
 import { useHistory } from "@/hooks/use-history";
 import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
-import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
+import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
-import { PAGE_TITLE, pagePath } from "@/lib/route";
-import { canOfferApt, ctName, vmName } from "@/lib/status";
+import { PAGE_TITLE } from "@/lib/route";
+import { ctName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-export function HostPage({ overview, atlas, now, range, onRange, onAction, onEnableUpdates, onUpdateCtl }: PageProps) {
+export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
   const { host, cts, disk } = overview;
-  const history = useHistory(null, range);
+  const history = useHistory("host", range);
   const running = cts.filter((c) => c.status === "running");
   const chart = { history, range, now, className: "h-50" };
   return (
@@ -55,7 +55,7 @@ export function HostPage({ overview, atlas, now, range, onRange, onAction, onEna
           />
         </Box>
         <AtlasCtl overview={overview} atlas={atlas} now={now} onEnableUpdates={onEnableUpdates} onUpdateCtl={onUpdateCtl} />
-        {(overview.vms.length > 0 || overview.vmsError) && <VirtualMachines overview={overview} atlas={atlas} onAction={onAction} />}
+        {(overview.vms.length > 0 || overview.vmsError) && <VirtualMachines overview={overview} />}
       </div>
     </>
   );
@@ -113,55 +113,21 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
   );
 }
 
-/** The disks of VMs, and apt in them. The list of containers and VMs links here. How full they are is known when the guest agent answers, otherwise just their size. */
-function VirtualMachines({ overview: { vms, vmsError, disk, setup, dockerUpdatesEnabled }, atlas, onAction }: { overview: Overview } & Pick<PageProps, "atlas" | "onAction">) {
-  const canFix = setup.some((i) => i.id === "vm-disks" && i.state === "optional");
+/** The disks of all VMs next to each other. The rest about a VM is in its panel. */
+function VirtualMachines({ overview }: { overview: Overview }) {
+  const { vms, vmsError } = overview;
   return (
-    <Box id="vm-disks" title="Virtual machines" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
+    <Box title="Virtual machines" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
       {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
       <ul className="grid gap-x-8 gap-y-5 @min-[35rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
         {vms.map((vm) => (
           <li key={vm.id} className="flex min-w-0 flex-col gap-2">
             <p className="flex items-baseline gap-2">
-              <span className="font-semibold wrap-anywhere">{vmName(vm)}</span>
+              <VmLink vm={vm} className="wrap-anywhere max-split:py-2" />
               <span className="text-xs text-muted-foreground">{vm.id}</span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground">{vm.maxdisk ? `${bytes(vm.maxdisk)} allocated` : "No boot disk"}</span>
             </p>
-            {vm.usage === "live" ? (
-              vm.filesystems.map((fs) => {
-                const pct = percent(fs.used, fs.total);
-                return (
-                  <UsageBar
-                    key={fs.mount}
-                    label={fs.mount}
-                    text={`${pct}%, ${bytes(fs.used)} of ${bytes(fs.total)}`}
-                    pct={pct}
-                    limits={disk.thresholds}
-                  />
-                );
-              })
-            ) : (
-              <p className="text-muted-foreground">
-                {NO_USAGE[vm.usage]}{" "}
-                {canFix && (vm.usage === "no-agent" || vm.usage === "no-permission") && (
-                  <RouteLink to={pagePath("settings")} className="rounded-xs underline max-split:inline-block max-split:py-2">
-                    How to set it up
-                  </RouteLink>
-                )}
-              </p>
-            )}
-            {canOfferApt(vm, dockerUpdatesEnabled) && (
-              <div>
-                <Button variant="secondary" aria-label={`Update packages of ${vmName(vm)}`} onClick={() => onAction({ kind: "apt", id: vm.id })}>
-                  Update packages
-                </Button>
-              </div>
-            )}
-            {vm.job && (
-              <div className="mt-1 border-t pt-3">
-                <CtJob ct={vm} error={atlas.jobErrors[vm.id]} />
-              </div>
-            )}
+            <VmDisks vm={vm} overview={overview} />
           </li>
         ))}
       </ul>

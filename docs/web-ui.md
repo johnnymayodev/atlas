@@ -13,9 +13,10 @@ panel over the page it was opened from.
 | `/` | Guests: the host's usage, and a table of all containers and VMs |
 | `/updates` | Containers with something to do, and those that couldn't be checked |
 | `/activity` | The latest events |
-| `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the VMs: their disks and package updates |
+| `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the disks of all VMs |
 | `/settings` | What Atlas needs outside itself: what has to be fixed and how, what's optional, and what works |
 | `/ct/:id` | One container, in the panel. The page behind it is Guests when the link is opened directly |
+| `/vm/:id` | One VM, in the same panel |
 
 Links from older versions with `/images`, `/updates` or `/power` after the ID
 still open the container.
@@ -33,7 +34,9 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/nav.tsx` | The menu |
 | `components/pages/` | One file per page |
 | `components/guest-table.tsx`, `lib/guest-list.ts` | The table, and its filters, search and order |
-| `components/ct-panel.tsx`, `components/ct/` | The panel, and its parts: callout, job, power, usage, images, facts, history. The job part also shows a VM's job on the Host page |
+| `components/panel.tsx` | The panel itself: title, Close, Escape, and where the keyboard goes |
+| `components/ct-panel.tsx`, `components/ct/` | What's in it for a container: callout, job, power, usage, images, facts, history. A VM's panel uses the job, charts and history too |
+| `components/vm-panel.tsx`, `components/vm/` | What's in it for a VM. The Host page shows the disks part too |
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, a failed check or power action, and the notices below |
@@ -63,11 +66,11 @@ sorts by it, a second click turns the order around, and a third goes back to ID
 order. Usage starts with the highest. Rows without a value go last.
 
 VMs are in the same table, with a screen icon and "VM" before their ID. They have no
-apps, image updates or power actions here. Their system packages are updated on the
-Host page (see [below](#updating-system-packages)). Their disk is the fullest
+apps, image updates or power actions here. While a package update runs, the row says so.
+Their disk is the fullest
 filesystem their guest agent reports, or a dash without one. Pointing at it shows the
 path, or why there's nothing. Their memory is never marked as too high, because it
-counts the guest's own file cache. A click on a VM opens the Virtual machines box on the Host page. When
+counts the guest's own file cache. A click on a VM opens [its panel](#a-vms-panel). When
 only the VMs can't be read, a line above the table says why they're missing.
 
 Search looks at the name, ID, address and images. Every word has to match.
@@ -86,11 +89,11 @@ only says there are no problems after a check from the last 25 hours (a day, and
 an hour for the daily check to come round), with Proxmox readable. When that check
 is more than an hour old, the green line says its age ("as of 14 hours ago"). The counts are only about containers.
 An almost full VM disk or storage isn't in them and gets its own red line
-below, with its name as a link to its box on the Host page ("Also almost full: nas
+below, with its name as a link to the VM's panel or the Host page ("Also almost full: nas
 /srv"). An image that couldn't
 be checked or an app that exited keeps the line from going green ("No problems, 1 not
 fully checked"). So do apps Atlas is still looking at or that are still starting
-("No problems so far, still checking 2"; next to problems it reads "1 problem, 2 more to review, still checking 1"). Under a green line, a grey one says how many running containers aren't managed, because their apps aren't checked. Under a "No problems" line too. Before the first check, a red line ends with "apps not checked", or "checking apps…" while that check runs. On a desktop at least 1280 px wide, the page makes room for an open container panel, so the line, Check now and the row buttons stay in view. The page lays itself out by the room it has, not by the window: next to the panel the host cells go two by two, and the table keeps its header, status and apps columns when it has 672 px of room, which is from a 1376 px window. With less it lists the containers with their state under the name. Narrower windows keep the panel on top of the page. On a phone this cell comes first. Containers where something
+("No problems so far, still checking 2"; next to problems it reads "1 problem, 2 more to review, still checking 1"). Under a green line, a grey one says how many running containers aren't managed, because their apps aren't checked. Under a "No problems" line too. Before the first check, a red line ends with "apps not checked", or "checking apps…" while that check runs. On a desktop at least 1280 px wide, the page makes room for an open panel, so the line, Check now and the row buttons stay in view. The page lays itself out by the room it has, not by the window: next to the panel the host cells go two by two, and the table keeps its header, status and apps columns when it has 672 px of room, which is from a 1376 px window. With less it lists the containers with their state under the name. Narrower windows keep the panel on top of the page. On a phone this cell comes first. Containers where something
 is broken are also named in a red line above every page ("Needs you now").
 
 Once the host is paired, Atlas checks by itself every `ATLAS_CHECK_HOURS` (24 by
@@ -113,7 +116,7 @@ is below the name.
 
 Above every page there is one box with a line for disks that are almost full and a
 line for those getting full. Each names the containers, VM filesystems and storage
-with their percent. A container's name opens its panel, the others lead to the Host
+with their percent. A container or a VM opens its panel, the storage leads to the Host
 page, and pointing at one shows its used and total size. The box can't be dismissed:
 it goes when there is space again. `api.md` says what counts. On the Guests page
 the box only names VM disks that are getting full: the rows, the Storage cell and the
@@ -122,7 +125,7 @@ line on all containers already show the rest there.
 The storage bar on the Guests page also says when the guests are allotted more
 than the storage holds. The Virtual machines box on the Host page has every filesystem
 of each VM when its guest agent says so, otherwise its allocated size and why there's
-no usage.
+no usage. A VM's name there opens its panel.
 
 ## Charts
 
@@ -201,6 +204,17 @@ Each part in `components/ct/` takes the CT, the state from `use-atlas.ts` and
 `onAction`, which opens the confirm dialog. A part never calls the API to change
 something itself, so every screen that uses it asks first.
 
+## A VM's panel
+
+The same panel, with what Atlas knows about a VM. When a filesystem is getting full, it
+starts with a line that says how much is left and what to do. The steps of the
+running or last package update come next, then System packages, the usage with the
+CPU and memory charts and every filesystem, details, and the VM's activity. Without a
+guest agent it says why there's no disk usage, and links to Settings when that can be
+set up. Atlas doesn't check a VM's apps and doesn't turn VMs on or off, so there are no
+images and no power buttons. A note under the charts says that the memory can include
+the VM's own file cache.
+
 ## Actions
 
 Update, Keep, Roll back and all power actions ask first. The dialog names the
@@ -235,9 +249,8 @@ the one that belongs to this version.
 
 ## Updating system packages
 
-"Update packages" runs apt in a container or a VM. For a container it's in the
-panel, under System packages. For a VM it's in the Virtual machines box on the Host
-page, because VMs have no panel. It's there for every container and VM that runs,
+"Update packages" runs apt in a container or a VM. It's in the panel of both, under
+System packages. It works for every container and VM that runs,
 also for those that aren't in `cts.conf`, and not while a job runs, while there's an
 open restore point, or while the host isn't paired. Quick search and the row menu
 don't offer it. Atlas can't know beforehand whether a guest has apt and sudo. The
@@ -310,13 +323,13 @@ It opens the pairing dialog to run the setup command again.
 Opens from the menu, and with Ctrl K or Cmd K. The shortcut
 does nothing while another dialog is open.
 
-It finds containers by name, ID, address or image, and pages by name. Guests
-is also found as containers or VMs. Every word
+It finds containers by name, ID, address or image, VMs by name or ID, and pages by
+name. Guests is also found as containers or VMs. A VM has no actions here. Every word
 has to match. Actions only show once something is typed, and only those the
 container allows right now: none for a busy one, no power for Atlas's own CT, and
 no Update when it's blocked. Picking an action opens the confirm dialog. Once it's confirmed,
 the container's panel opens, also for a power action, because the container may be
-nowhere on the page. A stopped container says so next to its ID.
+nowhere on the page. A stopped container or VM says so next to its ID.
 
 `findCommands` in `lib/commands.ts` builds the list. The rules for power actions
 are in `powerActions` in `lib/status.ts`, which the panel and the table use too.

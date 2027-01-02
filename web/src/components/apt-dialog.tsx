@@ -81,9 +81,8 @@ export function AptDialog({ ct, vm, atlas, onClose, onSetup }: {
     try {
       await atlas.apt(guest.id, mode, sudo);
       onClose();
-      // The button is gone or locked while it runs. A VM has no panel, so then the keyboard goes to its box.
-      if (ct) focusPanel(true);
-      else setTimeout(() => document.getElementById("vm-disks")?.focus({ preventScroll: true }), 50);
+      // The button is locked while it runs.
+      focusPanel(true);
     } catch (err) {
       setError(err as Error);
       setPending(false);

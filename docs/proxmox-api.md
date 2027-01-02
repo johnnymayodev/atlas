@@ -29,7 +29,7 @@ or a VM go through `atlas-ctl` instead (see `update-flow.md`).
 | `storages()` | `GET /nodes/<node>/storage` | The names of all storages, and which can hold containers. Only asked when `ATLAS_PVE_STORAGE` can't be read, to name the right one |
 | `privileges()` | `GET /access/permissions` | What Atlas's own token may do, to say which permission is missing. Any token may ask that about itself. At most once a minute |
 | `ctStatus(id)` | `GET /nodes/<node>/lxc/<id>/status/current` | One CT |
-| `history(id, range)` | `GET /nodes/<node>/lxc/<id>/rrddata?timeframe=<hour\|day\|week>&cf=AVERAGE` | Past CPU and memory use, averaged into even slots. With `null` for the ID it reads the host's, `GET /nodes/<node>/rrddata` |
+| `history(id, range, kind)` | `GET /nodes/<node>/<lxc\|qemu>/<id>/rrddata?timeframe=<hour\|day\|week>&cf=AVERAGE` | Past CPU and memory use, averaged into even slots. With `null` for the ID it reads the host's, `GET /nodes/<node>/rrddata` |
 | `power(id, action)` | `POST /nodes/<node>/lxc/<id>/status/<start\|shutdown\|stop\|reboot>` | Returns the task ID (UPID) |
 | `taskStatus(upid)` | `GET /nodes/<node>/tasks/<upid>/status` | `running` or `stopped`, with `exitstatus` (`OK` or Proxmox's error) |
 | `waitForTask(upid)` | polls `taskStatus` every 1 s | Up to 120 s by default |

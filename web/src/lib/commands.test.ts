@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { CtView, ImageView } from "../../../server/src/api-types";
+import type { CtView, ImageView, VmView } from "../../../server/src/api-types";
 import { findCommands } from "./commands";
 
 const GiB = 1024 ** 3;
@@ -29,7 +29,7 @@ const cts = [
 const none: ReadonlySet<number> = new Set();
 /** `Group: label, label` per group. */
 const find = (query: string, list = cts, powering = none) =>
-  Object.fromEntries(findCommands(list, powering, query).map((g) => [g.label, g.items.map((i) => i.label)]));
+  Object.fromEntries(findCommands(list, [], powering, query).map((g) => [g.label, g.items.map((i) => i.label)]));
 
 describe("quick search", () => {
   test("without a query it lists containers and pages, but no actions", () => {
@@ -48,10 +48,10 @@ describe("quick search", () => {
   });
 
   test("finds a container by image and says which one", () => {
-    const [group, ...rest] = findCommands(cts, none, "postgres");
+    const [group, ...rest] = findCommands(cts, [], none, "postgres");
     expect(rest).toEqual([]);
     expect(group?.items).toMatchObject([{ label: "paperless", detail: "postgres:17-alpine", path: "/ct/206" }]);
-    expect(findCommands(cts, none, "paperless")[0]?.items).toMatchObject([{ detail: "CT 206, 192.0.2.206" }]);
+    expect(findCommands(cts, [], none, "paperless")[0]?.items).toMatchObject([{ detail: "CT 206, 192.0.2.206" }]);
   });
 
   test("every word has to match", () => {
@@ -68,8 +68,18 @@ describe("quick search", () => {
     for (const query of ["guests", "containers", "vms", "virtual machines"]) expect(find(query)).toEqual({ Pages: ["Guests"] });
   });
 
+  test("finds a VM by name and ID, without actions", () => {
+    const vm = (id: number, name: string, status = "running") => ({ id, name, status }) as VmView;
+    const vms = [vm(303, "nas"), vm(304, "", "stopped")];
+    expect(findCommands(cts, vms, none, "nas")).toEqual([
+      { label: "Virtual machines", items: [{ type: "vm", id: "vm-303", label: "nas", path: "/vm/303", detail: "VM 303" }] },
+    ]);
+    expect(findCommands([], vms, none, "vm 304")[0]?.items).toMatchObject([{ label: "VM 304", detail: "VM 304, stopped" }]);
+    expect(findCommands(cts, vms, none, "").map((g) => g.label)).toEqual(["Containers", "Virtual machines", "Pages"]);
+  });
+
   test("an action is only a request, for the confirm dialog", () => {
-    expect(findCommands(cts, none, "force stop proxy")).toMatchObject([
+    expect(findCommands(cts, [], none, "force stop proxy")).toMatchObject([
       { label: "Actions", items: [{ type: "action", action: { kind: "power", id: 201, action: "stop" } }] },
     ]);
   });

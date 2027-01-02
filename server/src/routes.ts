@@ -107,13 +107,16 @@ export function installRoutes(app: Hono, ops: Ops) {
     }
   });
 
-  app.get(
-    "/api/cts/:id/history",
-    guard(async (c, id) => {
-      const range = historyRange(c);
-      return range ? c.json(await ops.history(id, range)) : c.json(BAD_RANGE, 400);
-    }),
-  );
+  // Proxmox has to be told which of the two it is.
+  for (const [path, kind] of [["cts", "lxc"], ["vms", "qemu"]] as const) {
+    app.get(
+      `/api/${path}/:id/history`,
+      guard(async (c, id) => {
+        const range = historyRange(c);
+        return range ? c.json(await ops.history(id, range, kind)) : c.json(BAD_RANGE, 400);
+      }),
+    );
+  }
 
   app.get("/api/cts/:id/job", guard(async (c, id) => c.json(await ops.jobStatus(id)), { known: true }));
 

@@ -200,6 +200,12 @@ export function toHistory(rows: unknown[], range: HistoryRange, memField: "mem" 
     });
 }
 
+/** A VM's `mem` can have QEMU's own overhead in it, and then be more than the VM has. As in `listVms`. */
+function capMem(raw: unknown): unknown {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  return typeof r.mem === "number" && typeof r.maxmem === "number" && r.maxmem > 0 ? { ...r, mem: Math.min(r.mem, r.maxmem) } : raw;
+}
+
 function toCt(raw: unknown): CtSummary | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -484,14 +490,14 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return new Set(Object.values(data).flatMap((privs) => (privs && typeof privs === "object" ? Object.keys(privs) : [])));
   }
 
-  /** Past CPU and memory use of a CT (VM.Audit), or of the host for null (Sys.Audit). */
-  async function history(vmid: number | null, range: HistoryRange): Promise<HistoryPoint[]> {
+  /** Past CPU and memory use of a CT or, with `qemu`, a VM (VM.Audit), or of the host for null (Sys.Audit). */
+  async function history(vmid: number | null, range: HistoryRange, kind: "lxc" | "qemu" = "lxc"): Promise<HistoryPoint[]> {
     if (!HISTORY_RANGES.includes(range)) throw new Error(`bad history range ${String(range)}`);
-    const of = vmid === null ? "" : `/lxc/${checkVmid(vmid)}`;
+    const of = vmid === null ? "" : `/${kind}/${checkVmid(vmid)}`;
     const node = await resolveNode();
     const data = await call("GET", `/nodes/${node}${of}/rrddata?timeframe=${range}&cf=AVERAGE`);
     if (!Array.isArray(data)) throw new ProxmoxError("Proxmox history is not an array", 200);
-    return toHistory(data, range, vmid === null ? "memused" : "mem");
+    return toHistory(kind === "qemu" ? data.map(capMem) : data, range, vmid === null ? "memused" : "mem");
   }
 
   /** The CT's IPv4 address from its `net0` config, or null (DHCP, or none). */

@@ -315,6 +315,21 @@ describe("history", () => {
     expect(calls[0]!.method).toBe("GET");
   });
 
+  test("a VM's, never with more memory than it has", async () => {
+    const { c } = client({
+      "GET /nodes/pve/qemu/301/rrddata?timeframe=hour&cf=AVERAGE": data([
+        { time: 1_800_000_000, cpu: 0.25, mem: 4100, maxmem: 4000 },
+        { time: 1_800_000_060, maxmem: 4000 },
+        { time: 1_800_000_120, cpu: 0.5, mem: 3000 },
+      ]),
+    });
+    expect(await c.history(301, "hour", "qemu")).toEqual([
+      { at: 1_800_000_000_000, cpu: 0.25, mem: 4000 },
+      { at: 1_800_000_060_000, cpu: null, mem: null },
+      { at: 1_800_000_120_000, cpu: 0.5, mem: 3000 },
+    ]);
+  });
+
   test("the host names its memory differently", async () => {
     const { c } = client({
       "GET /nodes/pve/rrddata?timeframe=week&cf=AVERAGE": data([{ time: 1_800_000_000, cpu: 0.1, memused: 7, memtotal: 9 }]),

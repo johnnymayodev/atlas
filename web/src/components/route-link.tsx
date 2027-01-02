@@ -1,8 +1,8 @@
 import type { ComponentProps, MouseEvent } from "react";
 import { navigate } from "@/hooks/use-route";
-import type { CtView } from "@/lib/api";
-import { ctPath, pagePath } from "@/lib/route";
-import { ctName } from "@/lib/status";
+import type { CtView, VmView } from "@/lib/api";
+import { ctPath, pagePath, vmPath } from "@/lib/route";
+import { ctName, vmName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** A real link (open in new tab works) that navigates without a page load. */
@@ -26,10 +26,17 @@ export const CtLink = ({ ct, className }: { ct: Pick<CtView, "id" | "name">; cla
   </RouteLink>
 );
 
-export type HostBox = "vm-disks" | "host-details";
+/** The same for a VM. */
+export const VmLink = ({ vm, className }: { vm: Pick<VmView, "id" | "name">; className?: string }) => (
+  <RouteLink to={vmPath(vm.id)} className={cn("rounded-xs font-semibold hover:underline", className)}>
+    {vmName(vm)}
+  </RouteLink>
+);
+
+export type HostBox = "host-details";
 
 /** Opens the Host page at one of its boxes. */
-export function openHostBox(box: HostBox) {
+function openHostBox(box: HostBox) {
   navigate(pagePath("host"));
   // Once the Host page is there. Also when it already was, where the link would do nothing otherwise.
   setTimeout(() => {

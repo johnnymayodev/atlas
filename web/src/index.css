@@ -114,5 +114,5 @@
 
 /* On phones a container covers the page, so only the container scrolls. */
 @media (width < 51.25rem) {
-  html:has([data-slot="ct-panel"]) { overflow: hidden; }
+  html:has([data-slot="guest-panel"]) { overflow: hidden; }
 }
