@@ -1,6 +1,5 @@
-import { existsSync } from "node:fs";
 import type { Hono } from "hono";
-import type { Config } from "./config";
+import { type Config, tlsState } from "./config";
 
 /**
  * Seconds a request may go without an answer. Bun's default of 10 drops a check
@@ -34,7 +33,7 @@ export function httpRedirect(publicPort: number) {
  */
 export function startServer(config: Config, app: Hono) {
   const { certPath, keyPath } = config.tls;
-  if (existsSync(certPath) && existsSync(keyPath)) {
+  if (tlsState(config.tls) === "on") {
     const https = Bun.serve({
       port: config.tls.port,
       idleTimeout: IDLE_TIMEOUT_S,

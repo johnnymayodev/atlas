@@ -10,6 +10,7 @@ import { createOps, type Services } from "./ops";
 import { ATLAS_CTL_PATH, createPairing, installPairingRoutes } from "./pairing";
 import { installRoutes } from "./routes";
 import { buildServices } from "./services";
+import { setupConfig } from "./setup";
 
 export function createApp(
   config: Config,
@@ -42,6 +43,7 @@ export function createApp(
   const ops = createOps(db, services, {
     now: opts.now,
     version: config.version,
+    setup: setupConfig(config),
     recheckAfterPowerMs: opts.recheckAfterPowerMs,
     followPowerMs: opts.followPowerMs,
     atlasCtlSha256: createHash("sha256").update(readFileSync(atlasCtlPath)).digest("hex"),
@@ -60,8 +62,7 @@ export function createApp(
   }
   const onPaired = () => {
     built?.reload();
-    // The setup script has just replaced atlas-ctl.
-    void ops.checkAtlasCtl();
+    ops.paired();
     // The first check doesn't wait for the dialog that showed the command: it may be closed by now.
     if (ops.lastCheckAt() === null) void ops.check().catch((err: Error) => console.error(`first check failed: ${err.message}`));
   };

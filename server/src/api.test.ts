@@ -69,11 +69,16 @@ function fakes() {
     /** What each VM's guest agent does. */
     agents: {} as Record<number, () => Promise<VmFilesystem[]>>,
     pool: { used: 1, total: 4 },
+    storages: [{ name: "local", guests: false }, { name: "local-lvm", guests: true }],
+    privileges: ["VM.Audit", "VM.PowerMgmt", "Sys.Audit", "Datastore.Audit"],
+    /** A mistake in cts.conf. */
+    conf: null as AtlasCtlError | null,
   };
   const atlasCtl: AtlasCtl = {
     version: () => state.version(),
     inventory: async () => {
       calls.push("inventory");
+      if (state.conf) throw state.conf;
       return parseInventory(inventoryLines(state.giteaId, state.restore207, state.other));
     },
     update: async (id) => {
@@ -148,11 +153,20 @@ function fakes() {
       down();
       return { cpu: 0.05, cpus: 32, cpuModel: "Xeon", memUsed: 1, memTotal: 2, uptime: 3, pveVersion: "pve-manager/9.2.32" };
     },
-    storageStatus: async (s: string) => ({ storage: s, type: "lvmthin", ...state.pool, avail: 3, active: true }),
+    storageStatus: async (s: string) => {
+      if (!state.storages.some((x) => x.name === s)) throw new ProxmoxError(`Proxmox HTTP 500: storage '${s}' does not exist`, 500);
+      return { storage: s, type: "lvmthin", ...state.pool, avail: 3, active: true };
+    },
     history: async (id: number | null, range: string) => {
       down();
       calls.push(`history ${id ?? "host"} ${range}`);
       return [{ at: 1_800_000_000_000, cpu: 0.5, mem: 256 }];
+    },
+    storages: async () => state.storages,
+    privileges: async () => {
+      down();
+      calls.push("privileges");
+      return new Set(state.privileges);
     },
     ctIp: async (id: number) => `192.0.2.${id}`,
     ctStatus: async () => ct(207, "gitea"),
@@ -383,7 +397,7 @@ describe("atlas-ctl on the host", () => {
 
   test("is asked when Atlas starts", async () => {
     const { get } = await setup();
-    expect(await ctlOf(get)).toEqual({ state: "current", reason: null, checkedAt: 1_800_000_000_000 });
+    expect(await ctlOf(get)).toEqual({ state: "current", reason: null, checkedAt: 1_800_000_000_000, pairedAt: null });
   });
 
   test.each([["another script", "ab12"], ["one that can't say", null]])("%s is outdated, until it's replaced", async (_, sha) => {
@@ -427,11 +441,77 @@ describe("atlas-ctl on the host", () => {
     expect(await ctlOf(get)).toMatchObject({ state: "unreachable", reason: "cannot reach 192.0.2.10 over SSH" });
   });
 
+  test("a host that was away is asked again after two minutes, not with every poll", async () => {
+    const { get, post, state, advance } = await setup();
+    let asked = 0;
+    state.version = async () => {
+      asked++;
+      throw new AtlasCtlError("cannot reach 192.0.2.10 over SSH", "transport");
+    };
+    await post("/api/atlas-ctl/check");
+    for (let i = 0; i < 3; i++) await get("/api/overview");
+    expect(asked).toBe(1);
+    advance(120_000);
+    state.version = async () => CTL_SHA;
+    await get("/api/overview");
+    await Bun.sleep(1);
+    expect(await ctlOf(get)).toMatchObject({ state: "current" });
+  });
+
   test("without a paired host it isn't set up", async () => {
     const f = fakes();
     const { get, post } = await setup({ ...f.services, atlasCtl: new NotConfiguredError("atlas-ctl isn't set up") });
-    expect(await (await post("/api/atlas-ctl/check")).json()).toEqual({ state: "not-set-up", reason: "atlas-ctl isn't set up", checkedAt: null });
+    expect(await (await post("/api/atlas-ctl/check")).json()).toEqual({ state: "not-set-up", reason: "atlas-ctl isn't set up", checkedAt: null, pairedAt: null });
     expect(await ctlOf(get)).toMatchObject({ state: "not-set-up" });
+  });
+});
+
+describe("setup checks", () => {
+  const stateOf = (o: Overview, id: string) => o.setup.find((i) => i.id === id)?.state;
+  const overviewOf = async (get: (p: string) => Response | Promise<Response>) => (await (await get("/api/overview")).json()) as Overview;
+
+  test("a mistake in cts.conf stays visible until a check goes through, also when nobody watched", async () => {
+    const { get, post, state, calls } = await setup();
+    // Atlas's own CT too, so nothing else is open.
+    state.other = ['{"type":"ct","ct":211,"recipe":"compose","state":"running","free_bytes":4294967296,"restore":null}'];
+    await post("/api/check");
+    expect(stateOf(await overviewOf(get), "containers")).toBe("ok");
+    state.conf = new AtlasCtlError("/etc/atlas/cts.conf line 12: unknown key foo", "config");
+    expect((await post("/api/check")).status).toBe(502);
+    const broken = (await overviewOf(get)).setup.find((i) => i.id === "containers");
+    expect(broken).toMatchObject({ state: "attention", detail: expect.stringContaining("line 12: unknown key foo") });
+    // Check again answers even while it's still broken.
+    const still = await post("/api/setup/check");
+    expect([still.status, stateOf((await still.json()) as Overview, "containers")]).toEqual([200, "attention"]);
+    state.conf = null;
+    expect(stateOf((await (await post("/api/setup/check")).json()) as Overview, "containers")).toBe("ok");
+    // All is well, so it doesn't bother every container again.
+    const before = calls.filter((c) => c === "inventory").length;
+    await post("/api/setup/check");
+    expect(calls.filter((c) => c === "inventory")).toHaveLength(before);
+  });
+
+  test("the token's privileges are read once a minute, and at once by Check again", async () => {
+    const { get, post, state, calls } = await setup();
+    state.privileges = ["VM.Audit"];
+    expect(stateOf(await overviewOf(get), "permissions")).toBe("attention");
+    state.privileges = ["VM.Audit", "VM.PowerMgmt", "Sys.Audit", "Datastore.Audit"];
+    expect(stateOf(await overviewOf(get), "permissions")).toBe("attention");
+    expect(calls.filter((c) => c === "privileges")).toHaveLength(1);
+    expect(stateOf((await (await post("/api/setup/check")).json()) as Overview, "permissions")).toBe("ok");
+  });
+
+  test("a storage Proxmox doesn't have is named, with those it has", async () => {
+    const { get, state } = await setup();
+    state.storages = [{ name: "local-zfs", guests: true }];
+    const o = await overviewOf(get);
+    expect(o.proxmoxError).toBeNull();
+    expect(o.setup.find((i) => i.id === "storage")).toMatchObject({ state: "attention", steps: [{ code: "ATLAS_PVE_STORAGE: local-zfs" }, {}] });
+  });
+
+  test("needs a session", async () => {
+    const { app } = await setup();
+    expect((await app.request("/api/setup/check", { method: "POST", headers: { Origin: ORIGIN } }, IP)).status).toBe(401);
   });
 });
 

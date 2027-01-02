@@ -35,10 +35,18 @@ import {
   type VmSummary,
 } from "./proxmox";
 import type { CheckStatus, RegistryClient } from "./registry";
+import { type SetupConfig, type SetupFacts, setupItems } from "./setup";
 
 /** A service isn't set up yet (missing secret or file). Routes answer 503. */
 export class NotConfiguredError extends Error {
   override name = "NotConfiguredError";
+  constructor(
+    message: string,
+    /** It was set up, but something of it is gone or wrong. */
+    readonly broken = false,
+  ) {
+    super(message);
+  }
 }
 
 export type Services = {
@@ -58,8 +66,21 @@ const DONE = new Set(["healthy", "failed", "up-to-date", "error", "rolled-back",
 const IP_TTL_MS = 10 * 60 * 1000;
 /** How long a guest agent's answer, or its silence, counts. */
 const VM_DISKS_TTL_MS = 60 * 1000;
+/** How long the token's privileges count. */
+const PRIVILEGES_TTL_MS = 60 * 1000;
+/** Atlas asks again after this when atlas-ctl was away or didn't match, so the warning goes by itself. */
+const CTL_RETRY_MS = 2 * 60 * 1000;
 /** How long the overview waits for guest agents. Proxmox gives a hung one far longer. */
 const VM_DISKS_WAIT_MS = 1500;
+
+/** Without a config, as in tests: nothing set by the user. */
+const NO_CONFIG: SetupConfig = {
+  tokenId: "atlas@pve!app",
+  node: null,
+  caPath: "/data/pve-root-ca.pem",
+  ssh: { host: null, port: 22, user: "root", hostKeyFromEnv: false },
+  tls: { state: "off", certPath: "", keyPath: "" },
+};
 
 function need<T>(service: T | NotConfiguredError): T {
   if (service instanceof NotConfiguredError) throw service;
@@ -145,6 +166,9 @@ const UNKNOWN: Known = { managed: null, job: null, restore: null };
 /** `recipe` of a CT that isn't in cts.conf, and is only stored for its job and restore point. VMs have it too. */
 const UNLISTED = "";
 
+/** The setup checks that go by what the last check found. */
+const FROM_CHECK: ReadonlySet<string> = new Set(["containers", "registries", "own-container"]);
+
 const active = (status: string | null | undefined) => status === "queued" || status === "running";
 
 /** As the buttons say. */
@@ -155,6 +179,8 @@ export function createOps(db: Db, services: Services, opts: {
   version?: string;
   /** Checksum of the atlas-ctl that belongs to this Atlas. */
   atlasCtlSha256?: string;
+  /** What the setup checks say about the settings. */
+  setup?: SetupConfig;
   vmDisksWaitMs?: number;
   /** How long after a start, reboot or rollback Atlas looks at the CT's apps again. Also the wait before each later look. */
   recheckAfterPowerMs?: number;
@@ -173,12 +199,18 @@ export function createOps(db: Db, services: Services, opts: {
   const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
   const vmReads = new Map<number, Promise<void>>();
   let checking: Promise<Overview> | null = null;
-  let ctlView: Pick<AtlasCtlView, "reason" | "checkedAt"> & { state: Exclude<AtlasCtlView["state"], "not-set-up"> } = {
+  let ctlView: Pick<AtlasCtlView, "reason" | "checkedAt" | "pairedAt"> & { state: Exclude<AtlasCtlView["state"], "not-set-up"> } = {
     state: "checking",
     reason: null,
     checkedAt: null,
+    pairedAt: null,
   };
+  let ctlProblem: SetupFacts["ctlProblem"] = null;
+  let inventoryError: SetupFacts["inventoryError"] = null;
+  let privileges: { has: ReadonlySet<string>; at: number } | null = null;
   let ctlChecks = 0;
+  /** When the last question was sent. Its answer can take a while. */
+  let ctlAskedAt = 0;
   const background = new Set<Promise<unknown>>();
 
   function logEvent(ct: number, kind: string, message: string) {
@@ -304,28 +336,53 @@ export function createOps(db: Db, services: Services, opts: {
     const ctl = services.atlasCtl;
     if (ctl instanceof NotConfiguredError) return atlasCtlView();
     const mine = ++ctlChecks;
+    ctlAskedAt = now();
     let next: Pick<typeof ctlView, "state" | "reason">;
+    let problem: SetupFacts["ctlProblem"] = null;
     try {
       next = { state: (await ctl.version()) === opts.atlasCtlSha256 ? "current" : "outdated", reason: null };
     } catch (err) {
       next = { state: "unreachable", reason: (err as Error).message };
+      problem = err instanceof AtlasCtlError ? err.problem : null;
     }
     // An older answer can arrive last, from before the script was replaced.
-    if (mine === ctlChecks) ctlView = { ...next, checkedAt: now() };
+    if (mine === ctlChecks) {
+      ctlView = { ...ctlView, ...next, checkedAt: now() };
+      ctlProblem = problem;
+    }
     return atlasCtlView();
   }
 
   function atlasCtlView(): AtlasCtlView {
     const ctl = services.atlasCtl;
-    return ctl instanceof NotConfiguredError ? { state: "not-set-up", reason: ctl.message, checkedAt: null } : ctlView;
+    return ctl instanceof NotConfiguredError ? { state: "not-set-up", reason: ctl.message, checkedAt: null, pairedAt: null } : ctlView;
+  }
+
+  /** The setup script has just replaced atlas-ctl, and may have added permissions. */
+  function paired() {
+    privileges = null;
+    vmDisks.clear();
+    ctlView = { ...ctlView, pairedAt: now() };
+    void checkAtlasCtl();
+  }
+
+  /** What's in cts.conf and runs there. Remembers why that failed, because nobody watches a scheduled check. */
+  async function inventory() {
+    try {
+      const inv = await need(services.atlasCtl).inventory();
+      inventoryError = null;
+      return inv;
+    } catch (err) {
+      if (err instanceof AtlasCtlError) inventoryError = { message: err.message, config: err.kind === "config" };
+      throw err;
+    }
   }
 
   /** Check now: inventory over SSH, then the registry for every image. One run at a time. */
   function check(): Promise<Overview> {
     if (!checking) {
       checking = (async () => {
-        const ctl = need(services.atlasCtl);
-        const [inv] = await Promise.all([ctl.inventory(), checkAtlasCtl()]);
+        const [inv] = await Promise.all([inventory(), checkAtlasCtl()]);
         const results = await storeChecks(inv.cts, inv.containers, { others: inv.others });
         // Inventory lists open restore points but not the job behind them. The
         // user has to decide about those, so find out how the job ended.
@@ -362,7 +419,7 @@ export function createOps(db: Db, services: Services, opts: {
 
   /** Re-check one CT after a job changed its images. */
   async function refreshCt(ct: number) {
-    const inv = await need(services.atlasCtl).inventory();
+    const inv = await inventory();
     await storeChecks(
       inv.cts.filter((c) => c.ct === ct),
       inv.containers.filter((c) => c.ct === ct),
@@ -520,6 +577,17 @@ export function createOps(db: Db, services: Services, opts: {
     });
   }
 
+  /** What the token may do. Null when Proxmox doesn't say, which another part of the overview explains. */
+  async function tokenPrivileges(px: ProxmoxClient): Promise<ReadonlySet<string> | null> {
+    if (privileges && now() - privileges.at < PRIVILEGES_TTL_MS) return privileges.has;
+    try {
+      privileges = { has: await px.privileges(), at: now() };
+      return privileges.has;
+    } catch {
+      return null;
+    }
+  }
+
   const record = (ct: number) => db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get();
   /** In cts.conf at the last check, so Atlas can update it. */
   const isManaged = (ct: number) => (record(ct)?.recipe ?? UNLISTED) !== UNLISTED;
@@ -584,7 +652,11 @@ export function createOps(db: Db, services: Services, opts: {
     let storage: StorageStatus | null = null;
     let vms: VmView[] = [];
     let vmsError: string | null = null;
+    let problem: SetupFacts["proxmox"]["problem"] = null;
+    let mayDo: ReadonlySet<string> | null = null;
+    let storages: SetupFacts["storage"]["others"] = null;
     if (!(px instanceof NotConfiguredError)) {
+      const asked = tokenPrivileges(px);
       try {
         const [cts, node, pool, guests] = await Promise.all([
           px.listCts(),
@@ -605,9 +677,13 @@ export function createOps(db: Db, services: Services, opts: {
           ...node,
           storage: pool ? { name: pool.storage, used: pool.used, total: pool.total } : null,
         };
+        // To say which ones there are, when the one to show isn't.
+        if (!pool) storages = await px.storages().catch(() => null);
       } catch (err) {
         proxmoxError = (err as Error).message;
+        if (err instanceof ProxmoxError) problem = err.status === 401 ? "token" : err.status === 403 ? "forbidden" : err.problem;
       }
+      mayDo = await asked;
     }
     const known = knownCts();
     // A CT that Proxmox doesn't list still shows when Atlas manages it, or when
@@ -641,6 +717,10 @@ export function createOps(db: Db, services: Services, opts: {
         managed: k.managed && { ...k.managed, checkedSinceBoot: sinceBoot },
       };
     });
+    // The host may be back, or the script replaced by hand. So the warning doesn't stay until the next check.
+    if ((ctlView.state === "unreachable" || ctlView.state === "outdated") && now() - ctlAskedAt >= CTL_RETRY_MS) inBackground(checkAtlasCtl());
+    const ctl = services.atlasCtl;
+    const lastCheck = lastCheckAt();
     return {
       version: opts.version ?? "dev",
       host,
@@ -653,10 +733,44 @@ export function createOps(db: Db, services: Services, opts: {
       proxmoxSetUp: !(px instanceof NotConfiguredError),
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
       atlasCtl: atlasCtlView(),
-      lastCheck: lastCheckAt(),
+      setup: setupItems({
+        config: opts.setup ?? NO_CONFIG,
+        proxmox: { setUp: !(px instanceof NotConfiguredError), error: proxmoxError, problem, version: host?.pveVersion ?? null },
+        privileges: mayDo,
+        storage: { name: services.storage, active: storage?.active ?? null, others: storages },
+        atlasCtl: atlasCtlView(),
+        ctlProblem: ctl instanceof NotConfiguredError ? (ctl.broken ? "broken" : null) : ctlProblem,
+        inventoryError,
+        lastCheck,
+        selfCt: services.power.selfCt,
+        cts,
+        vms,
+      }),
+      lastCheck,
       checking: checking !== null,
       events: recentEvents(20),
     };
+  }
+
+  /**
+   * Look at the setup again after someone fixed something. Runs a whole check when a part of it only that
+   * can settle isn't fine, such as a mistake in cts.conf.
+   */
+  async function recheckSetup(): Promise<Overview> {
+    privileges = null;
+    vmDisks.clear();
+    if (services.atlasCtl instanceof NotConfiguredError) return overview();
+    const before = await overview();
+    if (!before.setup.some((i) => FROM_CHECK.has(i.id) && i.state !== "ok")) await checkAtlasCtl();
+    else {
+      try {
+        return await check();
+      } catch (err) {
+        // What's wrong with the host is in the answer.
+        if (!(err instanceof AtlasCtlError)) throw err;
+      }
+    }
+    return overview();
   }
 
   /** One CT, with fresh atlas-ctl status when atlas-ctl has anything on it. */
@@ -782,6 +896,8 @@ export function createOps(db: Db, services: Services, opts: {
     ctDetail,
     jobStatus,
     checkAtlasCtl,
+    paired,
+    recheckSetup,
     syncJobs: () => inBackground(syncJobs()),
     log: (ct: number) => need(services.atlasCtl).log(ct),
     startUpdate,

@@ -180,6 +180,32 @@ export type AtlasCtlView = {
   reason: string | null;
   /** When the host was last asked, ms. */
   checkedAt: number | null;
+  /** When the setup command last reported back, ms. Null when it didn't since Atlas started. */
+  pairedAt: number | null;
+};
+
+/** One step of a fix. `text` can have `code` and **bold** in it. */
+export type SetupStep = { text: string; /** To copy: commands, or lines for a file. */ code?: string };
+
+/** Something outside Atlas that it depends on. Checked in server/src/setup.ts. */
+export type SetupItem = {
+  /** Stays the same between versions, because browsers remember which ones were dismissed. */
+  id: string;
+  title: string;
+  state:
+    | "ok"
+    /** Broken, or has to be done. Shown above every page. */
+    | "attention"
+    /** Works without it, but something is missing. */
+    | "optional"
+    /** Can't tell yet. */
+    | "unknown";
+  /** What Atlas found. */
+  detail: string;
+  /** How to fix it, in order. Empty for `ok` and `unknown`. */
+  steps: SetupStep[];
+  /** The dialog with the setup command, when that's part of the fix. */
+  action: { dialog: "updates" | "ctl"; label: string } | null;
 };
 
 export type EventView = { id: number; ct: number; kind: string; message: string; at: number };
@@ -210,6 +236,8 @@ export type Overview = {
   /** True when atlas-ctl is paired and ready for Docker update checks/updates. */
   dockerUpdatesEnabled: boolean;
   atlasCtl: AtlasCtlView;
+  /** What has to be set up outside Atlas, and how to fix what isn't. */
+  setup: SetupItem[];
   /** Last Check now, ms. */
   lastCheck: number | null;
   /** A check runs right now, whoever started it: this browser, another one, the schedule or the end of pairing. */

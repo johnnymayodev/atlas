@@ -70,11 +70,11 @@ const post = async <T>(path: string, body?: unknown) =>
 type OlderCt = Omit<CtView, "job" | "restore"> & Partial<Pick<CtView, "job" | "restore">>;
 /** Atlas only had the disks of VMs before it listed them and could update their packages. */
 type OlderVm = Omit<VmView, keyof typeof OLDER_VM> & Partial<VmView>;
-type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "proxmoxSetUp" | "checking" | "cts"> &
+type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "setup" | "proxmoxSetUp" | "checking" | "cts"> &
   Partial<Omit<Overview, "vms" | "cts">> & { cts: OlderCt[]; vms?: OlderVm[] };
 
 const OLDER_VM = { cpu: null, cpus: null, mem: null, maxmem: null, uptime: null, job: null };
-const NO_CTL: AtlasCtlView = { state: "checking", reason: null, checkedAt: null };
+const NO_CTL: AtlasCtlView = { state: "checking", reason: null, checkedAt: null, pairedAt: null };
 
 export function withJob(ct: OlderCt): CtView {
   const before = ct.managed as Partial<Pick<CtView, "job" | "restore">> | null;
@@ -89,9 +89,10 @@ export const api = {
   /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
   overview: async (): Promise<Overview> => {
     const o = await get<OlderOverview>("/api/overview");
-    return { vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob), vms: (o.vms ?? []).map((vm) => ({ ...OLDER_VM, ...vm })) };
+    return { vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, setup: [], proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob), vms: (o.vms ?? []).map((vm) => ({ ...OLDER_VM, ...vm })) };
   },
   check: () => post<Overview>("/api/check"),
+  checkSetup: () => post<Overview>("/api/setup/check"),
   checkAtlasCtl: () => post<AtlasCtlView>("/api/atlas-ctl/check"),
   pairStart: () => post<PairingStart>("/api/pair/start"),
   pairManual: (hostKey: string) => post<{ ok: true }>("/api/pair/manual", { hostKey }),

@@ -2,8 +2,9 @@
 //   1. Auto-generates Atlas's ed25519 SSH keypair on first use.
 //   2. Issues a short-lived one-time pairing token and serves a self-contained
 //      setup script that installs atlas-ctl, authorizes Atlas's restricted SSH
-//      key, auto-discovers Docker Compose CTs into /etc/atlas/cts.conf, and
-//      reports the host's SSH fingerprint back to Atlas.
+//      key, adds what the API token lacks, auto-discovers Docker Compose CTs
+//      into /etc/atlas/cts.conf, and reports the host's SSH fingerprint back to
+//      Atlas.
 //   3. Saves the fingerprint (and detected self CT) in SQLite and reloads
 //      atlas-ctl immediately without restarting the container.
 import { timingSafeEqual } from "node:crypto";
@@ -14,7 +15,9 @@ import { utils } from "ssh2";
 import type { PairingStart } from "./api-types";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
+import { TOKEN_ID_RE } from "./proxmox";
 import { getSetting, setSetting } from "./settings";
+import { AGENT_PRIVILEGE, PRIVILEGES } from "./setup";
 
 /** The atlas-ctl that belongs to this Atlas. The setup script installs it on the host. */
 export const ATLAS_CTL_PATH = join(import.meta.dir, "../../host/atlas-ctl");
@@ -62,8 +65,80 @@ export function ensureSshKey(keyPath: string): { privateKey: Buffer; publicKey: 
   return { privateKey: Buffer.from(kp.private), publicKey: pub };
 }
 
+/**
+ * Adds what Atlas's API token lacks to the role from the setup guide, and says what. Takes nothing away, and
+ * never stops the rest of the setup. What to add is fixed here: nothing from a request gets into it.
+ */
+function permissionsScript(tokenId: string): string {
+  // It goes into a script that runs as root, so only an ID that Proxmox could have.
+  if (!TOKEN_ID_RE.test(tokenId)) return "";
+  const [user, name] = tokenId.split("!");
+  const needed = Object.keys(PRIVILEGES).join(" ");
+  return `
+echo "==> Checking the permissions of Atlas's API token"
+API_USER='${user}'
+API_TOKEN='${name}'
+token_has() { pveum user token permissions "$API_USER" "$API_TOKEN" --output-format json </dev/null 2>/dev/null; }
+role_has() { pvesh get /access/roles/AtlasOps --output-format json </dev/null 2>/dev/null; }
+# Which of the privileges after the first argument aren't in it, separated by commas.
+lacking() {
+  local have="$1" out="" p
+  shift
+  for p in "$@"; do
+    case "$have" in *"\\"$p\\""*) ;; *) out="$out,$p" ;; esac
+  done
+  printf '%s' "\${out#,}"
+}
+token_permissions() {
+  local have role add p grant=""
+  if ! have=$(token_has); then
+    echo "    Couldn't read what $API_USER!$API_TOKEN may do, so nothing was changed."
+    return 0
+  fi
+  add=$(lacking "$have" ${needed} ${AGENT_PRIVILEGE})
+  if [ -z "$add" ]; then
+    echo "    It has all it needs."
+    return 0
+  fi
+  if ! role=$(role_has); then
+    echo "    It lacks $add. There's no role called AtlasOps, so nothing was changed. Add that to the role you gave it."
+    return 0
+  fi
+  add=$(lacking "$role" ${needed})
+  if [ -n "$add" ]; then
+    if pveum role modify AtlasOps --append 1 --privs "$add" </dev/null; then
+      echo "    Added to the role AtlasOps: $add"
+    else
+      echo "    Couldn't add $add to the role AtlasOps."
+    fi
+  fi
+  # On its own, because a Proxmox that doesn't know it refuses the whole list.
+  if [ -n "$(lacking "$role" ${AGENT_PRIVILEGE})" ]; then
+    if pveum role modify AtlasOps --append 1 --privs ${AGENT_PRIVILEGE} </dev/null 2>/dev/null; then
+      echo "    Added to the role AtlasOps: ${AGENT_PRIVILEGE} (read-only, for how full VM disks are)"
+    else
+      echo "    Atlas can't show how full VM disks are: that takes Proxmox VE 9 or later."
+    fi
+  fi
+  # The role only helps when both the user and the token have it.
+  role=$(role_has) || return 0
+  have=$(token_has) || return 0
+  for p in ${needed} ${AGENT_PRIVILEGE}; do
+    if [ -z "$(lacking "$role" "$p")" ] && [ -n "$(lacking "$have" "$p")" ]; then grant=1; fi
+  done
+  [ -n "$grant" ] || return 0
+  if pveum acl modify / --users "$API_USER" --roles AtlasOps </dev/null && pveum acl modify / --tokens "$API_USER!$API_TOKEN" --roles AtlasOps </dev/null; then
+    echo "    Gave the role AtlasOps to $API_USER and its token $API_TOKEN."
+  else
+    echo "    Couldn't give the role AtlasOps to $API_USER and its token $API_TOKEN."
+  fi
+}
+token_permissions
+`;
+}
+
 /** Build the bash script the user runs once on the Proxmox host to enable Docker updates. */
-export function buildSetupScript(opts: { atlasOrigin: string; token: string; publicKey: string }): string {
+export function buildSetupScript(opts: { atlasOrigin: string; token: string; publicKey: string; tokenId: string }): string {
   const pub = normalizePublicKey(opts.publicKey);
   const origin = new URL(opts.atlasOrigin).origin;
   const insecure = origin.startsWith("https://") ? "k" : "";
@@ -104,7 +179,7 @@ grep -v ' atlas-ctl-key$' "$AUTH_KEYS" > "$TMP_KEYS" || true
 printf 'restrict,command="/usr/local/sbin/atlas-ctl" %s atlas-ctl-key\\n' "$PUBKEY" >> "$TMP_KEYS"
 cat "$TMP_KEYS" > "$AUTH_KEYS"
 rm -f "$TMP_KEYS"
-
+${permissionsScript(opts.tokenId)}
 echo "==> Scanning running LXC containers for Docker Compose apps"
 SELF_CT=""
 SELF_SECTION=""
@@ -214,7 +289,7 @@ export function createPairing(
   function setupScript(origin: string, token: string): string | null {
     if (!verifyToken(token)) return null;
     const { publicKey } = ensureSshKey(config.ssh.keyPath);
-    return buildSetupScript({ atlasOrigin: origin, token, publicKey });
+    return buildSetupScript({ atlasOrigin: origin, token, publicKey, tokenId: config.proxmox.tokenId });
   }
 
   function atlasCtlSource(token: string): string | null {

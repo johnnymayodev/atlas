@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { DiskThresholds } from "./api-types";
 import type { PowerPolicy } from "./proxmox";
@@ -23,6 +24,8 @@ export type Config = {
     publicPort: number;
     certPath: string;
     keyPath: string;
+    /** True when a path was set by the user, who expects HTTPS then. */
+    explicit: boolean;
   };
   /** SSH to the Proxmox host, where the key is forced to atlas-ctl. */
   ssh: {
@@ -104,6 +107,12 @@ function ctIdsVar(env: Record<string, string | undefined>, name: string): number
   return ids.map(Number);
 }
 
+/** HTTPS is on when both files exist. `incomplete`: someone wants it, but a file is missing. */
+export function tlsState({ certPath, keyPath, explicit }: Config["tls"]): "on" | "off" | "incomplete" {
+  const found = [certPath, keyPath].filter((path) => existsSync(path)).length;
+  return found === 2 ? "on" : found || explicit ? "incomplete" : "off";
+}
+
 function hostOf(url: string | null): string | null {
   return url && URL.canParse(url) ? new URL(url).hostname.replace(/^\[|\]$/g, "") || null : null;
 }
@@ -135,6 +144,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       publicPort: portVar(env, "ATLAS_PUBLIC_HTTPS_PORT", 443),
       certPath: env.ATLAS_TLS_CERT ?? join(dataDir, "tls", "cert.pem"),
       keyPath: env.ATLAS_TLS_KEY ?? join(dataDir, "tls", "key.pem"),
+      explicit: Boolean(env.ATLAS_TLS_CERT || env.ATLAS_TLS_KEY),
     },
     ssh: {
       host: env.ATLAS_SSH_HOST || hostOf(pveUrl),

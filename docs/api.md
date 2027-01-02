@@ -19,9 +19,10 @@ from 1 to 9999, or for apt one of three modes and whether to use sudo. Proxmox g
 | `GET /api/pair/setup.sh?token=…` | Serves the one-time Proxmox host setup script (token-authenticated) |
 | `GET /api/pair/atlas-ctl?token=…` | Serves the bundled `host/atlas-ctl` script (token-authenticated) |
 | `POST /api/pair/complete` | Bearer-token callback from the host setup script with `{hostKey, selfCt?}`; saves settings, activates `atlas-ctl`, and consumes the token |
-| `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), `dockerUpdatesEnabled`, last check time, `checking` (a check runs right now, whoever started it), the 20 latest events |
+| `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), [setup checks](#setup-checks), `dockerUpdatesEnabled`, last check time, `checking` (a check runs right now, whoever started it), the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `POST /api/atlas-ctl/check` | Ask the host which `atlas-ctl` it has. Answers with `atlasCtl` as in the [overview](#overview), also when the host can't be reached |
+| `POST /api/setup/check` | Look at everything outside Atlas again, for Check again in Settings. Reads the token's permissions and asks the host for its `atlas-ctl`. Does a whole check when one of the [setup checks](#setup-checks) that come from it isn't `ok`. Answers with the new overview |
 | `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, only that CT's events, without the host-wide checks |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed or has a job or restore point, and its 50 latest events |
 | `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
@@ -71,15 +72,59 @@ VM that runs; what else it needs is in `update-flow.md`. Follow it with `job` an
   minute, and the overview waits 1.5 s for them at most. `vmsError` is set when
   only the VMs couldn't be read.
 - **atlasCtl**: whether the host's `atlas-ctl` is the one that belongs to this
-  Atlas: `state`, `reason` and `checkedAt`. `current` and `outdated` come from
+  Atlas: `state`, `reason`, `checkedAt` and `pairedAt` (when the setup command last ran
+  since Atlas started, in ms, or null). `current` and `outdated` come from
   comparing checksums, so `outdated` also means a changed or newer script. One that
   doesn't know the `version` verb is `outdated` too. `unreachable` and `not-set-up` have a `reason`.
-  The host is asked when Atlas starts, at every Check now, and after pairing. It's
+  The host is asked when Atlas starts, at every Check now, and after pairing. While
+  it's `outdated` or `unreachable`, reading the overview asks again after 2 minutes. It's
   `checking` until the first answer.
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
 - **proxmoxSetUp**: false when a Proxmox setting is missing. The UI then says how
   to set it, and doesn't offer host pairing yet.
+
+### Setup checks
+
+`setup` in the overview: everything outside Atlas that it depends on, whether that
+works, and how to fix it. The rules are in `server/src/setup.ts`. Whatever a new
+version needs people to do outside Atlas gets a check there.
+
+```json
+{
+  "id": "storage", "title": "Storage usage", "state": "attention",
+  "detail": "Your Proxmox host has no storage called local-lvm, so …",
+  "steps": [
+    {"text": "Set the storage your containers are on, under `environment` in …",
+     "code": "ATLAS_PVE_STORAGE: local-zfs"}
+  ],
+  "action": null
+}
+```
+
+- **state**: `ok`, `attention` (broken, or has to be done), `optional` (Atlas works
+  without it) or `unknown` (can't tell yet, mostly because another check has to pass
+  first).
+- **steps**: how to fix it, in order. `text` can have `` `code` `` and `**bold**` in
+  it, and `code` is a block to copy. Never holds secrets.
+- **action**: a button that opens the dialog with the setup command. One step names
+  it in bold.
+- **id** stays the same between versions, because browsers remember which optional
+  ones were seen.
+
+| ID | What it looks at |
+|---|---|
+| `proxmox` | The connection to Proxmox: settings, token, certificate, node |
+| `permissions` | The privileges the token needs |
+| `storage` | `ATLAS_PVE_STORAGE` exists and is available |
+| `atlas-ctl` | The helper is installed, reachable and belongs to this version |
+| `containers` | `cts.conf` can be read and has containers in it |
+| `registries` | Whether any registry answered at the last check |
+| `own-container` | Atlas knows which CT it runs in, and can update itself |
+| `vm-disks` | Guest agents answer, and the token may ask them |
+| `https` | Both files are there when a certificate was configured |
+
+One that doesn't apply is left out.
 
 ### Disk warnings
 

@@ -26,6 +26,8 @@ or a VM go through `atlas-ctl` instead (see `update-flow.md`).
 | `listVms()` | `GET /nodes/<node>/qemu` | Every VM but templates, sorted by ID: name, status, CPU, memory, uptime and the size of its boot disk |
 | `vmFilesystems(id)` | `GET /nodes/<node>/qemu/<id>/agent/get-fsinfo` | How full a running VM's filesystems are, from its guest agent. Needs `VM.GuestAgent.Audit` |
 | `storageStatus(name)` | `GET /nodes/<node>/storage/<name>/status` | Used and total bytes, and the type |
+| `storages()` | `GET /nodes/<node>/storage` | The names of all storages, and which can hold containers. Only asked when `ATLAS_PVE_STORAGE` can't be read, to name the right one |
+| `privileges()` | `GET /access/permissions` | What Atlas's own token may do, to say which permission is missing. Any token may ask that about itself. At most once a minute |
 | `ctStatus(id)` | `GET /nodes/<node>/lxc/<id>/status/current` | One CT |
 | `history(id, range)` | `GET /nodes/<node>/lxc/<id>/rrddata?timeframe=<hour\|day\|week>&cf=AVERAGE` | Past CPU and memory use, averaged into even slots. With `null` for the ID it reads the host's, `GET /nodes/<node>/rrddata` |
 | `power(id, action)` | `POST /nodes/<node>/lxc/<id>/status/<start\|shutdown\|stop\|reboot>` | Returns the task ID (UPID) |
@@ -36,7 +38,7 @@ or a VM go through `atlas-ctl` instead (see `update-flow.md`).
 
 `/qemu` always says `disk: 0`, because Proxmox can't look into a VM. Only the
 guest agent knows, and asking it takes `VM.GuestAgent.Audit` (Proxmox VE 9), which
-the role doesn't have by default. Without it Proxmox answers 403.
+the role gets from the setup command. Without it Proxmox answers 403.
 
 `/nodes/<node>/storage/<name>/content` is no way around that. It leaves out guest
 disks unless the token has `VM.Config.Disk`, which also allows changing them, and

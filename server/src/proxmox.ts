@@ -103,6 +103,8 @@ export class ProxmoxError extends Error {
     message: string,
     /** HTTP status, or 0 when the request didn't complete. */
     readonly status: number,
+    /** What's wrong with the setup, where the status doesn't say. */
+    readonly problem: "unreachable" | "certificate" | "node" | null = null,
   ) {
     super(message);
     this.name = "ProxmoxError";
@@ -123,7 +125,7 @@ export class PowerGuardError extends Error {
 const STORAGE_RE = /^[A-Za-z][A-Za-z0-9._-]{0,62}$/;
 const VMID_RE = /^[1-9][0-9]{2,8}$/;
 const NODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
-const TOKEN_ID_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$/;
+export const TOKEN_ID_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$/;
 const TOKEN_SECRET_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UPID_RE = /^UPID:[A-Za-z0-9.-]+:[0-9A-F]{8}:[0-9A-F]{8,16}:[0-9A-F]{8}:[a-z0-9]+:[^:\s]*:[^:\s]+:$/;
 
@@ -276,10 +278,10 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     } catch (err) {
       const name = err instanceof Error ? err.name : "";
       if (name === "TimeoutError" || name === "AbortError") {
-        throw new ProxmoxError(`Proxmox did not answer within ${timeoutMs / 1000} s`, 0);
+        throw new ProxmoxError(`Proxmox did not answer within ${timeoutMs / 1000} s`, 0, "unreachable");
       }
       const detail = err instanceof Error && /cert|tls|ssl|altname/i.test(err.message) ? ` (${err.message})` : "";
-      throw new ProxmoxError(`cannot reach Proxmox at ${base.host}${detail}`, 0);
+      throw new ProxmoxError(`cannot reach Proxmox at ${base.host}${detail}`, 0, detail && options.ca ? "certificate" : "unreachable");
     }
 
     let body: unknown = null;
@@ -320,10 +322,10 @@ export function createProxmoxClient(options: ProxmoxOptions) {
           .map((item) => (item && typeof item === "object" ? (item as Record<string, unknown>).node : null))
           .filter((n): n is string => typeof n === "string" && NODE_RE.test(n));
         if (names.length === 0) {
-          throw new ProxmoxError("Proxmox returned no nodes; check token permissions or set ATLAS_PVE_NODE", 0);
+          throw new ProxmoxError("Proxmox returned no nodes; check token permissions or set ATLAS_PVE_NODE", 0, "node");
         }
         if (names.length > 1) {
-          throw new ProxmoxError(`Proxmox has multiple nodes (${names.join(", ")}); set ATLAS_PVE_NODE`, 0);
+          throw new ProxmoxError(`Proxmox has multiple nodes (${names.join(", ")}); set ATLAS_PVE_NODE`, 0, "node");
         }
         resolvedNode = names[0]!;
         return resolvedNode;
@@ -461,6 +463,27 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return { storage, type: str(r.type), used: num(r.used), total: num(r.total), avail: num(r.avail), active: r.active === 1 };
   }
 
+  /** The storages of the node (Datastore.Audit), and whether guests' disks can be on them. */
+  async function storages(): Promise<{ name: string; guests: boolean }[]> {
+    const node = await resolveNode();
+    const data = await call("GET", `/nodes/${node}/storage`);
+    if (!Array.isArray(data)) throw new ProxmoxError("Proxmox storage list is not an array", 200);
+    return data
+      .map((raw) => (raw ?? {}) as Record<string, unknown>)
+      .map((r) => ({ name: str(r.storage), guests: str(r.content).split(",").includes("rootdir") }))
+      .filter((s) => STORAGE_RE.test(s.name));
+  }
+
+  /**
+   * Every privilege the token has on at least one path. Any token may ask for its own. For a
+   * privilege-separated one, Proxmox leaves out what its user doesn't have.
+   */
+  async function privileges(): Promise<Set<string>> {
+    const data = await call("GET", "/access/permissions");
+    if (!data || typeof data !== "object") throw new ProxmoxError("Proxmox sent no permissions", 200);
+    return new Set(Object.values(data).flatMap((privs) => (privs && typeof privs === "object" ? Object.keys(privs) : [])));
+  }
+
   /** Past CPU and memory use of a CT (VM.Audit), or of the host for null (Sys.Audit). */
   async function history(vmid: number | null, range: HistoryRange): Promise<HistoryPoint[]> {
     if (!HISTORY_RANGES.includes(range)) throw new Error(`bad history range ${String(range)}`);
@@ -480,7 +503,7 @@ export function createProxmoxClient(options: ProxmoxOptions) {
     return m?.[1] ?? null;
   }
 
-  return { listCts, listVms, vmFilesystems, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, history, ctIp };
+  return { listCts, listVms, vmFilesystems, ctStatus, power, taskStatus, waitForTask, nodeStatus, storageStatus, storages, privileges, history, ctIp };
 }
 
 export type ProxmoxClient = ReturnType<typeof createProxmoxClient>;

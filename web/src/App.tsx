@@ -12,6 +12,7 @@ import type { PageProps } from "@/components/page";
 import { ActivityPage } from "@/components/pages/activity";
 import { GuestsPage } from "@/components/pages/guests";
 import { HostPage } from "@/components/pages/host";
+import { SettingsPage } from "@/components/pages/settings";
 import { UpdatesPage } from "@/components/pages/updates";
 import { ShrinkDialog } from "@/components/shrink-dialog";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import { navigate, useRoute } from "@/hooks/use-route";
 import { useWide } from "@/hooks/use-wide";
 import { api, type HistoryRange, setSignedOutHandler } from "@/lib/api";
 import { ctPath, PAGE_TITLE, pagePath } from "@/lib/route";
+import { needsSetup } from "@/lib/setup";
 import { cn } from "@/lib/utils";
 import { type ActionRequest, ctName, isBroken, updateLists } from "@/lib/status";
 
@@ -152,17 +154,19 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         <Nav
           page={page}
           waiting={updateLists(overview.cts).pending.length}
+          setup={needsSetup(overview.setup).length}
           onSearch={() => setSearchOpen(true)}
           onSignOut={signOut}
           signOutError={signOutError}
         />
         <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[80rem]:pr-[29rem]")}>
-          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} page={page} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
+          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} page={page} className="mb-4" />
           {done && done.id !== openId && doneNotice}
           {page === "guests" && <GuestsPage {...props} open={openId} />}
           {page === "updates" && <UpdatesPage {...props} open={openId} />}
           {page === "activity" && <ActivityPage {...props} />}
           {page === "host" && <HostPage {...props} />}
+          {page === "settings" && <SettingsPage {...props} />}
         </main>
       </div>
       {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} notice={done?.id === openId && doneNotice} />}

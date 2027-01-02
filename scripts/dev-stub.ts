@@ -11,6 +11,7 @@
 // setup command reports back.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
 // version. `ATLAS_STUB=bad-release` makes that update fail and roll back.
+// `ATLAS_STUB=setup` has things to fix outside Atlas: the token, the storage, cts.conf and an old atlas-ctl.
 // `ATLAS_STUB=pve-down` makes Proxmox unreachable, `ATLAS_STUB=new` starts
 // before the password and the host are set up, `ATLAS_STUB_CTS=40` makes a
 // larger host. Never part of the image.
@@ -289,7 +290,8 @@ function startJob(c: Guest, kind: Job["kind"], finish: () => [status: string, me
   return { ct: c.id, job: kind, unit: `atlas-${kind}-${c.id}` };
 }
 
-const oldCtl = () => process.env.ATLAS_STUB === "old-ctl" && !getSetting(db, "ssh_host_key");
+const badSetup = process.env.ATLAS_STUB === "setup";
+const oldCtl = () => (process.env.ATLAS_STUB === "old-ctl" || badSetup) && !getSetting(db, "ssh_host_key");
 const refuseOldCtl = (what: string) => {
   if (oldCtl()) {
     throw new AtlasCtlError(`The atlas-ctl on the Proxmox host is too old to ${what}. Run Atlas's setup command there again to update it.`, "outdated");
@@ -303,6 +305,7 @@ const atlasCtl: AtlasCtl = {
   },
   inventory: async () => {
     await Bun.sleep(1200);
+    if (badSetup) throw new AtlasCtlError("/etc/atlas/cts.conf line 12: unknown key quiese", "config");
     const managed = cts.filter((c) => c.recipe);
     return {
       others: cts
@@ -417,7 +420,7 @@ const atlasCtl: AtlasCtl = {
 const power = { selfCt: 211, criticalCts: [201] };
 const tasks = new Map<string, number>();
 const reachable = () => {
-  if (process.env.ATLAS_STUB === "pve-down") throw new ProxmoxError("cannot reach Proxmox at 192.0.2.10:8006", 0);
+  if (process.env.ATLAS_STUB === "pve-down") throw new ProxmoxError("cannot reach Proxmox at 192.0.2.10:8006", 0, "unreachable");
 };
 
 /** Made-up use that ends at `now`: a daily rhythm, some noise, and a nightly peak. The same on every load. */
@@ -468,9 +471,15 @@ const proxmox: ProxmoxClient = {
     if (!found) throw new ProxmoxError("Proxmox HTTP 500: No QEMU guest agent configured", 500);
     return found;
   },
-  storageStatus: async (storage) => ({
-    storage, type: "lvmthin", used: 702 * GiB, total: 816 * GiB, avail: 114 * GiB, active: true,
-  }),
+  storageStatus: async (storage) => {
+    if (badSetup) throw new ProxmoxError(`Proxmox HTTP 500: storage '${storage}' does not exist`, 500);
+    return { storage, type: "lvmthin", used: 702 * GiB, total: 816 * GiB, avail: 114 * GiB, active: true };
+  },
+  storages: async () => [{ name: "local", guests: false }, { name: badSetup ? "local-zfs" : "local-lvm", guests: true }],
+  privileges: async () => {
+    reachable();
+    return new Set(["VM.Audit", "Sys.Audit", "Datastore.Audit", ...(badSetup && !getSetting(db, "ssh_host_key") ? [] : ["VM.PowerMgmt"])]);
+  },
   history: async (id, range) => {
     reachable();
     if (id === null) return madeUpHistory(range, 3, { cpu: 0.11, mem: 12.4 * GiB, maxmem: 62.7 * GiB });
