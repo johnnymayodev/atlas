@@ -12,7 +12,14 @@ if (process.argv[2] === "hash-password") {
 
 const config = loadConfig();
 const db = openDb(config.dbPath);
-const app = createApp(config, db);
+/** How often Atlas looks whether a check is due. The check itself runs every ATLAS_CHECK_HOURS. */
+const CHECK_DUE_MS = 15 * 60_000;
+let checkTimer: ReturnType<typeof setInterval> | undefined;
+const app = createApp(config, db, {
+  schedule: (tick) => {
+    checkTimer = setInterval(tick, CHECK_DUE_MS);
+  },
+});
 const { https, http } = startServer(config, app);
 
 const mode = config.production ? "production" : "development";
@@ -27,6 +34,7 @@ if (!config.passwordHash && !getSetting(db, "password_hash")) {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
+    clearInterval(checkTimer);
     https?.stop();
     http.stop();
     db.$client.close();

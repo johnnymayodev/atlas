@@ -1,4 +1,4 @@
-import { Ban, CircleArrowUp, CircleCheck, CircleDashed, CircleX, Clock, type LucideIcon } from "lucide-react";
+import { Ban, CircleAlert, CircleArrowUp, CircleCheck, CircleDashed, CircleX, Clock, type LucideIcon } from "lucide-react";
 import type { CtView, PowerAction } from "@/lib/api";
 import { DOING } from "@/components/ct/ct-power";
 import type { Status, Tone } from "@/lib/status";
@@ -15,7 +15,7 @@ const TONE: Record<Tone, [LucideIcon, string]> = {
 /** An icon and the state in words, in the color of the state. */
 export function StatusPill({ status, className }: { status: Status; className?: string }) {
   const [ToneIcon, color] = TONE[status.tone];
-  const Icon = status.blocked ? Ban : ToneIcon;
+  const Icon = status.blocked ? Ban : status.alert ? CircleAlert : ToneIcon;
   return (
     <span className={cn("inline-flex items-center gap-1.5 align-middle text-xs font-medium whitespace-nowrap", color, className)}>
       <Icon aria-hidden className="size-4 shrink-0" />

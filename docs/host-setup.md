@@ -101,6 +101,7 @@ Everything below is optional — Atlas works out of the box without any of it.
 |---|---|
 | `ATLAS_PVE_NODE` | Required only if your Proxmox cluster has more than one node (auto-detected for single-node hosts). |
 | `ATLAS_PVE_STORAGE` | Storage pool shown in the overview. Default: `local-lvm`. |
+| `ATLAS_CHECK_HOURS` | How often Atlas checks app health and images by itself, in hours. Default: `24`. `0` turns that off, and Atlas only checks when you press Check now. |
 | `ATLAS_DISK_WARN_PERCENT` / `ATLAS_DISK_CRITICAL_PERCENT` | How full a disk has to be for an amber and for a red warning. Default: `80` and `90`. |
 | **VM disk usage** | See [below](#see-how-full-vm-disks-are). |
 | `ATLAS_SELF_CT` | CT ID Atlas runs in (refuses to stop, reboot or shrink itself; auto-detected during step 3 if Atlas runs in an LXC). |
@@ -110,6 +111,21 @@ Everything below is optional — Atlas works out of the box without any of it.
 | **Built-in HTTPS** | Mount `cert.pem` and `key.pem` at `/data/tls/` and expose `"443:8443"` (and `"80:8080"` for redirects). Atlas serves HTTPS automatically when both files exist. |
 
 Atlas is for your LAN only. Don't expose it to the public internet.
+
+### Forgot the admin password
+
+Make a new hash, and give it to Atlas as `ATLAS_PASSWORD_HASH`. It wins over
+the password you created in the browser.
+
+```sh
+docker run --rm -it ghcr.io/johnnymayodev/atlas:v0 bun server/src/main.ts hash-password
+```
+
+The command asks for the new password and prints one line. Save that line,
+with its single quotes, in a file named `atlas.env` next to Atlas's
+`docker-compose.yml`. Add `env_file: atlas.env` to the `atlas` service, then
+run `docker compose up -d`. Don't put the hash under `environment:`, where
+Compose would read its `$` signs as variables.
 
 ### See how full VM disks are
 

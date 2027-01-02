@@ -180,13 +180,14 @@ function fakes() {
   return { calls, state, services: { power, storage: "local-lvm", disk, proxmox, atlasCtl, registry } satisfies Services };
 }
 
-async function setup(services?: Services) {
+async function setup(services?: Services, opts: { recheckAfterPowerMs?: number; followPowerMs?: number } = {}) {
   let now = 1_800_000_000_000;
   const f = fakes();
   const db = openDb(":memory:");
   const app = createApp(loadConfig({ ATLAS_PASSWORD_HASH: HASH }), db, {
     now: () => now,
     services: services ?? f.services,
+    ...opts,
   });
   const login = await app.request(
     "/api/login",
@@ -253,6 +254,8 @@ describe("overview and Check now", () => {
     const o = (await res.json()) as Json;
     const gitea = o.cts.find((c: Json) => c.id === 207);
     expect(gitea.managed).toEqual({
+      checkedAt: 1_800_000_000_000,
+      checkedSinceBoot: true,
       recipe: "compose",
       freeBytes: 2147483648,
       minFreeGib: 2,
@@ -298,6 +301,34 @@ describe("overview and Check now", () => {
     const o = (await (await post("/api/check")).json()) as Json;
     expect(o.cts.find((c: Json) => c.id === 207).job.status).toBe("failed");
     expect(calls).not.toContain("status 201"); // no restore point, no extra call
+  });
+
+  test("the scheduled check runs when the last one is old enough, and not while the host isn't paired", async () => {
+    let now = 1_800_000_000_000;
+    let tick = async () => {};
+    const f = fakes();
+    const schedule = (t: () => Promise<void>) => void (tick = t);
+    createApp(loadConfig({ ATLAS_CHECK_HOURS: "6" }), openDb(":memory:"), { now: () => now, services: f.services, schedule });
+    const runs = () => f.calls.filter((c) => c === "inventory").length;
+    await tick(); // never checked
+    expect(runs()).toBe(1);
+    now += 5 * 3600_000;
+    await tick();
+    expect(runs()).toBe(1);
+    now += 3600_000;
+    await tick();
+    expect(runs()).toBe(2);
+
+    const unpaired = fakes();
+    tick = async () => {};
+    const services = { ...unpaired.services, atlasCtl: new NotConfiguredError("atlas-ctl isn't set up") };
+    createApp(loadConfig({}), openDb(":memory:"), { now: () => now, services, schedule });
+    await tick();
+    expect(unpaired.calls).not.toContain("inventory");
+    // 0 turns it off.
+    let scheduled = false;
+    createApp(loadConfig({ ATLAS_CHECK_HOURS: "0" }), openDb(":memory:"), { services: fakes().services, schedule: () => void (scheduled = true) });
+    expect(scheduled).toBe(false);
   });
 
   test("parallel Check now clicks share one run", async () => {
@@ -798,6 +829,46 @@ describe("power", () => {
     expect(((await task.json()) as Json).ok).toBe(true);
     const ev = (await (await get("/api/events?ct=207")).json()) as Json;
     expect(ev.events[0].message).toBe("Reboot requested.");
+  });
+
+  test("after a reboot went through, Atlas looks at the CT's apps again", async () => {
+    const { post, get, calls } = await setup(undefined, { recheckAfterPowerMs: 0 });
+    await post("/api/check");
+    const runs = () => calls.filter((c) => c === "inventory").length;
+    const before = runs();
+    const { upid } = (await (await post("/api/cts/207/power", { action: "reboot" })).json()) as Json;
+    await get(`/api/tasks/${encodeURIComponent(upid)}`);
+    await Bun.sleep(20);
+    expect(runs()).toBe(before + 1);
+    // Asked about again, the task doesn't start another check.
+    await get(`/api/tasks/${encodeURIComponent(upid)}`);
+    await Bun.sleep(20);
+    expect(runs()).toBe(before + 1);
+  });
+
+  test("a CT that booted after its last check is marked, and looked at again", async () => {
+    const { post, get, calls, advance } = await setup(undefined, { recheckAfterPowerMs: 0 });
+    await post("/api/check");
+    const runs = () => calls.filter((c) => c === "inventory").length;
+    const before = runs();
+    const managed = async () => ((await (await get("/api/overview")).json()) as Json).cts.find((c: Json) => c.id === 207).managed;
+    expect((await managed()).checkedSinceBoot).toBe(true);
+    // The fake CTs have been up for 1000 seconds. Two hours on, with the same uptime, they must have been restarted.
+    advance(2 * 3600_000);
+    expect((await managed()).checkedSinceBoot).toBe(false);
+    await Bun.sleep(20);
+    expect(runs()).toBeGreaterThan(before);
+    expect((await managed()).checkedSinceBoot).toBe(true);
+  });
+
+  test("a power task that failed is in the CT's activity without a browser asking, and a check of the host isn't", async () => {
+    const f = await setup(undefined, { followPowerMs: 0 });
+    await f.post("/api/check");
+    f.services.proxmox.taskStatus = async (upid) => ({ upid, type: "vzstart", status: "stopped", exitstatus: "startup for container '207' failed", ok: false });
+    await f.post("/api/cts/207/power", { action: "start" });
+    await Bun.sleep(20);
+    const ev = (await (await f.get("/api/events?ct=207")).json()) as Json;
+    expect(ev.events.map((e: Json) => e.message)).toEqual(["Start failed: startup for container '207' failed.", "Start requested."]);
   });
 
   test("Atlas's own CT can't be stopped", async () => {

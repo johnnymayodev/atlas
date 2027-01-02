@@ -6,7 +6,7 @@ import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
 import { api, NOT_ANSWERING, type CtView, type Job, type JobKind } from "@/lib/api";
 import { duration } from "@/lib/format";
-import { isActive } from "@/lib/status";
+import { isActive, jobWhy } from "@/lib/status";
 import { jobSteps, type StepState } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +22,8 @@ const RESULT: Record<string, string> = {
   interrupted: "Interrupted",
 };
 
+const FAILED = ["failed", "error", "interrupted", "rollback-failed"];
+
 const KIND: Record<JobKind, string> = { update: "Update", rollback: "Rollback", shrink: "Shrink" };
 
 const STEP_TEXT: Record<StepState, string> = {
@@ -35,7 +37,8 @@ const STEP_TEXT: Record<StepState, string> = {
 /** The running job, or else the last one: its steps and log. Nothing if there never was one. */
 export function CtJob({ ct, error }: { ct: CtView; error?: string }) {
   const { job } = ct;
-  return job ? <JobPanel key={ct.id} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
+  // A new job starts without the log, the steps and the scroll position of the one before it.
+  return job ? <JobPanel key={`${ct.id}-${job.kind}-${job.started}`} id={ct.id} self={ct.self} job={job} error={isActive(job) ? error : undefined} /> : null;
 }
 
 function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Job; error?: string }) {
@@ -84,7 +87,7 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
         {kind}: {active ? (at ?? RESULT[job.status]) : (RESULT[job.status] ?? job.status)}
       </p>
       {problem(error) && <Notice tone="warn">Can't read the job's progress right now: {error} The job keeps running on the host.</Notice>}
-      {(job.status === "error" || undone) && job.message && <Notice tone="bad">{job.message}</Notice>}
+      {(job.status === "error" || undone) && job.message && <Notice tone="bad">{jobWhy(job.message)}</Notice>}
       <ol className="flex flex-col gap-2 text-sm">
         {steps.map((s) => (
           <li key={s.name} className="flex items-center gap-2.5">
@@ -107,7 +110,8 @@ function JobPanel({ id, self, job, error }: { id: number; self: boolean; job: Jo
           </li>
         ))}
       </ol>
-      <details open={active || undefined} className="group">
+      {/* Open while it runs, and after a failure: that's when someone has to decide what to do. */}
+      <details open={active || undone || FAILED.includes(job.status) || undefined} className="group">
         <summary className="cursor-pointer rounded-sm text-sm max-split:py-3 text-muted-foreground hover:text-foreground">
           Log
         </summary>

@@ -27,6 +27,7 @@ export function useAtlas() {
   const [ctlError, setCtlError] = useState<string | null>(null);
   const [jobErrors, setJobErrors] = useState<Record<number, string>>({});
   const [power, setPower] = useState<Record<number, PowerState>>({});
+  const [powered, setPowered] = useState<Record<number, PowerAction>>({});
   const requests = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -45,14 +46,20 @@ export function useAtlas() {
 
   const check = async () => {
     setChecking(true);
+    // An overview that was asked for before this is old news when it arrives.
+    requests.current++;
+    // Everything that reads the overview says so at once, not at the next poll.
+    setOverview((o) => o && { ...o, checking: true });
     setCheckError(null);
     try {
       const next = await api.check();
       requests.current++;
       setOverview(next);
       setLoadError(null);
+      setPowered({});
     } catch (err) {
       setCheckError(message(err));
+      setOverview((o) => o && { ...o, checking: false });
     } finally {
       setChecking(false);
     }
@@ -107,9 +114,12 @@ export function useAtlas() {
       const id = Number(key);
       const task = await api.task(p.upid ?? "");
       if (task.status !== "stopped") continue;
-      if (task.ok) setPower(({ [id]: _, ...rest }) => rest);
-      else setPower((s) => ({ ...s, [id]: { ...p, error: task.exitstatus ?? "the task failed" } }));
+      // The new state first, so "Rebooted." never stands next to what was true before.
       await refresh();
+      if (task.ok) {
+        setPower(({ [id]: _, ...rest }) => rest);
+        setPowered((s) => ({ ...s, [id]: p.action }));
+      } else setPower((s) => ({ ...s, [id]: { ...p, error: task.exitstatus ?? "the task failed" } }));
     }
   });
 
@@ -128,6 +138,8 @@ export function useAtlas() {
     checkCtl,
     jobErrors,
     power,
+    /** The last power action that went through, per CT, until the next one starts. */
+    powered,
     refresh,
     check,
     dismissCheckError: () => setCheckError(null),
@@ -152,6 +164,7 @@ export function useAtlas() {
     setPowerState: async (id: number, action: PowerAction, confirmOutage: boolean) => {
       const { upid } = await api.power(id, action, confirmOutage);
       setPower((s) => ({ ...s, [id]: { action, upid, error: null } }));
+      setPowered(({ [id]: _, ...rest }) => rest);
       await refresh();
     },
   };

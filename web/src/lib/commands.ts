@@ -13,7 +13,7 @@ export type Command = { id: string; label: string } & (
 export type CommandGroup = { label: string; items: Command[] };
 
 /** Other words people type for a power action. */
-const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "restart", shutdown: "stop turn off", stop: "kill" };
+const ALSO: Record<PowerAction, string> = { start: "boot turn on", reboot: "restart", shutdown: "shutdown stop turn off", stop: "kill" };
 
 /**
  * Containers by name, ID, address or image, then pages, then actions. Every word
@@ -34,7 +34,7 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
     if (!matches([about, ...images].join(" "))) return [];
     // Say which image it was, when that's why the CT is here.
     const image = matches(about) ? -1 : images.findIndex((i) => words.some((w) => !about.toLowerCase().includes(w) && i.toLowerCase().includes(w)));
-    const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}`;
+    const detail = image >= 0 ? shortImage(ct.managed!.images[image]!.image) : `CT ${ct.id}${ct.ip ? `, ${ct.ip}` : ""}${ct.status === "stopped" ? ", stopped" : ""}`;
     return [{ type: "ct", id: `ct-${ct.id}`, label: ctName(ct), ct, path: ctPath(ct.id), detail }];
   });
   const pages: Command[] = PAGES.filter((p) => matches(PAGE_TITLE[p])).map(
@@ -60,16 +60,15 @@ export function findCommands(cts: CtView[], powering: ReadonlySet<number>, query
 
 /** Only what the CT's own panel would let you press right now. */
 function actionsOf(ct: CtView, powering: boolean): { label: string; also?: string; action: ConfirmRequest }[] {
-  if (isActive(ct.job)) return [];
+  // A reboot or shutdown under way would pull the container from under an update.
+  if (isActive(ct.job) || powering) return [];
   const { id } = ct;
   const name = ctName(ct);
   const d = decision(ct);
   return [
     ...(canOfferUpdate(ct) && !blockedReason(ct) ? [{ label: `Update ${name}`, action: { kind: "update", id } as const }] : []),
-    ...(d?.rollback ? [{ label: `Roll back ${name}`, action: { kind: "rollback", id } as const }] : []),
+    ...(d?.rollback ? [{ label: `Roll back ${name}`, also: "rollback", action: { kind: "rollback", id } as const }] : []),
     ...(d ? [{ label: d.keepLabel === "Keep as it is" ? `Keep ${name} as it is` : `${d.keepLabel} of ${name}`, action: { kind: "keep", id } as const }] : []),
-    ...(powering
-      ? []
-      : powerActions(ct).map((action) => ({ label: `${POWER_LABEL[action]} ${name}`, also: ALSO[action], action: { kind: "power", id, action } as const }))),
+    ...powerActions(ct).map((action) => ({ label: `${POWER_LABEL[action]} ${name}`, also: ALSO[action], action: { kind: "power", id, action } as const })),
   ];
 }

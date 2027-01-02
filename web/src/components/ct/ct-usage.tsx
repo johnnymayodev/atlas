@@ -5,8 +5,9 @@ import type { PageProps } from "@/components/page";
 import { useHistory } from "@/hooks/use-history";
 import type { CtView, DiskThresholds } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
+import { diskLevel } from "@/lib/status";
 
-const amount = (used: number | null, total: number | null) => (used !== null && total ? `${bytes(used)} of ${bytes(total)}` : null);
+const amount = (used: number | null, total: number | null) => (used !== null && total ? `${bytes(used, true)} of ${bytes(total, true)}` : null);
 
 /** CPU and memory over time, and how full the disk is. `onShrink` offers to make it smaller. */
 export function CtUsage({ ct, now, range, onRange, limits, onShrink }: {
@@ -35,7 +36,8 @@ export function CtUsage({ ct, now, range, onRange, limits, onShrink }: {
         pct={on ? percent(ct.disk, ct.maxdisk) : null}
         limits={limits}
       />
-      {onShrink && (
+      {/* A disk that's getting full needs more room, not less. */}
+      {onShrink && diskLevel(ct, limits) === null && (
         <Button variant="secondary" className="self-start" onClick={onShrink}>
           Shrink disk
         </Button>

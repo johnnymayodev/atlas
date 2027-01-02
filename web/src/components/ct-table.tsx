@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 import { CtRowActions } from "@/components/ct/ct-actions";
@@ -11,24 +12,25 @@ import { Meter } from "@/components/ui/meter";
 import { Segmented } from "@/components/ui/segmented";
 import { navigate } from "@/hooks/use-route";
 import type { CtView, DiskThresholds } from "@/lib/api";
-import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortCts } from "@/lib/ct-list";
+import { CT_FILTERS, type CtFilter, matchesCt, nextSort, type Sort, type SortKey, sortByAttention, sortCts } from "@/lib/ct-list";
 import { LEVEL_TEXT, USAGE_LIMITS, usageLevel } from "@/lib/disk";
 import { duration, percent } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { type Checks, ctStatus } from "@/lib/status";
+import { type Checks, ctStatus, isBroken } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** Columns that go away as the table gets narrower. The narrowest shows them under the name. */
 const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "name", label: "Container", className: "pl-4" },
   { key: "status", label: "Status" },
-  { key: "updates", label: "Updates" },
-  { key: "cpu", label: "CPU" },
-  { key: "mem", label: "Memory" },
+  { key: "updates", label: "Apps and updates" },
+  { key: "cpu", label: "CPU", className: "hidden @3xl:table-cell" },
+  { key: "mem", label: "Memory", className: "hidden @3xl:table-cell" },
   { key: "disk", label: "Disk", className: "hidden @4xl:table-cell" },
   { key: "uptime", label: "Uptime", className: "hidden @5xl:table-cell" },
 ];
-const WIDE_CELL = "hidden @3xl:table-cell";
+const WIDE_CELL = "hidden @2xl:table-cell";
+const WIDER_CELL = "hidden @3xl:table-cell";
 
 /** The edge of a row whose disk is getting full. */
 const ROW_MARK = {
@@ -44,14 +46,17 @@ type Props = Pick<PageProps, "atlas" | "onAction"> & {
   checks: Checks;
   /** The one with its panel open. */
   open?: number;
+  filter: CtFilter;
+  onFilter: (filter: CtFilter) => void;
 };
 
-export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
+export function CtTable({ cts, limits, checks, open, filter, onFilter, atlas, onAction }: Props) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<CtFilter>("all");
   const [sort, setSort] = useState<Sort>(null);
   const has = CT_FILTERS.find((f) => f.id === filter)!.has;
-  const rows = sortCts(cts.filter((c) => has(c, limits) && matchesCt(c, query)), sort);
+  // What needs attention comes worst first, unless a column was picked.
+  const shown = cts.filter((c) => has(c, limits) && matchesCt(c, query));
+  const rows = !sort && filter === "attention" ? sortByAttention(shown, limits) : sortCts(shown, sort);
 
   // The whole row opens the container. The name is the link, for the keyboard and new tabs.
   const openRow = (e: MouseEvent, id: number) => {
@@ -61,9 +66,9 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
   };
 
   return (
-    <section aria-label="Containers" className={cn(boxClass, "@container")}>
-      <div className="flex flex-wrap items-center gap-3 p-3">
-        <label className="relative w-full split:w-65">
+    <section aria-label="Containers" className={cn(boxClass, "@container overflow-hidden")}>
+      <div id="ct-filters" className="flex scroll-mt-4 flex-wrap items-center gap-3 p-3">
+        <label className="relative w-full @2xl:max-w-65 @2xl:min-w-40 @2xl:flex-1">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
@@ -80,9 +85,13 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
         <Segmented
           label="Filter"
           value={filter}
-          options={CT_FILTERS.map((f) => ({ id: f.id, label: `${f.label} ${cts.filter((c) => f.has(c, limits)).length}` }))}
-          onChange={setFilter}
-          className="max-split:w-full max-split:*:px-1"
+          options={CT_FILTERS.map((f) => {
+            const n = cts.filter((c) => f.has(c, limits)).length;
+            // The long one has a short name on phones, so four fit with two-digit counts.
+            return { id: f.id, label: f.short ? <><span className="max-split:hidden">{f.label}</span><span className="split:hidden">{f.short}</span> {n}</> : `${f.label} ${n}` };
+          })}
+          onChange={onFilter}
+          className="max-split:w-full max-split:*:flex-auto max-split:*:px-1"
         />
         <p role="status" className="ml-auto text-xs text-muted-foreground max-split:sr-only">
           {rows.length} of {cts.length}
@@ -90,10 +99,19 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
       </div>
 
       {rows.length === 0 ? (
-        <p className="border-t p-4 text-muted-foreground">No containers match. Clear the search or pick another filter.</p>
+        filter === "attention" && !query.trim() ? (
+          <p className="flex flex-wrap items-center gap-3 border-t p-4 text-muted-foreground">
+            No containers need attention.
+            <Button variant="secondary" onClick={() => onFilter("all")}>
+              Show all
+            </Button>
+          </p>
+        ) : (
+          <p className="border-t p-4 text-muted-foreground">No containers match. Clear the search or pick another filter.</p>
+        )
       ) : (
-        <table className="w-full">
-          <thead className="hidden border-y bg-muted text-left text-xs text-muted-foreground @3xl:table-header-group">
+        <table data-slot="ct-list" className="w-full">
+          <thead className="hidden border-y bg-muted text-left text-xs text-muted-foreground @2xl:table-header-group">
             <tr>
               {COLUMNS.map((c) => (
                 <th
@@ -117,12 +135,14 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y max-split:border-t">
+          <tbody className="divide-y @max-2xl:border-t">
             {rows.map((ct) => {
               const power = atlas.power[ct.id];
               const on = ct.status === "running";
               const disk = on ? percent(ct.disk, ct.maxdisk) : null;
               const low = usageLevel(disk, limits);
+              // The edge is red for anything broken, not only a full disk.
+              const mark = isBroken(ct) ? "critical" : low;
               const state = <RunState ct={ct} doing={power && !power.error ? power.action : null} />;
               const updates = <StatusPill status={ctStatus(ct, checks)} />;
               return (
@@ -131,7 +151,7 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
                   onClick={(e) => openRow(e, ct.id)}
                   className={cn("h-11.5 cursor-pointer hover:bg-muted", ct.id === open && "bg-selected hover:bg-selected")}
                 >
-                  <td className={cn("py-1.5 pr-2.5 pl-4", low && ROW_MARK[low])}>
+                  <td className={cn("py-1.5 pr-2.5 pl-4", mark && ROW_MARK[mark])}>
                     <div className="flex items-center gap-2.5">
                       <CtIcon ct={ct} className="size-4 text-muted-foreground" />
                       <div className="min-w-0">
@@ -139,7 +159,7 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
                           <CtLink ct={ct} className="wrap-anywhere" />
                           <span className="text-xs text-muted-foreground">{ct.id}</span>
                         </p>
-                        <p className="flex flex-wrap gap-x-3 @3xl:hidden">
+                        <p className="flex flex-wrap gap-x-3 @2xl:hidden">
                           {state}
                           {updates}
                         </p>
@@ -149,8 +169,8 @@ export function CtTable({ cts, limits, checks, open, atlas, onAction }: Props) {
                   </td>
                   <td className={cn("px-2.5", WIDE_CELL)}>{state}</td>
                   <td className={cn("px-2.5", WIDE_CELL)}>{updates}</td>
-                  <td className={cn("px-2.5", WIDE_CELL)}>{on && ct.cpu !== null ? `${Math.round(ct.cpu * 100)}%` : <None />}</td>
-                  <td className={cn("px-2.5", WIDE_CELL)}>
+                  <td className={cn("px-2.5", WIDER_CELL)}>{on && ct.cpu !== null ? `${Math.round(ct.cpu * 100)}%` : <None />}</td>
+                  <td className={cn("px-2.5", WIDER_CELL)}>
                     <Use label="Memory" pct={on ? percent(ct.mem, ct.maxmem) : null} limits={USAGE_LIMITS} />
                   </td>
                   <td className="hidden px-2.5 @4xl:table-cell">

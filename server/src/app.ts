@@ -14,7 +14,16 @@ import { buildServices } from "./services";
 export function createApp(
   config: Config,
   db: Db,
-  opts: { now?: () => number; services?: Services; atlasCtlPath?: string } = {},
+  opts: {
+    now?: () => number;
+    services?: Services;
+    atlasCtlPath?: string;
+    /** Waits of the follow-ups after a power action, shorter in tests. */
+    recheckAfterPowerMs?: number;
+    followPowerMs?: number;
+    /** Gets the function that runs a check when one is due. The caller decides how often to ask. */
+    schedule?: (tick: () => Promise<void>) => void;
+  } = {},
 ) {
   const app = new Hono();
 
@@ -33,15 +42,28 @@ export function createApp(
   const ops = createOps(db, services, {
     now: opts.now,
     version: config.version,
+    recheckAfterPowerMs: opts.recheckAfterPowerMs,
+    followPowerMs: opts.followPowerMs,
     atlasCtlSha256: createHash("sha256").update(readFileSync(atlasCtlPath)).digest("hex"),
   });
   installRoutes(app, ops);
   ops.syncJobs();
   void ops.checkAtlasCtl();
+  if (config.checkHours > 0) {
+    opts.schedule?.(async () => {
+      try {
+        await ops.autoCheck(config.checkHours * 3600_000);
+      } catch (err) {
+        console.error(`scheduled check failed: ${(err as Error).message}`);
+      }
+    });
+  }
   const onPaired = () => {
     built?.reload();
     // The setup script has just replaced atlas-ctl.
     void ops.checkAtlasCtl();
+    // The first check doesn't wait for the dialog that showed the command: it may be closed by now.
+    if (ops.lastCheckAt() === null) void ops.check().catch((err: Error) => console.error(`first check failed: ${err.message}`));
   };
   installPairingRoutes(app, createPairing(config, db, onPaired, { now: opts.now, atlasCtlPath }));
 

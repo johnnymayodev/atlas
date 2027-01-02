@@ -39,7 +39,7 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/job-notices.tsx` | An update or shrink that failed and left no restore point, as part of those notices |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
-| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking |
+| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking. Updating or rolling back a critical CT asks for the same tick as rebooting it; only the power actions are also checked by the server |
 | `components/shrink-dialog.tsx`, `lib/shrink.ts` | The dialog that asks for a new disk size, and the check of that number |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates, or for updating `atlas-ctl` |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
@@ -60,15 +60,42 @@ sorts by it, a second click turns the order around, and a third goes back to ID
 order. Usage starts with the highest. Containers without a value go last.
 
 Search looks at the name, ID, address and images. Every word has to match.
-"Needs attention" shows the containers with an update or a decision, an unhealthy
-app, or a disk that's almost full. A job that only runs isn't one of them. The
-number in the menu is another count: what the Updates page lists.
+"Needs attention" shows the containers with an update or a decision, an app that's
+unhealthy or not running, a critical container that's off, or a disk that's almost
+full. A job that only runs isn't one of them. With that filter on, the rows are in
+order of how soon they need someone, until a column is picked: what's broken, then an
+almost full disk, then a decision, then an update. The number in the menu is another count: what the
+Updates page lists.
+
+The last cell of the strip above the table is the verdict. It keeps problems apart
+from what only waits for a review: "2 problems, 6 more to review", "No problems, 8 to
+review" or "Nothing needs attention". A problem is something broken or a disk that's
+almost full; a review is an update or a decision. Pressing it turns the filter on. It
+only says there are no problems after a check from the last 25 hours (a day, and
+an hour for the daily check to come round), with Proxmox readable. When that check
+is more than an hour old, the green line says its age ("as of 14 hours ago"). The counts are only about containers, so they match what the filter shows.
+An almost full VM disk or storage isn't in the table and gets its own red line
+below, with its name as a link to its box on the Host page ("Also almost full: nas
+/srv"). An image that couldn't
+be checked or an app that exited keeps the line from going green ("No problems, 1 not
+fully checked"). So do apps Atlas is still looking at or that are still starting
+("No problems so far, still checking 2"; next to problems it reads "1 problem, 2 more to review, still checking 1"). Under a green line, a grey one says how many running containers aren't managed, because their apps aren't checked. Under a "No problems" line too. Before the first check, a red line ends with "apps not checked", or "checking apps…" while that check runs. On a desktop at least 1280 px wide, the page makes room for an open container panel, so the line, Check now and the row buttons stay in view. The page lays itself out by the room it has, not by the window: next to the panel the host cells go two by two, and the table keeps its header, status and apps columns when it has 672 px of room, which is from a 1376 px window. With less it lists the containers with their state under the name. Narrower windows keep the panel on top of the page. On a phone this cell comes first. Containers where something
+is broken are also named in a red line above every page ("Needs you now").
+
+Once the host is paired, Atlas checks by itself every `ATLAS_CHECK_HOURS` (24 by
+default, 0 for never). It does what Check now does, and only reads. Every 15 minutes
+it looks whether a check is due, so a failed one is tried again then. When the last
+check is still more than 25 hours old, the page header says so in amber, because app
+health and updates may have changed since.
 
 A click anywhere on a row opens the panel. Its button is Update, Review when
-the panel has a choice to make, or See why when the update is blocked. The menu next to it has the power actions. Usage
+the panel has a choice to make, or See why when the update is blocked, an app is
+broken or the disk is almost full. Only Start on a critical container that's off is
+a filled button there: the rest are quiet, so that row stands out. Check now is
+filled only while there's no check from the last 25 hours. The menu next to it has the power actions. Usage
 bars turn amber from 80% and red from 90%. For disks, those limits are
 `ATLAS_DISK_WARN_PERCENT` and `ATLAS_DISK_CRITICAL_PERCENT`, and such a row also
-has a colored edge. Where the table is too narrow for the disk column, the percent
+has a colored edge. A row where something is broken has a red edge too. Where the table is too narrow for the disk column, the percent
 is below the name.
 
 ## Disk warnings
@@ -77,7 +104,9 @@ Above every page there is one box with a line for disks that are almost full and
 line for those getting full. Each names the containers, VM filesystems and storage
 with their percent. A container's name opens its panel, the others lead to the Host
 page, and pointing at one shows its used and total size. The box can't be dismissed:
-it goes when there is space again. `api.md` says what counts.
+it goes when there is space again. `api.md` says what counts. On the Containers page
+the box only names VM disks that are getting full: the rows, the Storage cell and the
+line on all containers already show the rest there.
 
 The storage bar on the Containers page also says when the guests are allotted more
 than the storage holds. VMs are only on the Host page: how full they are when their
@@ -104,12 +133,19 @@ and highest value.
 | Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
 | Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
 | Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
-| Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk |
-| Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk |
-| App unhealthy | The CT runs, and one of its running Docker containers said it was unhealthy at the last check |
+| Checking the app… | A job just ended, or the CT booted (also when it was restarted in Proxmox), and Atlas hasn't looked at the Docker containers since. What the check before saw isn't shown as the state now. Atlas looks again by itself, and Update isn't offered until it has. An update that was found before stays on the Updates page without its button. With a restore point open, Keep and Roll back are both quiet buttons until Atlas has seen the app again, and the Keep dialog says the app's state isn't known. The same goes while its health check is still starting, and when the last check found no Docker containers in it ("No containers seen"). Keep is also a quiet button while the container is off. After Keep, a green line says that the restore point was deleted, because on the Updates page the row goes away with it. With the container's panel open, the line is in the panel. It goes away on another page, when the panel closes and in another container's panel |
+| App starting | A Docker container's health check hadn't answered yet at the last check. Blue, not green: it may still fail. Update is a quiet button then, and its dialog warns that the restore point may contain a broken app |
+| Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button. Whenever something went wrong, Roll back comes first |
+| Update failed / Shrink failed / Rollback failed | The job failed or was interrupted, restore point still on disk. After a failed rollback the second button reads Delete restore point, not Keep as it is, and the text says the restore point may be the only copy. That button is red |
+| Critical and off | A CT in `ATLAS_CRITICAL_CTS` is stopped. Red, with a Start button in the row and the panel. It wins over "Keep or roll back": Start is the main button until it runs |
+| App is off | A managed CT that's stopped and has no update. Grey, and not counted as needing attention. The verdict mentions it ("No problems, 1 managed container off") |
+| No containers seen | A managed CT runs, but the last check found no Docker container in it: Docker may be down, or the app was taken down. Amber, with a `pct exec … docker ps -a` command to copy. It counts under Needs attention, has a See why button in its row, and the line above the table doesn't say "No problems" while there is one |
+| App unhealthy | One of its running Docker containers said it was unhealthy at the last check. Also shown while Proxmox can't be read: what the last check saw still counts |
+| App not running | Docker keeps restarting one of its containers, or gave up on it (`restarting`, `dead`), or none of its Docker containers ran at the last check. The panel shows a `pct exec … docker logs` command to copy. Atlas never runs it |
 | Update available / N updates | New images, with an Update button |
 | Update blocked | New images, but the CT is stopped or low on disk. It has its own icon and no Update button. The panel and the Updates page say why |
-| Couldn't check | A registry didn't answer for at least one image |
+| Couldn't check | A registry didn't answer for at least one image. Amber, with its own icon |
+| App stopped | Nothing else to say, but one of its Docker containers had exited while others ran. Amber and not counted as needing attention: one-time setup containers do that |
 | Up to date | None of the above |
 
 "Update blocked" is only a hint from the last check. atlas-ctl's preflight
@@ -119,9 +155,24 @@ decides, and the dialog shows its reason if it refuses.
 
 It starts with a callout. That says what state the CT is in and why, and has the
 buttons for it: Update, Roll back or Keep. While the host isn't paired, the button
-is Enable updates. The words come from `ctSummary` in
+is Enable updates. When the text says to press Check now, that button is there too,
+and a container that isn't managed shows the lines to add to `cts.conf`. A disk that's
+getting full gets a line that says what to do, and no Shrink disk button. When it's
+almost full and nothing is broken, that line comes first, under "Disk almost full".
+After a rollback, Update is a quiet button, and its dialog warns that the same update
+may fail again. After a start, a reboot or a rollback, Atlas checks the container's apps again by
+itself about half a minute later, and again after 90 seconds and 3 minutes, then
+for about half an hour, while an app is still starting or not running. The server follows the power task itself, so
+this doesn't need the page to stay open. The panel's activity lists only what happened to
+this container, not the checks of the whole host. Commands to
+run elsewhere have a Copy button; Atlas never runs them. Update, Keep
+and Roll back are off while a power action runs. For a managed container, Images come
+before the usage charts. The log stays open after a job that failed. The words come from `ctSummary` in
 `lib/status.ts`. The steps of the running or last job come next. When a job
 starts, the panel scrolls up to them.
+
+While a power action runs, the top of the panel says so ("Starting…") in place of the state from before, without its buttons, and a container that's being started or rebooted isn't named in "Needs you now". After a power action went through, the panel says so. When Proxmox is set up but can't be read, the notice
+above the page names what to check: the address, or the API token.
 
 Values Atlas can't read show as "–". A failed power action shows next to the power
 buttons and above every page until it's dismissed, because it can fail after you
@@ -157,7 +208,9 @@ point, or while the host isn't paired. Quick search doesn't offer it.
 The dialog first asks the host what's possible, which takes a few seconds. Then it
 shows the smallest and largest size, how full the new disk would be, how much
 space the backup needs, the downtime, and which host folders are mounted. It
-starts with the smallest size. A size outside the range can't be sent. If the CT
+starts with a size that leaves the new disk about 60% full, inside that range, and
+marks the fullness when Atlas would warn about such a disk. If the host can't be
+asked, the dialog has Try again. A size outside the range can't be sent. If the CT
 can't be shrunk, the dialog only says why. A CT in `ATLAS_CRITICAL_CTS` needs a
 ticked box here too.
 
@@ -184,7 +237,8 @@ another way. Atlas can't replace it or edit `cts.conf` itself (see `security.md`
 
 The API is gone while Atlas restarts. As long as the last known job of Atlas's
 own CT was running, the page says that it's restarting instead of showing an
-error, and keeps polling.
+error, and keeps polling. A 502, 503 or 504 without Atlas's own error in it
+counts as gone too: that's a reverse proxy answering in its place.
 
 The page itself is still the old one after that. When `version` in the overview
 differs from the first one the page saw, a notice offers to reload it.
@@ -200,7 +254,9 @@ does nothing while another dialog is open.
 It finds containers by name, ID, address or image, and pages by name. Every word
 has to match. Actions only show once something is typed, and only those the
 container allows right now: none for a busy one, no power for Atlas's own CT, and
-no Update when it's blocked. Picking an action opens the confirm dialog.
+no Update when it's blocked. Picking an action opens the confirm dialog. Once it's confirmed,
+the container's panel opens, also for a power action, because the container may be
+nowhere on the page. A stopped container says so next to its ID.
 
 `findCommands` in `lib/commands.ts` builds the list. The rules for power actions
 are in `powerActions` in `lib/status.ts`, which the panel and the table use too.

@@ -14,13 +14,15 @@ import { HostPage } from "@/components/pages/host";
 import { UpdatesPage } from "@/components/pages/updates";
 import { ShrinkDialog } from "@/components/shrink-dialog";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import { useAtlas } from "@/hooks/use-atlas";
 import { useNow } from "@/hooks/use-now";
 import { navigate, useRoute } from "@/hooks/use-route";
 import { useWide } from "@/hooks/use-wide";
 import { api, type HistoryRange, setSignedOutHandler } from "@/lib/api";
 import { ctPath, PAGE_TITLE, pagePath } from "@/lib/route";
-import { type ActionRequest, ctName, updateLists } from "@/lib/status";
+import { cn } from "@/lib/utils";
+import { type ActionRequest, ctName, isBroken, updateLists } from "@/lib/status";
 
 type Session = { authenticated: boolean; passwordSet: boolean };
 
@@ -55,6 +57,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const now = useNow(30_000);
   const [range, setRange] = useState<HistoryRange>("day");
   const [action, setAction] = useState<ActionRequest | null>(null);
+  // What the last action did, when its row went away with it.
+  const [done, setDone] = useState<{ id: number; text: string } | null>(null);
+  // Quick search can act on a container that's nowhere on the page, so its power actions open the panel.
+  const [fromSearch, setFromSearch] = useState(false);
   const [setup, setSetup] = useState<SetupReason | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -71,12 +77,26 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const closePanel = useCallback(() => navigate(pagePath(page)), [page]);
 
   // When the panel goes, the keyboard goes back to the container it was about.
+  // The page gets narrower next to the panel, and a notice about a failed job pushes it down. Both can move the open row out of view.
+  const openCt = overview?.cts.find((c) => c.id === openId);
+  // Good news about one container is old news on another page or in another container's panel.
+  // Also when its own panel closes: it was read there.
+  useEffect(() => setDone((d) => (d && d.id !== openId ? null : d)), [openId]);
+  useEffect(() => setDone(null), [page]);
+  const openBroken = openCt ? isBroken(openCt) : false;
+  useEffect(() => {
+    if (openId === undefined) return;
+    requestAnimationFrame(() => main.current?.querySelector(`[data-slot=ct-list] a[href="${ctPath(openId)}"]`)?.closest("tr, li")?.scrollIntoView({ block: "nearest" }));
+  }, [openId, openBroken]);
+
   useEffect(() => {
     if (openId === undefined) return;
     return () => {
       requestAnimationFrame(() => {
         if (document.activeElement !== document.body || document.querySelector("[data-slot=ct-panel]")) return;
-        const link = main.current?.querySelector<HTMLElement>(`a[href="${ctPath(openId)}"]`);
+        // Its row in the list, not its name in a notice above it.
+        const at = `a[href="${ctPath(openId)}"]`;
+        const link = main.current?.querySelector<HTMLElement>(`[data-slot=ct-list] ${at}`) ?? main.current?.querySelector<HTMLElement>(at);
         (link ?? main.current)?.focus({ preventScroll: true });
       });
     };
@@ -98,10 +118,20 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     now,
     range,
     onRange: setRange,
-    onAction: setAction,
+    onAction: (a) => {
+      setDone(null);
+      setFromSearch(false);
+      setAction(a);
+    },
     onEnableUpdates: () => setSetup("updates"),
     onUpdateCtl: () => setSetup("ctl"),
   };
+  // Where the container is: in its panel when that's open, which covers the page on a phone.
+  const doneNotice = done && (
+    <Notice tone="ok" role="status" className="mb-4" actions={<Button variant="secondary" onClick={() => setDone(null)}>Dismiss</Button>}>
+      {done.text}
+    </Notice>
+  );
   // On phones the panel covers everything else, so nothing behind it takes the keyboard.
   const covered = openId !== undefined && !wide;
 
@@ -125,16 +155,27 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           onSignOut={signOut}
           signOutError={signOutError}
         />
-        <main ref={main} id="main" tabIndex={-1} className="min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5">
-          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
+        <main ref={main} id="main" tabIndex={-1} className={cn("@container min-h-dvh min-w-0 px-3 pt-4 pb-10 outline-none split:px-6 split:pt-5", openId !== undefined && "min-[80rem]:pr-[29rem]")}>
+          <AppNotices overview={overview} atlas={atlas} selfOpen={ct?.self === true} now={now} openId={openId} page={page} onUpdateCtl={props.onUpdateCtl} className="mb-4" />
+          {done && done.id !== openId && doneNotice}
           {page === "containers" && <ContainersPage {...props} open={openId} />}
-          {page === "updates" && <UpdatesPage {...props} />}
+          {page === "updates" && <UpdatesPage {...props} open={openId} />}
           {page === "activity" && <ActivityPage {...props} />}
           {page === "host" && <HostPage {...props} />}
         </main>
       </div>
-      {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} />}
-      <QuickSearch cts={overview.cts} atlas={atlas} open={searchOpen} onOpenChange={setSearchOpen} onAction={setAction} />
+      {openId !== undefined && <CtPanel {...props} id={openId} onClose={closePanel} notice={done?.id === openId && doneNotice} />}
+      <QuickSearch
+        cts={overview.cts}
+        atlas={atlas}
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        onAction={(a) => {
+          setDone(null);
+          setFromSearch(true);
+          setAction(a);
+        }}
+      />
       {action?.kind === "shrink" ? (
         <ShrinkDialog
           ct={overview.cts.find((c) => c.id === action.id)}
@@ -146,7 +187,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           }}
         />
       ) : (
-        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} />
+        action && <ActionDialog request={action} cts={overview.cts} atlas={atlas} onClose={() => setAction(null)} onDone={(text) => setDone({ id: action.id, text })} openPanel={fromSearch} />
       )}
       {setup && <DockerUpdatesDialog atlas={atlas} reason={setup} onClose={() => setSetup(null)} />}
     </>

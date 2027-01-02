@@ -109,6 +109,13 @@ const KEPT: Record<Job["kind"], string> = {
 };
 
 /** What managed_cts has on a CT, apart from what cts.conf gives it. */
+/** When Atlas looks at a CT's apps again after a start: the wait before the first look, and before each later one. */
+const FOLLOW_UP_MS = [30_000, 60_000, 90_000, 300_000, 600_000, 600_000];
+/** The overview doesn't begin that again for the same CT before this. */
+const FOLLOW_AGAIN_MS = 5 * 60_000;
+/** Power tasks are followed for ten minutes. */
+const FOLLOW_POWER_TRIES = 300;
+
 type Known = Pick<CtView, "managed" | "job" | "restore">;
 const UNKNOWN: Known = { managed: null, job: null, restore: null };
 /** `recipe` of a CT that isn't in cts.conf, and is only stored for its job and restore point. */
@@ -116,14 +123,28 @@ const UNLISTED = "";
 
 const active = (status: string | null | undefined) => status === "queued" || status === "running";
 
+/** As the buttons say. */
+const POWER_NAME: Record<PowerAction, string> = { start: "Start", reboot: "Reboot", shutdown: "Shut down", stop: "Force stop" };
+
 export function createOps(db: Db, services: Services, opts: {
   now?: () => number;
   version?: string;
   /** Checksum of the atlas-ctl that belongs to this Atlas. */
   atlasCtlSha256?: string;
   vmDisksWaitMs?: number;
+  /** How long after a start, reboot or rollback Atlas looks at the CT's apps again. Also the wait before each later look. */
+  recheckAfterPowerMs?: number;
+  /** How often Atlas asks Proxmox whether a power task has ended. */
+  followPowerMs?: number;
 } = {}) {
   const now = opts.now ?? Date.now;
+  /** Power tasks whose end hasn't been seen yet. */
+  const powerTasks = new Map<string, { ct: number; action: PowerAction }>();
+  /** CTs whose apps Atlas is looking at again, and when it last began to. */
+  const following = new Set<number>();
+  const followed = new Map<number, number>();
+  /** When each managed CT was last looked at, also when no Docker container was found in it. */
+  const lookedAt = new Map<number, number>();
   const ipCache = new Map<number, { ip: string | null; at: number }>();
   const vmDisks = new Map<number, { usage: VmUsage; filesystems: VmFilesystem[]; at: number }>();
   const vmReads = new Map<number, Promise<void>>();
@@ -142,7 +163,8 @@ export function createOps(db: Db, services: Services, opts: {
 
   function recentEvents(limit: number, ct?: number): EventView[] {
     const q = db.select().from(events);
-    const rows = (ct === undefined ? q : q.where(inArray(events.ctId, [ct, 0])))
+    // A CT's own list leaves out the checks of all CTs, which would push its history out.
+    const rows = (ct === undefined ? q : q.where(eq(events.ctId, ct)))
       .orderBy(desc(events.at), desc(events.id))
       .limit(limit)
       .all();
@@ -192,6 +214,7 @@ export function createOps(db: Db, services: Services, opts: {
     const at = new Date(now());
     db.transaction((tx) => {
       for (const ct of cts) {
+        lookedAt.set(ct.ct, at.getTime());
         const row = {
           ctId: ct.ct,
           recipe: ct.recipe,
@@ -289,12 +312,28 @@ export function createOps(db: Db, services: Services, opts: {
         const parts = [`${updates} update${updates === 1 ? "" : "s"} available`];
         if (unknown) parts.push(`${unknown} couldn't be checked`);
         logEvent(0, "check", `Checked ${inv.cts.length} CTs: ${parts.join(", ")}.`);
-        return overview();
+        // This is the check's own answer, so it's over for whoever reads it.
+        return { ...(await overview()), checking: false };
       })().finally(() => {
         checking = null;
       });
     }
     return checking;
+  }
+
+  const lastCheckAt = () =>
+    db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get()?.at.getTime() ?? null;
+
+  /**
+   * The check Atlas runs by itself: the same as Check now, when the host is paired and the last check is at
+   * least `everyMs` old. True when it ran.
+   */
+  async function autoCheck(everyMs: number): Promise<boolean> {
+    if (services.atlasCtl instanceof NotConfiguredError) return false;
+    const last = lastCheckAt();
+    if (last !== null && now() - last < everyMs) return false;
+    await check();
+    return true;
   }
 
   /** Re-check one CT after a job changed its images. */
@@ -305,6 +344,44 @@ export function createOps(db: Db, services: Services, opts: {
       inv.containers.filter((c) => c.ct === ct),
       { ct },
     );
+  }
+
+  /**
+   * Look at a CT's apps again once they had time to come up, and again while one is still starting or not
+   * running: at 30 seconds, 90 seconds and 3 minutes, then for about half an hour. `onlyIfDue` is for what the overview notices by itself, so a
+   * host that doesn't answer isn't asked again with every poll.
+   */
+  function followUp(ct: number, onlyIfDue = false) {
+    if (following.has(ct) || services.atlasCtl instanceof NotConfiguredError) return;
+    if (onlyIfDue && now() - (followed.get(ct) ?? 0) < FOLLOW_AGAIN_MS) return;
+    following.add(ct);
+    followed.set(ct, now());
+    const look = (step: number) => {
+      const timer = setTimeout(
+        () =>
+          inBackground(
+            refreshCt(ct).then(
+              () => {
+                if (step + 1 < FOLLOW_UP_MS.length && settling(ct)) look(step + 1);
+                else following.delete(ct);
+              },
+              (err) => {
+                following.delete(ct);
+                throw err;
+              },
+            ),
+          ),
+        opts.recheckAfterPowerMs ?? FOLLOW_UP_MS[step],
+      );
+      timer.unref?.();
+    };
+    look(0);
+  }
+
+  /** Not all of its Docker containers are up yet, as far as the last look says. */
+  function settling(ct: number): boolean {
+    const mine = db.select().from(imageChecks).where(eq(imageChecks.ctId, ct)).all();
+    return !mine.length || mine.some((c) => c.health === "starting" || c.containerState !== "running");
   }
 
   function inBackground(p: Promise<unknown>) {
@@ -323,7 +400,11 @@ export function createOps(db: Db, services: Services, opts: {
     if (job && DONE.has(job.status) && job.started !== null && before?.jobLoggedStarted !== job.started) {
       db.update(managedCts).set({ jobLoggedStarted: job.started }).where(eq(managedCts.ctId, ct)).run();
       logEvent(ct, job.kind, resultMessage(job));
-      if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") inBackground(refreshCt(ct));
+      if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") {
+        // An update waited for its apps, healthy or not. A rollback only started the CT, so its apps need a moment.
+        if (job.kind === "rollback" || job.status === "rolled-back") followUp(ct);
+        else inBackground(refreshCt(ct));
+      }
     }
     return status;
   }
@@ -412,10 +493,11 @@ export function createOps(db: Db, services: Services, opts: {
 
   function knownCts() {
     const checks = db.select().from(imageChecks).all();
+    const lastCheck = lastCheckAt();
     const map = new Map<number, Known>();
     for (const r of db.select().from(managedCts).all()) {
-      const images = checks
-        .filter((c) => c.ctId === r.ctId)
+      const mine = checks.filter((c) => c.ctId === r.ctId);
+      const images = mine
         .map((c) => ({
           container: c.container,
           image: c.image,
@@ -438,6 +520,8 @@ export function createOps(db: Db, services: Services, opts: {
                 restoreMethod: r.restoreMethod === "snapshot" || r.restoreMethod === "vzdump" ? r.restoreMethod : null,
                 quiesce: r.quiesce,
                 images,
+                // Without a Docker container there's no row to tell. The last check of the host looked at it at the latest.
+                checkedAt: mine.length ? Math.max(...mine.map((c) => c.checkedAt.getTime())) : (lookedAt.get(r.ctId) ?? lastCheck),
                 updates: images.filter((i) => i.status === "update").length,
               },
         restore:
@@ -500,6 +584,11 @@ export function createOps(db: Db, services: Services, opts: {
     const ipMap = await ips(ids);
     const cts: CtView[] = ids.map((id) => {
       const p = list.find((c) => c.vmid === id);
+      const k = known.get(id) ?? UNKNOWN;
+      // A CT that booted after the last look at its apps, also when it was restarted in Proxmox: look again.
+      const checkedAt = k.managed?.checkedAt ?? null;
+      const sinceBoot = checkedAt === null || p?.status !== "running" || p.uptime === null || now() - p.uptime * 1000 <= checkedAt;
+      if (!sinceBoot && !active(k.job?.status)) followUp(id, true);
       return {
         id,
         name: p?.name ?? "",
@@ -514,10 +603,10 @@ export function createOps(db: Db, services: Services, opts: {
         uptime: p?.uptime ?? null,
         self: id === services.power.selfCt,
         outageWarning: outageWarning(services.power, id),
-        ...(known.get(id) ?? UNKNOWN),
+        ...k,
+        managed: k.managed && { ...k.managed, checkedSinceBoot: sinceBoot },
       };
     });
-    const last = db.select().from(events).where(eq(events.kind, "check")).orderBy(desc(events.at)).limit(1).get();
     return {
       version: opts.version ?? "dev",
       host,
@@ -527,9 +616,11 @@ export function createOps(db: Db, services: Services, opts: {
       vmsError: proxmoxError ? null : vmsError,
       disk: diskReport({ cts: list, vms, storage }, services.disk),
       proxmoxError,
+      proxmoxSetUp: !(px instanceof NotConfiguredError),
       dockerUpdatesEnabled: !(services.atlasCtl instanceof NotConfiguredError),
       atlasCtl: atlasCtlView(),
-      lastCheck: last?.at.getTime() ?? null,
+      lastCheck: lastCheckAt(),
+      checking: checking !== null,
       events: recentEvents(20),
     };
   }
@@ -594,12 +685,39 @@ export function createOps(db: Db, services: Services, opts: {
 
   async function power(ct: number, action: PowerAction, confirmOutage: boolean): Promise<string> {
     const upid = await need(services.proxmox).power(ct, action, { confirmOutage });
-    logEvent(ct, "power", `${action[0]!.toUpperCase()}${action.slice(1)} requested.`);
+    logEvent(ct, "power", `${POWER_NAME[action]} requested.`);
+    powerTasks.set(upid, { ct, action });
+    follow(upid, 0);
     return upid;
   }
 
+  /** Asks about a power task until it ends, so its result is logged and followed up even when no browser asks. */
+  function follow(upid: string, tries: number) {
+    const timer = setTimeout(() => {
+      if (!powerTasks.has(upid)) return;
+      task(upid).then(
+        (s) => s.status !== "stopped" && tries < FOLLOW_POWER_TRIES && follow(upid, tries + 1),
+        () => tries < FOLLOW_POWER_TRIES && follow(upid, tries + 1),
+      );
+    }, opts.followPowerMs ?? 2000);
+    timer.unref?.();
+  }
+
+  /** How a task is doing. The first time a power task is seen to have ended, that's logged or followed up. */
   async function task(upid: string): Promise<TaskStatus> {
-    return need(services.proxmox).taskStatus(upid);
+    const status = await need(services.proxmox).taskStatus(upid);
+    const started = powerTasks.get(upid);
+    if (started && status.status === "stopped") {
+      powerTasks.delete(upid);
+      const { ct, action } = started;
+      if (!status.ok) {
+        logEvent(ct, "power", `${POWER_NAME[action]} failed: ${status.exitstatus ?? "the task failed"}.`);
+      } else if ((action === "start" || action === "reboot") && isManaged(ct)) {
+        // Its apps need a moment to come up. Then look at them, so nobody has to press Check now.
+        followUp(ct);
+      }
+    }
+    return status;
   }
 
   /** Past CPU and memory use of a CT, or of the host for null. Proxmox keeps it; Atlas stores none. */
@@ -611,6 +729,8 @@ export function createOps(db: Db, services: Services, opts: {
     overview,
     history,
     check,
+    lastCheckAt,
+    autoCheck,
     ctDetail,
     jobStatus,
     checkAtlasCtl,

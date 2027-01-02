@@ -16,7 +16,7 @@ import { navigate } from "@/hooks/use-route";
 import type { CtView, JobKind, PowerAction } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
 import { ctPath } from "@/lib/route";
-import { type ConfirmRequest, ctName, decision, POWER_LABEL, sentence } from "@/lib/status";
+import { appProblem, type ConfirmRequest, criticalOff, ctName, decision, POWER_LABEL, ROLLED_BACK, rolledBack, sentence, startingApps, unseenSinceBoot, wasAt } from "@/lib/status";
 
 type Spec = {
   title: string;
@@ -28,13 +28,18 @@ type Spec = {
   /** Must be ticked before confirming. */
   outage?: string | null;
   run: () => Promise<void>;
+  /** What to say once it went through, when nothing else on the page would. */
+  done?: string;
 };
 
-export function ActionDialog({ request, cts, atlas, onClose }: {
+export function ActionDialog({ request, cts, atlas, onClose, onDone, openPanel }: {
   request: ConfirmRequest;
   cts: CtView[];
   atlas: Atlas;
   onClose: () => void;
+  onDone?: (text: string) => void;
+  /** Also open the panel after a power action: the container may be nowhere on the page, and its Power section says how it goes. */
+  openPanel?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,11 +57,11 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
     try {
       await spec.run();
       onClose();
+      if (spec.done) onDone?.(spec.done);
       // A job's steps are in the panel. The button that started it is gone, so the keyboard goes there too.
-      if (request.kind === "update" || request.kind === "rollback") {
-        navigate(ctPath(request.id));
-        setTimeout(() => document.getElementById("panel-title")?.focus({ preventScroll: true }), 50);
-      }
+      const job = request.kind === "update" || request.kind === "rollback" || (request.kind === "power" && openPanel === true);
+      if (job) navigate(ctPath(request.id));
+      focusPanel(job);
     } catch (err) {
       setError(sentence((err as Error).message));
       setPending(false);
@@ -69,7 +74,7 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
         <AlertDialogTitle>{spec.title}</AlertDialogTitle>
         <AlertDialogDescription>{spec.description}</AlertDialogDescription>
         {spec.body && <div className="mt-4 flex flex-col gap-3 text-sm">{spec.body}</div>}
-        {spec.outage && <OutageCheck text={spec.outage} checked={accepted} disabled={pending} onChange={setAccepted} />}
+        {spec.outage && <OutageCheck text={spec.outage} ct={ct} checked={accepted} disabled={pending} onChange={setAccepted} />}
         {error && (
           <Notice tone="bad" role="alert" className="mt-4">
             {error}
@@ -92,9 +97,24 @@ export function ActionDialog({ request, cts, atlas, onClose }: {
   );
 }
 
+/**
+ * Puts the keyboard on the open panel's title. Without `always`, only when the button that had the focus went
+ * away with the action, which would leave the next Tab at the top of the page.
+ */
+export function focusPanel(always = false) {
+  setTimeout(() => {
+    if (always || document.activeElement === null || document.activeElement === document.body) {
+      // Without a panel, the page itself: the row that had the button may be gone.
+      (document.getElementById("panel-title") ?? document.getElementById("main"))?.focus({ preventScroll: true });
+    }
+  }, 50);
+}
+
 /** The second confirm, for a critical CT. */
-export function OutageCheck({ text, checked, disabled, onChange }: {
+export function OutageCheck({ text, ct, checked, disabled, onChange }: {
   text: string;
+  /** The server's text has only the ID. With the CT, it gets the name too. */
+  ct?: CtView;
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
@@ -108,7 +128,7 @@ export function OutageCheck({ text, checked, disabled, onChange }: {
         onChange={(e) => onChange(e.target.checked)}
         className="mt-0.5 size-4 shrink-0 cursor-pointer accent-destructive"
       />
-      <span>{text} I understand.</span>
+      <span>{ct?.name ? text.replace(/^CT \d+ is/, `${ct.name} (CT ${ct.id}) is`) : text} I understand.</span>
     </label>
   );
 }
@@ -121,11 +141,16 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
     const m = ct.managed;
     if (!m) return null;
     const images = m.images.filter((i) => i.status === "update");
+    const problem = appProblem(ct);
+    const starting = startingApps(ct);
     return {
       title: `Update ${name}?`,
       description: "Atlas takes a restore point, pulls the new images and recreates the containers.",
       confirm: "Update",
       pending: "Starting…",
+      // It goes down like in a reboot, so it asks the same.
+      outage: ct.outageWarning,
+      destructive: ct.outageWarning !== null,
       run: () => atlas.update(ct.id),
       body: (
         <>
@@ -151,9 +176,26 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
                 ? "Down while the restore point is taken, and again while the containers restart."
                 : "Down while the containers restart."}
             </dd>
+            <dt className="text-muted-foreground">Afterwards</dt>
+            <dd>
+              {ct.self
+                ? "Atlas checks that it's healthy. If it isn't, your Proxmox host puts the old version back by itself."
+                : "Atlas checks that the app is healthy. Then you choose to keep the update or roll back."}
+            </dd>
           </dl>
+          {problem && (
+            <Notice tone="warn">
+              {wasAt(problem)}. The restore point will contain that problem, so rolling back won't fix it.
+            </Notice>
+          )}
+          {starting.length > 0 && (
+            <Notice tone="warn">
+              Atlas doesn't know yet whether {starting.join(", ")} {starting.length === 1 ? "is" : "are"} healthy. If it's broken now, the restore
+              point will contain that problem, so rolling back won't fix it.
+            </Notice>
+          )}
+          {rolledBack(ct) && <Notice tone="warn">{ROLLED_BACK}</Notice>}
           {ct.self && <Notice tone="info">Atlas runs here. This page loses its connection while Atlas restarts, and reconnects by itself.</Notice>}
-          {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
     };
@@ -171,6 +213,7 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
       confirm: "Roll back",
       pending: "Starting…",
       destructive: true,
+      outage: ct.outageWarning,
       run: () => atlas.rollback(ct.id),
       body: (
         <>
@@ -184,20 +227,42 @@ function specFor(request: ConfirmRequest, ct: CtView, atlas: Atlas, accepted: bo
               Atlas runs here, so its own settings and activity go back too. This page reconnects by itself, but you may have to sign in again.
             </Notice>
           )}
-          {ct.outageWarning && <Notice tone="warn">This container is marked as critical. Other services may stop working while it restarts.</Notice>}
         </>
       ),
     };
   }
 
   const d = decision(ct);
-  const failed = d?.tone === "bad";
+  const healthy = ct.job?.status === "healthy";
+  const failed = d?.tone === "bad" && !healthy;
+  const off = healthy && criticalOff(ct);
+  // The job went through, and the app broke after it. "Didn't end well" would be wrong about the job.
+  const problem = healthy ? appProblem(ct) : null;
+  const what = ct.job?.kind === "shrink" ? "smaller disk" : "update";
+  const lastCopy = ct.job?.status === "rollback-failed";
   return {
-    title: d && !d.rollback ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : ct.job?.kind === "shrink" ? `Keep the smaller disk of ${name}?` : `Keep the update of ${name}?`,
-    description: `${failed ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. ` : ""}This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
+    title: lastCopy || (d && !d.rollback) ? `Delete the restore point of ${name}?` : failed ? `Keep ${name} as it is?` : `Keep the ${what} of ${name}?`,
+    description: `${
+      lastCopy
+        ? `The rollback failed, so this may be the only working copy of ${name}. `
+        : problem
+        ? `${wasAt(problem)}. `
+        : d?.tone === "warn" && d.wait
+          ? `The last check found no Docker containers in ${name}, so its app is probably down. `
+        : d?.wait
+          ? `Atlas doesn't know yet whether the app works: ${unseenSinceBoot(ct) ? `it hasn't seen ${name}'s app since it started` : "its health check hadn't answered at the last check"}. `
+          : off
+          ? `${name} is marked as critical, and it's off, so nobody has tried it since. `
+          : failed
+            ? `The ${ct.job?.kind ?? "update"} didn't end well, and ${name} may not be working. `
+            : healthy && ct.status === "stopped"
+              ? `${name} is off, so it hasn't been tried since. `
+              : ""
+    }This deletes the ${backup ? "backup" : "snapshot"}. You can't roll back after that.`,
     confirm: d?.keepLabel ?? "Keep update",
     pending: "Deleting restore point…",
-    destructive: failed,
+    done: `${name}: ${lastCopy || (d && !d.rollback) ? "" : failed ? "kept as it is, " : `${what} kept, `}restore point deleted.`,
+    destructive: failed || off || problem !== null || d?.wait === true || (healthy && ct.status === "stopped"),
     run: () => atlas.keep(ct.id),
   };
 }

@@ -13,6 +13,14 @@ export function Meter({ value, label, plain, limits = USAGE_LIMITS }: {
 }) {
   const level = plain ? null : usageLevel(value, limits);
   const color = level ? FILL[level] : "bg-series";
+  // A share of the largest one isn't a percentage of anything. The number next to it says what it is.
+  if (plain) {
+    return (
+      <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-track">
+        <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
+      </div>
+    );
+  }
   return (
     <Primitive.Root value={value} aria-label={label}>
       <Primitive.Track className="h-1.5 overflow-hidden rounded-full bg-track">

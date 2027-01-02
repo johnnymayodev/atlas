@@ -6,9 +6,11 @@ import { Meter } from "@/components/ui/meter";
 import { RangePicker, UsageChart } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
 import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
-import { NO_USAGE } from "@/lib/disk";
+import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
+import { ctName } from "@/lib/status";
+import { cn } from "@/lib/utils";
 
 export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
   const { host, cts, disk } = overview;
@@ -18,21 +20,30 @@ export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates
   return (
     <>
       <PageHeader title={PAGE_TITLE.host} action={<RangePicker range={range} onRange={onRange} />} />
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
-        <Box title="CPU" aside={host && `${Math.round(host.cpu * 100)}% of ${host.cpus} cores`} className="lg:col-span-3">
+      <div className="grid gap-3 @min-[35rem]:grid-cols-2 @min-[50rem]:grid-cols-6">
+        <Box title="CPU" aside={host && `${Math.round(host.cpu * 100)}% of ${host.cpus} cores`} className="@min-[50rem]:col-span-3">
           <UsageChart {...chart} metric="cpu" live={host?.cpu ?? null} max={1} />
         </Box>
-        <Box title="Memory" aside={host && `${bytes(host.memUsed)} of ${bytes(host.memTotal)}`} className="lg:col-span-3">
+        <Box title="Memory" aside={host && `${bytes(host.memUsed)} of ${bytes(host.memTotal)}`} className="@min-[50rem]:col-span-3">
           <UsageChart {...chart} metric="mem" live={host?.memUsed ?? null} max={host?.memTotal ?? null} />
         </Box>
         <Ranking title="Memory by container" aside="In use" cts={running} value={(c) => c.mem} text={bytes} />
         <Ranking title="Disk by container" aside="How full" cts={running} value={(c) => percent(c.disk, c.maxdisk)} text={(v) => `${v}%`} max={100} limits={disk.thresholds} />
-        <Box title="Details" className="lg:col-span-2">
+        <Box id="host-details" title="Details" className="@min-[35rem]:col-span-2">
+          {host?.storage && (
+            <div className="border-b pb-3">
+              <UsageBar
+                label={host.storage.name ?? "Storage"}
+                text={`${bytes(host.storage.used)} of ${bytes(host.storage.total)} (${percent(host.storage.used, host.storage.total)}%)`}
+                pct={percent(host.storage.used, host.storage.total)}
+                limits={disk.thresholds}
+              />
+            </div>
+          )}
           <Facts
             items={[
               ["Uptime", host && duration(host.uptime)],
               ["Containers", host && `${running.length} of ${cts.length} running`],
-              [host?.storage?.name ?? "Storage", host?.storage && `${bytes(host.storage.used)} of ${bytes(host.storage.total)}`],
               ["Allotted to guests", disk.overcommit && `${bytes(disk.overcommit.allocated)}, more than the storage holds`],
               ["Processor", host?.cpuModel],
               ["Proxmox", host?.pveVersion],
@@ -62,22 +73,29 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
   const { state, reason, checkedAt } = overview.atlasCtl;
   const managed = overview.cts.filter((c) => c.managed).length;
   return (
-    <Box title="atlas-ctl" aside="The helper on your Proxmox host" className="md:col-span-2 lg:col-span-6">
-      <Facts
-        items={[
-          ["Status", CTL_STATE[state]],
-          ["Problem", state === "unreachable" ? reason : null],
-          ["Last asked", checkedAt === null ? null : ago(checkedAt, now)],
-          ["Containers it can update", overview.lastCheck === null ? null : `${managed}, from /etc/atlas/cts.conf`],
-        ]}
-      />
+    <Box title="atlas-ctl" aside="The helper on your Proxmox host" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
+      {/* The box is as wide as the page. The rows aren't, so each value stays next to its name. */}
+      <div className="max-w-lg">
+        <Facts
+          items={[
+            ["Status", CTL_STATE[state]],
+            ["Problem", state === "unreachable" ? reason : null],
+            ["Last asked", checkedAt === null ? null : ago(checkedAt, now)],
+            ["Containers it can update", overview.lastCheck === null ? null : `${managed}, from /etc/atlas/cts.conf`],
+          ]}
+        />
+      </div>
       {atlas.ctlError && (
         <p role="alert" className="text-destructive">
           {atlas.ctlError}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {state === "not-set-up" ? (
+        {state === "not-set-up" && (!overview.proxmoxSetUp || overview.proxmoxError) ? (
+          <p className="text-muted-foreground">
+            {overview.proxmoxSetUp ? "Fix the Proxmox connection first, then enable updates here." : "Connect Atlas to Proxmox first, then enable updates here."}
+          </p>
+        ) : state === "not-set-up" ? (
           <Button onClick={onEnableUpdates}>Enable updates</Button>
         ) : (
           <>
@@ -97,9 +115,9 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
 /** VMs only have their disks here. How full they are is known when the guest agent answers, otherwise just their size. */
 function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) {
   return (
-    <Box title="Virtual machine disks" className="md:col-span-2 lg:col-span-6">
+    <Box id="vm-disks" title="Virtual machine disks" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
       {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
-      <ul className="grid gap-x-8 gap-y-5 md:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid gap-x-8 gap-y-5 @min-[35rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
         {vms.map((vm) => (
           <li key={vm.id} className="flex min-w-0 flex-col gap-2">
             <p className="flex items-baseline gap-2">
@@ -148,16 +166,19 @@ function Ranking({ title, aside, cts, value, text, max, limits }: {
     .slice(0, TOP);
   const most = max ?? (rows[0]?.v || 1);
   return (
-    <Box title={title} aside={aside} className="lg:col-span-2">
+    <Box title={title} aside={cts.length > TOP ? `Top ${TOP}, ${aside[0]!.toLowerCase()}${aside.slice(1)}` : aside} className="@min-[50rem]:col-span-2">
       {rows.length ? (
         <ul className="flex flex-col">
-          {rows.map(({ ct, v }) => (
-            <li key={ct.id} className="grid min-h-7 grid-cols-[6rem_minmax(0,1fr)_4rem] items-center gap-2.5 max-split:min-h-11">
-              <CtLink ct={ct} className="truncate font-normal" />
-              <Meter value={(v / most) * 100} label={title} plain={max === undefined} limits={limits} />
-              <span className="text-right text-xs">{text(v)}</span>
-            </li>
-          ))}
+          {rows.map(({ ct, v }) => {
+            const level = limits ? usageLevel((v / most) * 100, limits) : null;
+            return (
+              <li key={ct.id} className="grid min-h-7 grid-cols-[6rem_minmax(0,1fr)_4rem] items-center gap-2.5 max-split:min-h-11">
+                <CtLink ct={ct} className="truncate font-normal" />
+                <Meter value={(v / most) * 100} label={`${title}: ${ctName(ct)}`} plain={max === undefined} limits={limits} />
+                <span className={cn("text-right text-xs", level && ["font-semibold", LEVEL_TEXT[level]])}>{text(v)}</span>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="text-muted-foreground">No running containers to compare.</p>

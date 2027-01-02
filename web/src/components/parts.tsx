@@ -5,14 +5,16 @@ import { Meter } from "@/components/ui/meter";
 import type { CtView, DiskThresholds, EventView } from "@/lib/api";
 import { LEVEL_TEXT, usageLevel } from "@/lib/disk";
 import { ago } from "@/lib/format";
+import { withoutKept } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** The title of a page, what's new, and what to do on it. */
 export function PageHeader({ title, sub, action }: { title: string; sub?: ReactNode; action?: ReactNode }) {
   return (
-    <header className="mb-4 flex min-h-8 flex-wrap items-center gap-x-3.5 gap-y-2">
-      <h1 className="text-xl/7 font-semibold max-split:w-full">{title}</h1>
-      <p className="mr-auto text-xs text-muted-foreground split:ml-auto split:mr-0">{sub}</p>
+    <header className="mb-4 flex min-h-8 flex-wrap items-center justify-between gap-x-3.5 gap-y-2">
+      {/* Alone on its line on a phone only when a line of text follows it. */}
+      <h1 className={cn("text-xl/7 font-semibold", sub != null && sub !== false && "max-split:w-full")}>{title}</h1>
+      {sub != null && sub !== false && <p className="mr-auto text-xs text-muted-foreground empty:hidden split:ml-auto split:mr-0">{sub}</p>}
       {action}
     </header>
   );
@@ -21,9 +23,10 @@ export function PageHeader({ title, sub, action }: { title: string; sub?: ReactN
 export const boxClass = "min-w-0 rounded-lg border bg-card";
 
 /** A titled box on a page. */
-export function Box({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
+/** With an `id`, a link elsewhere can scroll to it and put the keyboard there. */
+export function Box({ id, title, aside, className, children }: { id?: string; title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <section className={cn(boxClass, "p-4", className)}>
+    <section id={id} tabIndex={id ? -1 : undefined} className={cn(boxClass, "scroll-mt-4 p-4", className)}>
       <Section title={title} aside={aside}>
         {children}
       </Section>
@@ -84,7 +87,7 @@ export function UsageBar({ label, text, pct, plain, limits, note }: {
 
 /** `cts` adds the name of the container each event is about, as a link if it's still there. */
 export function History({ events, now, cts }: { events: EventView[]; now: number; cts?: CtView[] }) {
-  if (!events.length) return <p className="text-muted-foreground">Nothing yet. Checks, updates and power actions show up here.</p>;
+  if (!events.length) return <p className="text-muted-foreground">Nothing yet. {cts ? "Checks, updates" : "Updates"} and power actions show up here.</p>;
   return (
     <ul className="divide-y">
       {events.map((e) => {
@@ -94,7 +97,7 @@ export function History({ events, now, cts }: { events: EventView[]; now: number
             <div className="min-w-0 wrap-anywhere">
               {cts && e.ct !== 0 && <p>{ct ? <CtLink ct={ct} /> : <span className="font-semibold">CT {e.ct}</span>}</p>}
               {/* The server writes events as sentences, and those about something that went wrong say "failed". */}
-              <p className={cn(/\bfailed\b/i.test(e.message) ? "text-destructive" : cts && e.ct !== 0 && "text-muted-foreground")}>{e.message}</p>
+              <p className={cn(/\bfailed\b/i.test(e.message) ? "text-destructive" : cts && e.ct !== 0 && "text-muted-foreground")}>{withoutKept(e.message)}</p>
             </div>
             <time
               dateTime={new Date(e.at).toISOString()}

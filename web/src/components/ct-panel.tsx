@@ -16,7 +16,7 @@ import { isDialogOpen } from "@/components/ui/dialog";
 import { canOfferShrink, ctName, isActive } from "@/lib/status";
 
 /** One container, over the page it was opened from. On phones it covers the page. */
-export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onClose: () => void }) {
+export function CtPanel({ id, onClose, notice, ...props }: PageProps & { id: number; onClose: () => void; notice?: ReactNode }) {
   const { overview, atlas, now, onAction, onEnableUpdates } = props;
   const ct = overview.cts.find((c) => c.id === id);
 
@@ -33,7 +33,7 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Escape first closes what is open on top, or leaves a field.
-      if (e.key !== "Escape" || e.defaultPrevented || isDialogOpen() || e.target instanceof HTMLInputElement) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isDialogOpen() || document.querySelector("[role=menu]") || e.target instanceof HTMLInputElement) return;
       onClose();
     };
     document.addEventListener("keydown", onKey);
@@ -53,6 +53,11 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
   }
   const power = atlas.power[id];
   const powering = power !== undefined && !power.error;
+  const images = (
+    <Section title="Images">
+      <CtImages ct={ct} />
+    </Section>
+  );
   return (
     <Frame key={id} icon={<CtIcon ct={ct} />} title={ctName(ct)} sub={<CtRunning ct={ct} />} bodyRef={body} onClose={onClose}>
       {ct.self && (
@@ -60,11 +65,14 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
           <SelfNotices overview={overview} atlas={atlas} />
         </div>
       )}
+      {notice && <div className="*:mb-0">{notice}</div>}
       <CtCallout ct={ct} atlas={atlas} now={now} onAction={onAction} onEnableUpdates={onEnableUpdates} />
       {ct.job && <CtJob ct={ct} error={atlas.jobErrors[id]} />}
       <Section title="Power">
         <CtPower ct={ct} atlas={atlas} onAction={onAction} />
       </Section>
+      {/* What Atlas manages is here for its apps, so they come before the charts. */}
+      {ct.managed && images}
       <CtUsage
         ct={ct}
         now={now}
@@ -73,14 +81,12 @@ export function CtPanel({ id, onClose, ...props }: PageProps & { id: number; onC
         limits={overview.disk.thresholds}
         onShrink={canOfferShrink(ct, overview.dockerUpdatesEnabled) && !powering ? () => onAction({ kind: "shrink", id }) : undefined}
       />
-      <Section title="Images">
-        <CtImages ct={ct} />
-      </Section>
+      {!ct.managed && images}
       <Section title="Details">
         <CtFacts ct={ct} />
       </Section>
       <Section title="Activity">
-        <CtHistory ct={ct} powering={power !== undefined} now={now} />
+        <CtHistory ct={ct} powering={powering} now={now} />
       </Section>
     </Frame>
   );

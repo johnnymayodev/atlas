@@ -94,6 +94,10 @@ export type CtView = {
     /** The stack is stopped while the restore point is taken. */
     quiesce: boolean;
     images: ImageView[];
+    /** When Atlas last looked at its Docker containers, in ms. Null when it saw none. A job that ended later changed them since. */
+    checkedAt?: number | null;
+    /** False when the CT booted after that, so what the check saw is from before. Atlas looks again by itself then. */
+    checkedSinceBoot?: boolean;
     /** Containers whose image has an update. */
     updates: number;
   } | null;
@@ -187,11 +191,15 @@ export type Overview = {
   disk: DiskReport;
   /** Why host or CT data from Proxmox is missing, if it is. */
   proxmoxError: string | null;
+  /** False when a Proxmox setting is missing, so nobody has connected Atlas to Proxmox yet. */
+  proxmoxSetUp: boolean;
   /** True when atlas-ctl is paired and ready for Docker update checks/updates. */
   dockerUpdatesEnabled: boolean;
   atlasCtl: AtlasCtlView;
   /** Last Check now, ms. */
   lastCheck: number | null;
+  /** A check runs right now, whoever started it: this browser, another one, the schedule or the end of pairing. */
+  checking: boolean;
   events: EventView[];
 };
 

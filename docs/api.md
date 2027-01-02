@@ -19,10 +19,10 @@ from 1 to 9999. Proxmox gets one of four power actions.
 | `GET /api/pair/setup.sh?token=…` | Serves the one-time Proxmox host setup script (token-authenticated) |
 | `GET /api/pair/atlas-ctl?token=…` | Serves the bundled `host/atlas-ctl` script (token-authenticated) |
 | `POST /api/pair/complete` | Bearer-token callback from the host setup script with `{hostKey, selfCt?}`; saves settings, activates `atlas-ctl`, and consumes the token |
-| `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), `dockerUpdatesEnabled`, last check time, the 20 latest events |
+| `GET /api/overview` | Atlas's `version`, host, CTs, VMs, [disk warnings](#disk-warnings), `dockerUpdatesEnabled`, last check time, `checking` (a check runs right now, whoever started it), the 20 latest events |
 | `POST /api/check` | Check now: `atlas-ctl inventory`, then the registry for every image. For a CT with an open restore point it also reads `atlas-ctl status`, so the UI knows how that job ended. Answers with the new overview |
 | `POST /api/atlas-ctl/check` | Ask the host which `atlas-ctl` it has. Answers with `atlasCtl` as in the [overview](#overview), also when the host can't be reached |
-| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, that CT's events plus host-wide ones |
+| `GET /api/events?limit=50&ct=207` | Latest events (1–500). With `ct`, only that CT's events, without the host-wide checks |
 | `GET /api/cts/:id` | One CT, with fresh `atlas-ctl status` if it's managed or has a job or restore point, and its 50 latest events |
 | `GET /api/host/history?range=day` | Past CPU and memory use of the host. See [History](#history) |
 | `GET /api/cts/:id/history?range=day` | The same for one CT |
@@ -57,7 +57,9 @@ shrink routes work on every CT but Atlas's own.
   (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also
   what an update would do, for the confirm dialog: `minFreeGib` (free disk it
   needs), `restoreMethod` (`snapshot` or `vzdump`) and `quiesce` (the stack
-  stops while the restore point is taken).
+  stops while the restore point is taken). `checkedAt` is when Atlas last
+  looked at its Docker containers, in ms, or null before the first check. `checkedSinceBoot` is false
+  when the CT booted after that.
 - **vms**: every VM but templates, with `maxdisk` (the size of its boot disk),
   `filesystems` and `usage`: `live`, or why there are no filesystems (`stopped`,
   `waiting`, `no-permission`, `no-agent`). Guest agents are asked at most once a
@@ -71,6 +73,8 @@ shrink routes work on every CT but Atlas's own.
   `checking` until the first answer.
 - **proxmoxError**: why host and CT numbers are missing, if they are. Managed
   CTs still show from the stored check.
+- **proxmoxSetUp**: false when a Proxmox setting is missing. The UI then says how
+  to set it, and doesn't offer host pairing yet.
 
 ### Disk warnings
 
@@ -162,4 +166,12 @@ Each action writes an event: `check` (CT 0, the whole host), `update`, `shrink`,
 `rollback`, `finalize` and `power`. A job's result (healthy, failed, rolled
 back…) is logged the first time Atlas reads the finished job's status, and
 only once. After an update or rollback finishes with changes, Atlas re-checks
-that CT's images in the background.
+that CT's images in the background. A power action writes "… requested." when
+Proxmox takes it. Atlas then asks Proxmox about the task every 2 seconds, for up
+to 10 minutes. When it ends, a failed one writes "… failed: <reason>.", and a
+start or reboot of a managed CT that went through makes Atlas re-check that CT
+about 30 seconds later, once its apps had time to come up. While a Docker
+container is still starting or not running, it looks again 60 and then 90
+seconds after that, and then three more times over about 25 minutes. The same happens after a rollback, and when the overview
+sees a managed CT that booted after its last check (at most once in 5 minutes
+per CT).

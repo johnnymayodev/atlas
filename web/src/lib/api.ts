@@ -49,6 +49,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as { error?: string; kind?: string } | null;
   if (res.status === 401 && path !== "/api/login") onSignedOut();
+  // Atlas's own errors are JSON. A bare 502 to 504 is a proxy in front of it, saying Atlas is away.
+  if (!body?.error && res.status >= 502 && res.status <= 504) throw new ApiError(NOT_ANSWERING, 0);
   throw new ApiError(body?.error ?? `Atlas answered with an error (${res.status}).`, res.status, body?.kind);
 }
 
@@ -64,7 +66,7 @@ const post = async <T>(path: string, body?: unknown) =>
 
 /** Atlas had a CT's job and restore point in `managed` before it could shrink disks. */
 type OlderCt = Omit<CtView, "job" | "restore"> & Partial<Pick<CtView, "job" | "restore">>;
-type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "cts"> & Partial<Overview> & { cts: OlderCt[] };
+type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "proxmoxSetUp" | "checking" | "cts"> & Partial<Overview> & { cts: OlderCt[] };
 
 const NO_CTL: AtlasCtlView = { state: "checking", reason: null, checkedAt: null };
 
@@ -81,7 +83,7 @@ export const api = {
   /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
   overview: async (): Promise<Overview> => {
     const o = await get<OlderOverview>("/api/overview");
-    return { vms: [], vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, ...o, cts: o.cts.map(withJob) };
+    return { vms: [], vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob) };
   },
   check: () => post<Overview>("/api/check"),
   checkAtlasCtl: () => post<AtlasCtlView>("/api/atlas-ctl/check"),
