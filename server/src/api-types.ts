@@ -18,6 +18,11 @@ export type AptPlan = {
   sudo: boolean;
 };
 
+/** What to run in one CT or VM, when apt runs in several at once. */
+export type AptChoice = { id: number; mode: AptMode; sudo: boolean };
+/** Whether it started there. `error` is the reason when it didn't, and `kind` is atlas-ctl's kind of error. */
+export type AptStart = { id: number; error: string | null; kind?: string };
+
 export type Job = {
   kind: JobKind;
   /** See the job statuses in docs/update-flow.md. */

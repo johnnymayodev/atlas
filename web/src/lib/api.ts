@@ -1,6 +1,8 @@
 import type {
+  AptChoice,
   AptMode,
   AptPlan,
+  AptStart,
   AtlasCtlView,
   CtDetail,
   CtStatus,
@@ -116,6 +118,8 @@ export const api = {
   aptPlan: (id: number) => get<AptPlan>(`/api/guests/${id}/apt`),
   /** Run apt in a container or a VM. */
   apt: (id: number, mode: AptMode, sudo: boolean) => post<JobStarted>(`/api/guests/${id}/apt`, { mode, sudo }),
+  /** The same in several at once. Answers for each whether it started. */
+  aptMany: (guests: AptChoice[]) => post<{ results: AptStart[] }>("/api/guests/apt", { guests }),
   rollback: (id: number) => post<JobStarted>(`/api/cts/${id}/rollback`),
   finalize: (id: number) => post<{ ok: true }>(`/api/cts/${id}/finalize`),
   power: (id: number, action: PowerAction, confirmOutage: boolean) =>

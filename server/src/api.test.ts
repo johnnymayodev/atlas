@@ -1076,6 +1076,59 @@ describe("apt", () => {
     expect((await messages(get, 204))[0]).toBe(text);
   });
 
+  describe("in several at once", () => {
+    const many = (...guests: unknown[]) => ({ guests });
+
+    test("each with its own choice, and Atlas's own CT last", async () => {
+      const { get, post, calls } = await setup();
+      const res = await post("/api/guests/apt", many({ id: 211, mode: "full" }, { id: 204, mode: "update" }, { id: 301, mode: "upgrade", sudo: true }, { id: 207, mode: "full", sudo: false }));
+      expect(res.status).toBe(202);
+      expect(await res.json()).toEqual({ results: [204, 301, 207, 211].map((id) => ({ id, error: null })) });
+      expect(calls.filter((c) => c.startsWith("apt"))).toEqual(["apt 204 update", "apt 301 upgrade sudo", "apt 207 full", "apt 211 full"]);
+      // Only once the others have started, not just right behind them.
+      expect(calls.indexOf("apt 211 full")).toBeGreaterThan(calls.indexOf("status 207"));
+      expect(await messages(get, 301)).toEqual(["Package upgrade started with sudo."]);
+      expect(await messages(get, 204)).toEqual(["Package lists update started."]);
+    });
+
+    test("one that's refused doesn't stop the others", async () => {
+      const { services } = fakes();
+      const { apt } = services.atlasCtl;
+      services.atlasCtl.apt = async (id, mode, sudo) => {
+        if (id === 204) throw new AtlasCtlError("CT 204 has no apt, so it isn't Debian, Ubuntu or the like", "refused");
+        if (id === 207) throw new Error("secret detail");
+        return apt(id, mode, sudo);
+      };
+      const { get, post } = await setup(services);
+      const res = await post("/api/guests/apt", many({ id: 204, mode: "full" }, { id: 207, mode: "full" }, { id: 201, mode: "full" }));
+      expect(res.status).toBe(202);
+      expect(await res.json()).toEqual({
+        results: [
+          { id: 204, error: "CT 204 has no apt, so it isn't Debian, Ubuntu or the like", kind: "refused" },
+          { id: 207, error: "internal error" },
+          { id: 201, error: null },
+        ],
+      });
+      expect(await messages(get, 204)).toEqual([]);
+      expect(await messages(get, 201)).toEqual(["Package update and upgrade started."]);
+    });
+
+    test("one bad entry is a 400, and nothing starts", async () => {
+      const { post, calls } = await setup();
+      const ok = { id: 204, mode: "full" };
+      const bad = [null, 204, {}, { id: 207 }, { id: "207", mode: "full" }, { id: 2, mode: "full" }, { id: 207.5, mode: "full" }, { id: 207, mode: "remove" }, { id: 207, mode: "full", sudo: "yes" }, { ...ok, mode: "update" }];
+      for (const body of [undefined, null, [], {}, { guests: {} }, many(), ...bad.map((b) => many(ok, b))]) {
+        expect((await post("/api/guests/apt", body)).status).toBe(400);
+      }
+      expect(calls).toEqual([]);
+    });
+
+    test("is a 503 when the host isn't paired", async () => {
+      const { post } = await setup({ ...fakes().services, atlasCtl: new NotConfiguredError("atlas-ctl isn't set up") });
+      expect((await post("/api/guests/apt", many({ id: 204, mode: "full" }))).status).toBe(503);
+    });
+  });
+
   test("without a session nothing is started", async () => {
     const { app, calls } = await setup();
     const res = await app.request("/api/guests/204/apt", { method: "POST", headers: { Origin: ORIGIN }, body: '{"mode":"full"}' }, IP);

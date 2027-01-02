@@ -1,7 +1,7 @@
 // All server state for the signed-in app: the overview, running jobs, and
 // power tasks. Components read from here and call these actions.
 import { useCallback, useRef, useState } from "react";
-import { api, type AptMode, type CtStatus, type Overview, type PowerAction } from "@/lib/api";
+import { api, type AptChoice, type AptMode, type CtStatus, type Overview, type PowerAction } from "@/lib/api";
 import { isActive } from "@/lib/status";
 import { usePoll } from "./use-poll";
 
@@ -178,6 +178,12 @@ export function useAtlas() {
     apt: async (id: number, mode: AptMode, sudo: boolean) => {
       await api.apt(id, mode, sudo);
       await refresh();
+    },
+    /** Only throws when nothing was started. Otherwise the answer says what was. */
+    aptMany: async (guests: AptChoice[]) => {
+      const { results } = await api.aptMany(guests);
+      await refresh();
+      return results;
     },
     rollback: async (id: number) => {
       await api.rollback(id);

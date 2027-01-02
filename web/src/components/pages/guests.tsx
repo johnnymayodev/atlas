@@ -6,6 +6,7 @@ import { DiskLink } from "@/components/disk-notices";
 import type { PageProps } from "@/components/page";
 import { boxClass, PageHeader, UsageBar } from "@/components/parts";
 import { RouteLink } from "@/components/route-link";
+import { Button } from "@/components/ui/button";
 import { ChartHead, Sparkline } from "@/components/usage-chart";
 import { useHistory } from "@/hooks/use-history";
 import type { Overview } from "@/lib/api";
@@ -25,7 +26,20 @@ export function GuestsPage(props: PageProps & { open?: number }) {
   };
   return (
     <>
-      <PageHeader title={PAGE_TITLE.guests} sub={<CheckedText overview={overview} now={now} />} action={<CheckButton {...props} />} />
+      <PageHeader
+        title={PAGE_TITLE.guests}
+        sub={<CheckedText overview={overview} now={now} />}
+        action={
+          <div className="flex flex-wrap gap-2">
+            {overview.dockerUpdatesEnabled && overview.cts.length + overview.vms.length > 0 && (
+              <Button variant="secondary" onClick={() => props.onAction({ kind: "apt-many" })}>
+                Update packages
+              </Button>
+            )}
+            <CheckButton {...props} />
+          </div>
+        }
+      />
       <EnableNotice overview={overview} onEnableUpdates={props.onEnableUpdates} className="mb-4" />
       <HostStrip overview={overview} now={now} away={props.atlas.loadError !== null} onAttention={showAttention} />
       {overview.vmsError && <p className="mb-4 text-muted-foreground">The VMs are missing, because Atlas can't read them from Proxmox: {overview.vmsError}</p>}

@@ -21,7 +21,7 @@ export type ConfirmRequest =
   | { kind: "power"; id: number; action: PowerAction };
 
 /** What a user can ask for. A shrink needs a size and apt needs options, so they have dialogs of their own. The `id` for apt can be a VM's. */
-export type ActionRequest = ConfirmRequest | { kind: "shrink"; id: number } | { kind: "apt"; id: number };
+export type ActionRequest = ConfirmRequest | { kind: "shrink"; id: number } | { kind: "apt"; id: number } | { kind: "apt-many" };
 
 export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";
 
