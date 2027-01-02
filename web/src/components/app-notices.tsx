@@ -68,7 +68,7 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, page, onUpd
             </details>
           </Notice>
         ))}
-      <BrokenNotice overview={overview} />
+      <BrokenNotice overview={overview} atlas={atlas} />
       <DiskNotices overview={overview} brief={page === "containers"} />
       {overview.atlasCtl.state === "outdated" && (
         <Notice tone="warn" role="status" actions={<Button onClick={onUpdateCtl}>Show the command</Button>}>
@@ -140,8 +140,13 @@ const Code = ({ children }: { children: string }) => <code className="font-mono 
  * The containers where something is broken, by name, above every page: a row far down a long table is easy to
  * miss. The one whose panel is open stays in it, so the page doesn't move when a panel opens.
  */
-function BrokenNotice({ overview }: { overview: Overview }) {
-  const broken = overview.cts.filter(isBroken);
+function BrokenNotice({ overview, atlas }: { overview: Overview; atlas: Atlas }) {
+  // Not one that's being started or rebooted: that is what it needed. It's back here if that fails.
+  const coming = (id: number) => {
+    const power = atlas.power[id];
+    return power !== undefined && !power.error && (power.action === "start" || power.action === "reboot");
+  };
+  const broken = overview.cts.filter((ct) => isBroken(ct) && !coming(ct.id));
   if (!broken.length) return null;
   return (
     <Notice tone="bad">

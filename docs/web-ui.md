@@ -171,7 +171,7 @@ before the usage charts. The log stays open after a job that failed. The words c
 `lib/status.ts`. The steps of the running or last job come next. When a job
 starts, the panel scrolls up to them.
 
-After a power action went through, the panel says so. When Proxmox is set up but can't be read, the notice
+While a power action runs, the top of the panel says so ("Starting…") in place of the state from before, without its buttons, and a container that's being started or rebooted isn't named in "Needs you now". After a power action went through, the panel says so. When Proxmox is set up but can't be read, the notice
 above the page names what to check: the address, or the API token.
 
 Values Atlas can't read show as "–". A failed power action shows next to the power

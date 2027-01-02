@@ -7,12 +7,25 @@ import { ago, bytes, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { appProblem, checksOf, criticalOff, ctStatus, diskLevel, ctSummary, decision, isActive, stoppedApps } from "@/lib/status";
 import { CtActions, hasActions, isPowering } from "./ct-actions";
+import { DOING } from "./ct-power";
 import type { CtProps } from "./types";
 
 /** The CT's state, why it's in it, and what to do about it. */
 export function CtCallout({ ct, atlas, now, onAction, onEnableUpdates }: CtProps & { now: number; onEnableUpdates: () => void }) {
   const checks = atlas.overview ? checksOf(atlas.overview) : "unchecked";
   const { text } = ctSummary(ct, checks);
+  const power = atlas.power[ct.id];
+  // What was true before Start or Shut down was pressed isn't the thing to read while Proxmox is at it.
+  if (power && isPowering(atlas, ct.id) && !isActive(ct.job)) {
+    return (
+      <div role="status">
+        <StatusPill status={{ tone: "info", text: DOING[power.action] }} className="text-sm font-semibold" />
+        <p className="mt-0.5 text-muted-foreground">
+          Proxmox is working on it.{(power.action === "start" || power.action === "reboot") && ct.managed ? " Atlas checks the apps once the container runs." : ""}
+        </p>
+      </div>
+    );
+  }
   const restore = decision(ct)?.restore;
   const notManaged = checks === "checked" && !ct.managed && !ct.self && !restore;
   // Before the first check nobody knows whether it's in cts.conf.
