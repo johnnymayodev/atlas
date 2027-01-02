@@ -255,7 +255,8 @@ doesn't check that box.
 
 The steps, log and result are shown like those of an update, without Keep or Roll
 back. When the packages ask for a reboot, the result says so, and Atlas leaves that
-to you. If `atlas-ctl` is too old for this, the dialog has the same button as for
+to you. That goes away once the guest was rebooted, which for a VM has to be done from
+Proxmox (see `update-flow.md`). If `atlas-ctl` is too old for this, the dialog has the same button as for
 shrinking.
 
 ## Settings

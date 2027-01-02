@@ -139,6 +139,9 @@ function aptMessage(status: string, msg: string): string {
   }
 }
 
+/** How atlas-ctl ends the message of an upgrade that left `/var/run/reboot-required`. */
+const NEEDS_REBOOT = /; (?:CT|VM) \d+ needs a reboot$/;
+
 /** As the event of a started apt job says it. */
 const APT_STARTED: Record<AptMode, string> = {
   update: "Package lists update",
@@ -589,6 +592,20 @@ export function createOps(db: Db, services: Services, opts: {
     }
   }
 
+  /** Whether a CT or VM that runs was booted after `at`, in ms. Proxmox can't tell when a VM was rebooted from the inside. */
+  const bootedAfter = (guest: { status: string | null; uptime: number | null }, at: number) =>
+    guest.status === "running" && guest.uptime !== null && now() - guest.uptime * 1000 > at;
+
+  /**
+   * A guest's last job, without "needs a reboot" once that's out of date. atlas-ctl only looked when the job ended.
+   * One that's off boots anyway when it's started, and the notice shouldn't come back when a rebooted guest is stopped.
+   */
+  function currentJob(job: Job | null, guest: { status: string | null; uptime: number | null }): Job | null {
+    if (job?.kind !== "apt" || job.finished === null || !NEEDS_REBOOT.test(job.message)) return job;
+    if (guest.status !== "stopped" && !bootedAfter(guest, job.finished * 1000)) return job;
+    return { ...job, message: job.message.replace(NEEDS_REBOOT, "") };
+  }
+
   const record = (ct: number) => db.select().from(managedCts).where(eq(managedCts.ctId, ct)).get();
   /** In cts.conf at the last check, so Atlas can update it. */
   const isManaged = (ct: number) => (record(ct)?.recipe ?? UNLISTED) !== UNLISTED;
@@ -698,7 +715,7 @@ export function createOps(db: Db, services: Services, opts: {
       const k = known.get(id) ?? UNKNOWN;
       // A CT that booted after the last look at its apps, also when it was restarted in Proxmox: look again.
       const checkedAt = k.managed?.checkedAt ?? null;
-      const sinceBoot = checkedAt === null || p?.status !== "running" || p.uptime === null || now() - p.uptime * 1000 <= checkedAt;
+      const sinceBoot = checkedAt === null || !p || !bootedAfter(p, checkedAt);
       if (!sinceBoot && !active(k.job?.status)) followUp(id, true);
       return {
         id,
@@ -715,6 +732,7 @@ export function createOps(db: Db, services: Services, opts: {
         self: id === services.power.selfCt,
         outageWarning: outageWarning(services.power, id),
         ...k,
+        job: p ? currentJob(k.job, p) : k.job,
         managed: k.managed && { ...k.managed, checkedSinceBoot: sinceBoot },
       };
     });
@@ -726,7 +744,7 @@ export function createOps(db: Db, services: Services, opts: {
       version: opts.version ?? "dev",
       host,
       cts,
-      vms: vms.map((v) => ({ ...v, job: known.get(v.id)?.job ?? null })),
+      vms: vms.map((v) => ({ ...v, job: currentJob(known.get(v.id)?.job ?? null, v) })),
       // Nothing could be read then, for the reason in proxmoxError.
       vmsError: proxmoxError ? null : vmsError,
       disk: diskReport({ cts: list, vms, storage }, services.disk),

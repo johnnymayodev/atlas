@@ -56,7 +56,9 @@ VM that runs; what else it needs is in `update-flow.md`. Follow it with `job` an
   the CTs in `ATLAS_CRITICAL_CTS`).
 - **job** and **restore** of a CT: its running or last job and its open restore
   point, or null. Not part of `managed`, because a CT that isn't managed has them
-  after a shrink or a package update.
+  after a shrink or a package update. After an apt job, `message` no longer says that
+  the guest needs a reboot once it was rebooted, also for VMs (see `update-flow.md`).
+  `GET /api/cts/:id/job` has the message as atlas-ctl wrote it, and so does the activity.
 - **managed**: what atlas-ctl and the registry said at the last check: recipe,
   free disk, and each container's image with its status
   (`up-to-date`, `update`, `pinned`, `unknown`, see `update-check.md`). Also

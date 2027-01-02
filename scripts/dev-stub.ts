@@ -5,8 +5,10 @@
 // VM 303 and the storage are low on disk, and VM 302 has no guest agent.
 // CT 202 and CT 205 can be shrunk, CT 208 doesn't start after that, and the
 // rest is too small. apt runs in every CT and VM that's on: the upgrade fails in
-// CT 204, CT 208 can't download all its package lists, VM 303 needs a reboot
-// afterwards, and VM 302 is refused. Only CT 203 and VM 301 have sudo.
+// CT 204, CT 208 can't download all its package lists, CT 207 and VM 303 need a
+// reboot afterwards, and VM 302 is refused. Only CT 203 and VM 301 have sudo.
+// Atlas can't reboot VMs, so VM 303 reboots by itself after a while, as if
+// someone did it in Proxmox.
 // `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking and apt, until the
 // setup command reports back.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
@@ -31,6 +33,8 @@ import { getSetting } from "../server/src/settings";
 
 const PASSWORD = "atlas-dev-stub";
 const STEP_MS = Number(process.env.ATLAS_STUB_STEP_MS ?? 2500);
+/** How long after its upgrade VM 303 is rebooted. */
+const VM_REBOOT_MS = 30_000;
 const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;
 const OLD_VERSION = "v0.5.0";
@@ -137,7 +141,7 @@ while (cts.length < count) {
   cts.push(ct(id, `${name}-${id}`, { recipe: "compose", images: [img(name, image, id % 5 === 0)], ...(id % 9 === 0 && { status: "stopped" }) }));
 }
 
-type FakeVm = VmSummary & Guest & { filesystems?: VmFilesystem[] };
+type FakeVm = VmSummary & Guest & { bootedAt: number; filesystems?: VmFilesystem[] };
 const vms: FakeVm[] = ([
   {
     vmid: 301, name: "home-assistant", status: "running", maxdisk: 32 * GiB,
@@ -154,7 +158,7 @@ const vms: FakeVm[] = ([
     filesystems: [{ mount: "/srv", used: 451 * GiB, total: 480 * GiB }, { mount: "/", used: 11 * GiB, total: 24 * GiB }],
   },
   { vmid: 304, name: "build-box", status: "stopped", maxdisk: 64 * GiB, cpus: 8, cpu: 0, mem: 0, maxmem: 16 * GiB, uptime: 0 },
-] as (VmSummary & { filesystems?: VmFilesystem[] })[]).map((v) => ({ ...v, id: v.vmid, job: null, jobStart: 0, endLog: "" }));
+] as (VmSummary & { filesystems?: VmFilesystem[] })[]).map((v) => ({ ...v, id: v.vmid, bootedAt: Date.now() - v.uptime * 1000, job: null, jobStart: 0, endLog: "" }));
 
 if (!count) vms.length = 0;
 
@@ -228,7 +232,10 @@ function aptResult(g: Guest): [status: string, message: string] {
   if (!packages) return ["up-to-date", "no packages to upgrade"];
   if (g.id === 204) return ["failed", "apt upgrade failed"];
   g.packages = 0;
-  return ["upgraded", `${plural(packages)} upgraded${g.id === 303 ? "; VM 303 needs a reboot" : ""}`];
+  const vm = vms.find((v) => v.vmid === g.id);
+  if (vm?.vmid === 303) setTimeout(() => (vm.bootedAt = Date.now()), VM_REBOOT_MS);
+  const reboot = g.id === 207 || g.id === 303;
+  return ["upgraded", `${plural(packages)} upgraded${reboot ? `; ${vm ? "VM" : "CT"} ${g.id} needs a reboot` : ""}`];
 }
 
 /** The log lines per step, worded like host/atlas-ctl. */
@@ -477,7 +484,10 @@ const proxmox: ProxmoxClient = {
   }),
   listVms: async () => {
     reachable();
-    return vms.map(({ filesystems: _, ...vm }) => vm);
+    return vms.map(({ filesystems: _, bootedAt, ...vm }) => ({
+      ...vm,
+      uptime: vm.status === "running" ? Math.floor((Date.now() - bootedAt) / 1000) : 0,
+    }));
   },
   vmFilesystems: async (id) => {
     const found = vms.find((v) => v.vmid === id)?.filesystems;
