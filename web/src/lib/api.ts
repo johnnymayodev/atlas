@@ -1,5 +1,6 @@
 import type {
   AptMode,
+  AptPlan,
   AtlasCtlView,
   CtDetail,
   CtStatus,
@@ -107,6 +108,8 @@ export const api = {
   /** What a shrink could do. Takes a few seconds: atlas-ctl looks into the container. */
   shrinkPlan: (id: number) => get<ShrinkPlan>(`/api/cts/${id}/shrink`),
   shrink: (id: number, gib: number, confirmOutage: boolean) => post<JobStarted>(`/api/cts/${id}/shrink`, { gib, confirmOutage }),
+  /** Whether sudo can be used there. Takes a few seconds: atlas-ctl looks into the container or VM. */
+  aptPlan: (id: number) => get<AptPlan>(`/api/guests/${id}/apt`),
   /** Run apt in a container or a VM. */
   apt: (id: number, mode: AptMode, sudo: boolean) => post<JobStarted>(`/api/guests/${id}/apt`, { mode, sudo }),
   rollback: (id: number) => post<JobStarted>(`/api/cts/${id}/rollback`),

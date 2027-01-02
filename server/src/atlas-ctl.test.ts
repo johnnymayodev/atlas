@@ -187,6 +187,21 @@ describe("atlas-ctl over SSH", () => {
     expect(commands).toEqual(["shrink-plan 204", "shrink-plan 205", "shrink 204 16", "status 204"]);
   });
 
+  test("the apt plan says whether there's sudo, and only a clear yes counts", async () => {
+    commands.length = 0;
+    replies = {
+      "apt-plan 301": { stdout: '{"ct":301,"sudo":true}\n' },
+      "apt-plan 204": { stdout: '{"ct":204,"sudo":false}\n' },
+      "apt-plan 205": { stdout: '{"ct":205}\n' },
+      "apt-plan 206": { stdout: "[]\n" },
+    };
+    expect(await ctl().aptPlan(301)).toEqual({ sudo: true });
+    expect(await ctl().aptPlan(204)).toEqual({ sudo: false });
+    expect(await ctl().aptPlan(205)).toEqual({ sudo: false });
+    expect((await failure(ctl().aptPlan(206))).kind).toBe("transport");
+    expect(commands).toEqual(["apt-plan 301", "apt-plan 204", "apt-plan 205", "apt-plan 206"]);
+  });
+
   test("apt sends the mode, and sudo only when asked", async () => {
     commands.length = 0;
     const reply = { stdout: '{"ct":301,"job":"apt","unit":"atlas-apt-301"}\n' };
@@ -229,8 +244,10 @@ describe("atlas-ctl over SSH", () => {
       expect(err.kind).toBe("outdated");
       expect(err.message).toContain("too old to shrink disks");
     }
-    const apt = await failure(ctl().apt(204, "full", false));
-    expect([apt.kind, apt.message]).toEqual(["outdated", expect.stringContaining("too old to update packages")]);
+    for (const call of [() => ctl().aptPlan(204), () => ctl().apt(204, "full", false)]) {
+      const err = await failure(call());
+      expect([err.kind, err.message]).toEqual(["outdated", expect.stringContaining("too old to update packages")]);
+    }
     expect((await failure(ctl().status(204))).kind).toBe("usage");
   });
 

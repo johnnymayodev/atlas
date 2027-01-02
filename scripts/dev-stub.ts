@@ -5,8 +5,8 @@
 // VM 303 and the storage are low on disk, and VM 302 has no guest agent.
 // CT 202 and CT 205 can be shrunk, CT 208 doesn't start after that, and the
 // rest is too small. apt runs in every CT and VM that's on: the upgrade fails in
-// CT 204, CT 203 has no sudo, CT 208 can't download all its package lists, VM 303
-// needs a reboot afterwards, and VM 302 is refused.
+// CT 204, CT 208 can't download all its package lists, VM 303 needs a reboot
+// afterwards, and VM 302 is refused. Only CT 203 and VM 301 have sudo.
 // `ATLAS_STUB=old-ctl` has an atlas-ctl from before shrinking and apt, until the
 // setup command reports back.
 // Atlas updates itself in CT 211: the server goes away and comes back as a newer
@@ -298,6 +298,22 @@ const refuseOldCtl = (what: string) => {
   }
 };
 
+const isVm = (id: number) => vms.some((v) => v.vmid === id);
+const guestName = (id: number) => `${isVm(id) ? "VM" : "CT"} ${id}`;
+const hasSudo = (id: number) => id === 203 || id === 301;
+/** Refuses what host/atlas-ctl refuses before apt runs. */
+function checkApt(id: number): Guest {
+  refuseOldCtl("update packages");
+  const g = guest(id);
+  if (active(g)) throw new AtlasCtlError(`a job is already running for ${id}`, "refused");
+  if ((g as Partial<Fake>).restore) throw new AtlasCtlError(`${guestName(id)} has an open restore point: keep or roll back first`, "refused");
+  if (g.status !== "running") throw new AtlasCtlError(`${guestName(id)} is ${g.status}, not running`, "refused");
+  if (id === 302) {
+    throw new AtlasCtlError("the guest agent of VM 302 doesn't answer: install qemu-guest-agent in it, and turn on QEMU Guest Agent in its options in Proxmox", "refused");
+  }
+  return g;
+}
+
 const atlasCtl: AtlasCtl = {
   version: async () => {
     await Bun.sleep(300);
@@ -374,18 +390,15 @@ const atlasCtl: AtlasCtl = {
       return ["healthy", `${from} GiB to ${gib} GiB; keep or roll back`];
     });
   },
+  aptPlan: async (id) => {
+    await Bun.sleep(900);
+    checkApt(id);
+    return { sudo: hasSudo(id) };
+  },
   apt: async (id, mode, sudo) => {
     await Bun.sleep(500);
-    refuseOldCtl("update packages");
-    const g = guest(id);
-    const name = vms.some((v) => v.vmid === id) ? `VM ${id}` : `CT ${id}`;
-    if (active(g)) throw new AtlasCtlError(`a job is already running for ${id}`, "refused");
-    if ((g as Partial<Fake>).restore) throw new AtlasCtlError(`${name} has an open restore point: keep or roll back first`, "refused");
-    if (g.status !== "running") throw new AtlasCtlError(`${name} is ${g.status}, not running`, "refused");
-    if (id === 302) {
-      throw new AtlasCtlError("the guest agent of VM 302 doesn't answer: install qemu-guest-agent in it, and turn on QEMU Guest Agent in its options in Proxmox", "refused");
-    }
-    if (sudo && id === 203) throw new AtlasCtlError("sudo isn't installed in CT 203, or it asks for a password", "refused");
+    const g = checkApt(id);
+    if (sudo && !hasSudo(id)) throw new AtlasCtlError(`sudo isn't installed in ${guestName(id)}, or it asks for a password`, "refused");
     g.apt = { mode, sudo, packages: id === 208 ? 0 : (g.packages ?? 12) };
     return startJob(g, "apt", () => aptResult(g));
   },
