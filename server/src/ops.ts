@@ -3,6 +3,7 @@
 // `events`. Routes (routes.ts) are thin wrappers around these functions.
 import { and, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import type {
+  AptMode,
   AtlasCtlView,
   CtDetail,
   CtStatus,
@@ -53,7 +54,7 @@ export type Services = {
 };
 
 /** Job statuses after which the job is over (see docs/update-flow.md). */
-const DONE = new Set(["healthy", "failed", "up-to-date", "error", "rolled-back", "rollback-failed", "interrupted"]);
+const DONE = new Set(["healthy", "failed", "up-to-date", "error", "rolled-back", "rollback-failed", "interrupted", "listed", "upgraded"]);
 const IP_TTL_MS = 10 * 60 * 1000;
 /** How long a guest agent's answer, or its silence, counts. */
 const VM_DISKS_TTL_MS = 60 * 1000;
@@ -71,6 +72,7 @@ function resultMessage(job: Job): string {
     return job.status === "rolled-back" ? "Rolled back; restore point deleted." : `Rollback ${job.status}${msg}`;
   }
   if (job.kind === "shrink") return shrinkMessage(job.status, msg);
+  if (job.kind === "apt") return aptMessage(job.status, msg);
   switch (job.status) {
     case "healthy":
       return "Update healthy. Restore point waiting: keep or roll back.";
@@ -101,11 +103,33 @@ function shrinkMessage(status: string, msg: string): string {
   }
 }
 
+function aptMessage(status: string, msg: string): string {
+  switch (status) {
+    case "listed":
+    case "upgraded":
+    case "up-to-date":
+      // "12 packages upgraded; CT 207 needs a reboot"
+      return `Packages${msg || ": done"}.`;
+    case "error":
+      return `Package update stopped${msg}`;
+    default:
+      return `Package update ${status}${msg}`;
+  }
+}
+
+/** As the event of a started apt job says it. */
+const APT_STARTED: Record<AptMode, string> = {
+  update: "Package lists update",
+  upgrade: "Package upgrade",
+  full: "Package update and upgrade",
+};
+
 /** What Keep did, going by the job that left the restore point. */
 const KEPT: Record<Job["kind"], string> = {
   update: "Kept the update; restore point deleted.",
   shrink: "Kept the smaller disk; restore point deleted.",
   rollback: "Kept it as it is; restore point deleted.",
+  apt: "Kept it as it is; restore point deleted.", // apt leaves no restore point
 };
 
 /** What managed_cts has on a CT, apart from what cts.conf gives it. */
@@ -118,7 +142,7 @@ const FOLLOW_POWER_TRIES = 300;
 
 type Known = Pick<CtView, "managed" | "job" | "restore">;
 const UNKNOWN: Known = { managed: null, job: null, restore: null };
-/** `recipe` of a CT that isn't in cts.conf, and is only stored for its job and restore point. */
+/** `recipe` of a CT that isn't in cts.conf, and is only stored for its job and restore point. VMs have it too. */
 const UNLISTED = "";
 
 const active = (status: string | null | undefined) => status === "queued" || status === "running";
@@ -400,7 +424,10 @@ export function createOps(db: Db, services: Services, opts: {
     if (job && DONE.has(job.status) && job.started !== null && before?.jobLoggedStarted !== job.started) {
       db.update(managedCts).set({ jobLoggedStarted: job.started }).where(eq(managedCts.ctId, ct)).run();
       logEvent(ct, job.kind, resultMessage(job));
-      if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") {
+      if (job.kind === "apt") {
+        // An upgrade of Docker restarts the apps, and nobody waited for them.
+        if (isManaged(ct) && !["listed", "up-to-date", "error"].includes(job.status)) followUp(ct);
+      } else if (isManaged(ct) && job.status !== "up-to-date" && job.status !== "error") {
         // An update waited for its apps, healthy or not. A rollback only started the CT, so its apps need a moment.
         if (job.kind === "rollback" || job.status === "rolled-back") followUp(ct);
         else inBackground(refreshCt(ct));
@@ -488,6 +515,7 @@ export function createOps(db: Db, services: Services, opts: {
         maxdisk: v.maxdisk,
         usage: v.status === "running" ? (known?.usage ?? "waiting") : "stopped",
         filesystems: v.status === "running" ? (known?.filesystems ?? []) : [],
+        job: null,
       };
     });
   }
@@ -584,7 +612,8 @@ export function createOps(db: Db, services: Services, opts: {
     const known = knownCts();
     // A CT that Proxmox doesn't list still shows when Atlas manages it, or when
     // it has something to roll back: a failed shrink can leave only the backup.
-    const extra = [...known].filter(([, k]) => k.managed || k.restore || active(k.job?.status)).map(([id]) => id);
+    // An apt job alone doesn't count: that can be a VM's.
+    const extra = [...known].filter(([, k]) => k.managed || k.restore || (active(k.job?.status) && k.job?.kind !== "apt")).map(([id]) => id);
     const ids = [...new Set([...list.map((c) => c.vmid), ...extra])].sort((a, b) => a - b);
     const ipMap = await ips(ids);
     const cts: CtView[] = ids.map((id) => {
@@ -616,7 +645,7 @@ export function createOps(db: Db, services: Services, opts: {
       version: opts.version ?? "dev",
       host,
       cts,
-      vms,
+      vms: vms.map((v) => ({ ...v, job: known.get(v.id)?.job ?? null })),
       // Nothing could be read then, for the reason in proxmoxError.
       vmsError: proxmoxError ? null : vmsError,
       disk: diskReport({ cts: list, vms, storage }, services.disk),
@@ -670,6 +699,20 @@ export function createOps(db: Db, services: Services, opts: {
       restore: null,
     });
     await jobStatus(ct).catch(() => undefined);
+    return started;
+  }
+
+  /** Run apt in any CT or VM that runs, also in Atlas's own CT: the job runs on the host. */
+  async function startApt(id: number, mode: AptMode, sudo: boolean) {
+    const started = await need(services.atlasCtl).apt(id, mode, sudo);
+    logEvent(id, "apt", `${APT_STARTED[mode]} started${sudo ? " with sudo" : ""}.`);
+    // So a guest that isn't in cts.conf has a record, even if the status can't be read now.
+    saveCt(id, {}, {
+      ct: id,
+      job: { kind: "apt", status: "queued", started: Math.floor(now() / 1000), finished: null, message: "", resolution: null },
+      restore: null,
+    });
+    await jobStatus(id).catch(() => undefined);
     return started;
   }
 
@@ -744,13 +787,14 @@ export function createOps(db: Db, services: Services, opts: {
     startUpdate,
     shrinkPlan,
     startShrink,
+    startApt,
     rollback,
     finalize,
     power,
     task,
     events: (limit: number, ct?: number) => recentEvents(limit, ct),
     isManaged,
-    /** Whether atlas-ctl has, or had, anything on the CT: it's managed, or a shrink of it ran. */
+    /** Whether atlas-ctl has, or had, anything on the CT: it's managed, or a shrink of it or apt in it ran. Also for VMs. */
     isKnown: (ct: number) => record(ct) !== undefined,
     /** For tests: wait for background refreshes. */
     idle: () => Promise.all([...background]),

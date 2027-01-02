@@ -36,8 +36,9 @@ export const settings = sqliteTable("settings", {
  * state, free disk, open restore point and last job. Refreshed by Check now
  * and whenever Atlas reads a CT's job status.
  *
- * A CT that isn't in cts.conf gets a row once its disk was shrunk, for the job
- * and the restore point. Its `recipe` is empty.
+ * A CT that isn't in cts.conf gets a row once its disk was shrunk or apt ran in it,
+ * for the job and the restore point. So does a VM, for its apt job. Their
+ * `recipe` is empty.
  */
 export const managedCts = sqliteTable("managed_cts", {
   ctId: integer("ct_id").primaryKey(),

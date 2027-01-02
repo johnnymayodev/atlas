@@ -6,8 +6,8 @@
 # auto_rollback = yes.
 #
 # Format: one [<CT id>] section per CT, then "key = value" lines. "#" starts a
-# comment. A CT that isn't listed here can't be updated. Shrinking a root disk
-# needs no section. An unknown key, a bad value, a duplicate CT or a missing
+# comment. A CT that isn't listed here can't get image updates. Shrinking a root
+# disk and updating packages with apt need no section. An unknown key, a bad value, a duplicate CT or a missing
 # recipe stops atlas-ctl with exit code 3, so a typo can't widen what it does.
 #
 # Keys in a section (default in brackets):

@@ -1,4 +1,5 @@
 import type {
+  AptMode,
   AtlasCtlView,
   CtDetail,
   CtStatus,
@@ -67,12 +68,12 @@ const post = async <T>(path: string, body?: unknown) =>
 
 /** Atlas had a CT's job and restore point in `managed` before it could shrink disks. */
 type OlderCt = Omit<CtView, "job" | "restore"> & Partial<Pick<CtView, "job" | "restore">>;
-/** Atlas only had the disks of VMs before it listed them. */
-type OlderVm = Omit<VmView, keyof typeof NO_VM_USE> & Partial<VmView>;
+/** Atlas only had the disks of VMs before it listed them and could update their packages. */
+type OlderVm = Omit<VmView, keyof typeof OLDER_VM> & Partial<VmView>;
 type OlderOverview = Omit<Overview, "vms" | "vmsError" | "disk" | "atlasCtl" | "proxmoxSetUp" | "checking" | "cts"> &
   Partial<Omit<Overview, "vms" | "cts">> & { cts: OlderCt[]; vms?: OlderVm[] };
 
-const NO_VM_USE = { cpu: null, cpus: null, mem: null, maxmem: null, uptime: null };
+const OLDER_VM = { cpu: null, cpus: null, mem: null, maxmem: null, uptime: null, job: null };
 const NO_CTL: AtlasCtlView = { state: "checking", reason: null, checkedAt: null };
 
 export function withJob(ct: OlderCt): CtView {
@@ -88,7 +89,7 @@ export const api = {
   /** With defaults for what an older Atlas leaves out. After a rollback, the page of the newer one is still open. */
   overview: async (): Promise<Overview> => {
     const o = await get<OlderOverview>("/api/overview");
-    return { vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob), vms: (o.vms ?? []).map((vm) => ({ ...NO_VM_USE, ...vm })) };
+    return { vmsError: null, disk: NO_DISK_REPORT, atlasCtl: NO_CTL, proxmoxSetUp: true, checking: false, ...o, cts: o.cts.map(withJob), vms: (o.vms ?? []).map((vm) => ({ ...OLDER_VM, ...vm })) };
   },
   check: () => post<Overview>("/api/check"),
   checkAtlasCtl: () => post<AtlasCtlView>("/api/atlas-ctl/check"),
@@ -98,12 +99,15 @@ export const api = {
   /** Null is the host. */
   history: (id: number | null, range: HistoryRange) =>
     get<History>(`/api/${id === null ? "host" : `cts/${id}`}/history?range=${range}`),
+  /** Also for a VM, like the log. */
   job: (id: number) => get<CtStatus>(`/api/cts/${id}/job`),
   log: async (id: number) => (await request(`/api/cts/${id}/log`)).text(),
   update: (id: number) => post<JobStarted>(`/api/cts/${id}/update`),
   /** What a shrink could do. Takes a few seconds: atlas-ctl looks into the container. */
   shrinkPlan: (id: number) => get<ShrinkPlan>(`/api/cts/${id}/shrink`),
   shrink: (id: number, gib: number, confirmOutage: boolean) => post<JobStarted>(`/api/cts/${id}/shrink`, { gib, confirmOutage }),
+  /** Run apt in a container or a VM. */
+  apt: (id: number, mode: AptMode, sudo: boolean) => post<JobStarted>(`/api/guests/${id}/apt`, { mode, sudo }),
   rollback: (id: number) => post<JobStarted>(`/api/cts/${id}/rollback`),
   finalize: (id: number) => post<{ ok: true }>(`/api/cts/${id}/finalize`),
   power: (id: number, action: PowerAction, confirmOutage: boolean) =>

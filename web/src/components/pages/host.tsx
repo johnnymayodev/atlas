@@ -1,5 +1,6 @@
 import type { PageProps } from "@/components/page";
 import { Box, Facts, PageHeader, UsageBar } from "@/components/parts";
+import { CtJob } from "@/components/ct/ct-job";
 import { CtLink } from "@/components/route-link";
 import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
@@ -9,10 +10,10 @@ import type { AtlasCtlView, CtView, DiskThresholds, Overview } from "@/lib/api";
 import { LEVEL_TEXT, NO_USAGE, usageLevel } from "@/lib/disk";
 import { ago, bytes, duration, percent } from "@/lib/format";
 import { PAGE_TITLE } from "@/lib/route";
-import { ctName, vmName } from "@/lib/status";
+import { canOfferApt, ctName, vmName } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates, onUpdateCtl }: PageProps) {
+export function HostPage({ overview, atlas, now, range, onRange, onAction, onEnableUpdates, onUpdateCtl }: PageProps) {
   const { host, cts, disk } = overview;
   const history = useHistory(null, range);
   const running = cts.filter((c) => c.status === "running");
@@ -54,7 +55,7 @@ export function HostPage({ overview, atlas, now, range, onRange, onEnableUpdates
           />
         </Box>
         <AtlasCtl overview={overview} atlas={atlas} now={now} onEnableUpdates={onEnableUpdates} onUpdateCtl={onUpdateCtl} />
-        {(overview.vms.length > 0 || overview.vmsError) && <VmDisks overview={overview} />}
+        {(overview.vms.length > 0 || overview.vmsError) && <VirtualMachines overview={overview} atlas={atlas} onAction={onAction} />}
       </div>
     </>
   );
@@ -112,10 +113,10 @@ function AtlasCtl({ overview, atlas, now, onEnableUpdates, onUpdateCtl }: Pick<P
   );
 }
 
-/** The disks of VMs, which the list of containers and VMs links to. How full they are is known when the guest agent answers, otherwise just their size. */
-function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) {
+/** The disks of VMs, and apt in them. The list of containers and VMs links here. How full they are is known when the guest agent answers, otherwise just their size. */
+function VirtualMachines({ overview: { vms, vmsError, disk, dockerUpdatesEnabled }, atlas, onAction }: { overview: Overview } & Pick<PageProps, "atlas" | "onAction">) {
   return (
-    <Box id="vm-disks" title="Virtual machine disks" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
+    <Box id="vm-disks" title="Virtual machines" className="@min-[35rem]:col-span-2 @min-[50rem]:col-span-6">
       {vmsError && <p className="text-muted-foreground">Can't read the virtual machines from Proxmox: {vmsError}</p>}
       <ul className="grid gap-x-8 gap-y-5 @min-[35rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
         {vms.map((vm) => (
@@ -140,6 +141,18 @@ function VmDisks({ overview: { vms, vmsError, disk } }: { overview: Overview }) 
               })
             ) : (
               <p className="text-muted-foreground">{NO_USAGE[vm.usage]}</p>
+            )}
+            {canOfferApt(vm, dockerUpdatesEnabled) && (
+              <div>
+                <Button variant="secondary" aria-label={`Update packages of ${vmName(vm)}`} onClick={() => onAction({ kind: "apt", id: vm.id })}>
+                  Update packages
+                </Button>
+              </div>
+            )}
+            {vm.job && (
+              <div className="mt-1 border-t pt-3">
+                <CtJob ct={vm} error={atlas.jobErrors[vm.id]} />
+              </div>
             )}
           </li>
         ))}

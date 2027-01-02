@@ -1,0 +1,32 @@
+#!/bin/bash
+# Test stub for apt-get, in the CT or VM that pct or qm entered ($STUB_GUEST).
+# Files: pending (how many packages can be upgraded), pending_after_update,
+# fail_apt_update, fail_apt_upgrade, apt_partial, reboot_after_upgrade.
+set -u
+printf '%s apt-get %s [%s]\n' "$(basename "$STUB_GUEST")" "$*" "${DEBIAN_FRONTEND:-}" >>"$STUB_DIR/calls.log"
+g=$STUB_GUEST
+pending=$(cat "$g/pending" 2>/dev/null || echo 0)
+case "$*" in
+  *" upgrade")
+    if [[ $1 == -s ]]; then
+      [[ $pending == '?' ]] && exit 100
+      for ((i = 0; i < pending; i++)); do echo "Inst pkg$i [1] (2 Debian:13/stable [amd64])"; done
+      exit 0
+    fi
+    echo "Setting up pkg0 (2) ..."
+    printf 'a "quoted" \\ line, and API_TOKEN=supersecret\n'
+    [[ -e $g/fail_apt_upgrade ]] && { echo "E: Sub-process /usr/bin/dpkg returned an error code (1)" >&2; exit 100; }
+    echo 0 >"$g/pending"
+    [[ -e $g/reboot_after_upgrade ]] && touch "$g/reboot-required"
+    exit 0
+    ;;
+  *update)
+    echo "Get:1 http://deb.example.com stable InRelease"
+    [[ -e $g/fail_apt_update ]] && { echo "E: The repository is not signed." >&2; exit 100; }
+    [[ -e $g/apt_partial ]] && echo "W: Some index files failed to download. They have been ignored, or old ones used instead." >&2
+    [[ -e $g/pending_after_update ]] && cp "$g/pending_after_update" "$g/pending"
+    exit 0
+    ;;
+esac
+echo "stub apt-get: unexpected $*" >&2
+exit 99

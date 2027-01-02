@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { StatusPill } from "@/components/status-pill";
 import type { CtView } from "@/lib/api";
 import { shortDigest, shortImage } from "@/lib/format";
-import { isActive, recheckPending, type Status } from "@/lib/status";
+import { isActive, JOB_NAME, recheckPending, type Status } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const IMAGE_STATUS: Record<string, Status> = {
@@ -21,7 +21,7 @@ export function CtImages({ ct }: { ct: CtView }) {
   // Atlas is looking again. Until then the list says which images there are, not how they are.
   const running = isActive(ct.job);
   const old = running || recheckPending(ct);
-  const before = !running && ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job?.kind ?? "last job"}`;
+  const before = !running && ct.managed.checkedSinceBoot === false ? "it started" : `the ${ct.job ? JOB_NAME[ct.job.kind] : "last job"}`;
   const again = running ? "Atlas checks again when it ends." : "Atlas is checking again.";
   if (!ct.managed.images.length) {
     if (old) return <Empty>None seen before {before}. {again}</Empty>;

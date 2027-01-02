@@ -1,0 +1,7 @@
+#!/bin/bash
+# Test stub for sudo: no_sudo in the CT or VM makes it ask for a password.
+set -u
+printf '%s sudo\n' "$(basename "$STUB_GUEST")" >>"$STUB_DIR/calls.log"
+[[ $1 == -n ]] && shift
+[[ -e $STUB_GUEST/no_sudo ]] && { echo "sudo: a password is required" >&2; exit 1; }
+exec "$@"

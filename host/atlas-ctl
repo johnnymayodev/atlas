@@ -9,6 +9,9 @@
 #   shrink-plan <id>   JSON: how small the CT's root disk can get, or why it can't
 #   shrink <id> <gib>  the same checks, then start a detached job that moves the
 #                      CT onto a root disk of <gib> GiB
+#   apt <id> <update|upgrade|full> [sudo]
+#                      start a detached job that runs apt in a CT or a VM: get
+#                      the package lists, upgrade the packages, or both
 #   status <id>        JSON: last job and open restore point
 #   log <id>           the last job's log (secrets redacted)
 #   rollback <id>      start a detached job that restores the restore point
@@ -18,8 +21,9 @@
 #
 # update only takes a CT with a [section] in /etc/atlas/cts.conf. shrink takes
 # any CT on this host without auto_rollback = yes, which is the mark of Atlas's
-# own CT. rollback and finalize take any CT that atlas-ctl itself has an open
-# restore point of. Nothing else is accepted.
+# own CT. apt takes any CT or VM on this host that runs. rollback and finalize
+# take any CT that atlas-ctl itself has an open restore point of. Nothing else is
+# accepted.
 # See docs/update-flow.md and docs/security.md in the Atlas repo.
 #
 # Written for bash 3.2+, so the test suite also runs on macOS.
@@ -32,7 +36,8 @@ umask 077
 
 readonly PUBLIC_VERBS='inventory|version|update|shrink-plan|status|log|rollback|finalize'
 readonly GIB_RE='[1-9][0-9]{0,3}'
-readonly SSH_CMD_RE="^((${PUBLIC_VERBS})( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} ${GIB_RE})$"
+readonly APT_RE='(update|upgrade|full)'
+readonly SSH_CMD_RE="^((${PUBLIC_VERBS})( [1-9][0-9]{0,8})?|shrink [1-9][0-9]{0,8} ${GIB_RE}|apt [1-9][0-9]{0,8} ${APT_RE}( sudo)?)$"
 readonly SNAP_PREFIX=atlas_
 readonly LOG_KEEP_DAYS=30
 readonly QUEUED_GRACE_SECS=60
@@ -82,6 +87,59 @@ found=$(docker inspect --format "$1" $ids)
 printf "%s\n" "$found"
 docker image inspect --format "{{.Id}} {{json .RepoDigests}}" $(printf "%s\n" "$found" | cut -d " " -f 1 | sort -u)'
 
+# What runs inside a CT or VM for the apt verb. They take their options as
+# arguments, so nothing is ever pasted into them.
+#
+# APT_SCRIPT <update|upgrade>. apt-get, because apt's own output and options may
+# change; --with-new-pkgs makes it do what `apt upgrade` does. Nobody is there to
+# answer a question, so a config file someone changed stays as it is.
+# shellcheck disable=SC2016
+readonly APT_SCRIPT='PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+export PATH LC_ALL=C DEBIAN_FRONTEND=noninteractive
+case $1 in
+  update) exec apt-get -q update ;;
+  upgrade) exec apt-get -q -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade ;;
+esac
+exit 2'
+# Prints "<packages an upgrade would install, or ?> <yes|no: needs a reboot>".
+# shellcheck disable=SC2016
+readonly APT_COUNT='PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+export PATH LC_ALL=C
+n="?"
+if out=$(apt-get -s -o Debug::NoLocking=true --with-new-pkgs upgrade 2>/dev/null); then
+  n=$(printf "%s\n" "$out" | grep -c "^Inst ")
+fi
+if [ -e /var/run/reboot-required ]; then r=yes; else r=no; fi
+printf "%s %s" "$n" "$r"'
+# In a VM, apt runs in a unit of its own and writes to a file. The guest agent
+# would take it down with itself when apt upgrades the agent.
+# VM_START <APT_SCRIPT> <VM_JOB> <update|upgrade>. The scripts go into files,
+# because systemd replaces $ in the arguments of a unit.
+# shellcheck disable=SC2016
+readonly VM_START='umask 077
+d=/run/atlas-apt
+rm -rf "$d" && mkdir "$d" && : >"$d/log" || exit 1
+printf "%s\n" "$1" >"$d/apt" && printf "%s\n" "$2" >"$d/job" || exit 1
+exec systemd-run --quiet --collect --unit="atlas-apt-$3" sh "$d/job" "$3"'
+# shellcheck disable=SC2016
+readonly VM_JOB='d=/run/atlas-apt
+sh "$d/apt" "$1" >"$d/log" 2>&1
+echo $? >"$d/rc.new"
+mv "$d/rc.new" "$d/rc"'
+# VM_READ <update|upgrade> <first byte>: "<run|gone|exit code> <part of the log>".
+# The log is base64, so what apt prints can't break the JSON it travels in.
+readonly VM_READ_BYTES=49152
+# shellcheck disable=SC2016
+readonly VM_READ='d=/run/atlas-apt
+if [ -f "$d/rc" ]; then s=$(cat "$d/rc")
+elif systemctl is-active --quiet "atlas-apt-$1"; then s=run
+elif [ -f "$d/rc" ]; then s=$(cat "$d/rc")
+else s=gone; fi
+printf "%s " "$s"
+tail -c "+$2" "$d/log" 2>/dev/null | head -c '"$VM_READ_BYTES"' | base64 | tr -d "\n"'
+# A VM that doesn't answer for this many looks in a row (5 minutes) is given up.
+readonly VM_MISSES=60
+
 # ---------------------------------------------------------------- helpers
 
 die() {
@@ -92,7 +150,7 @@ die() {
 }
 
 usage() {
-  die 2 "usage: inventory | version | update <id> | shrink-plan <id> | shrink <id> <gib> | status <id> | log <id> | rollback <id> | finalize <id>"
+  die 2 "usage: inventory | version | update <id> | shrink-plan <id> | shrink <id> <gib> | apt <id> <update|upgrade|full> [sudo] | status <id> | log <id> | rollback <id> | finalize <id>"
 }
 
 say() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -1266,8 +1324,218 @@ job_shrink() {
   finish healthy "$from to $gib GiB; keep or roll back"
 }
 
+# ---------------------------------------------------------------- apt
+
+# The CT or VM the packages are in: "CT 207" or "VM 301".
+G_KIND="" G_NAME=""
+# What goes before every command in it: nothing, or sudo that never asks.
+G_SUDO=()
+# Why apt can't run there.
+APT_NOTE=""
+
+find_guest() {
+  if ct_exists "$1"; then
+    G_KIND=ct G_NAME="CT $1"
+  elif qm config "$1" </dev/null >/dev/null 2>&1; then
+    G_KIND=vm G_NAME="VM $1"
+  else
+    APT_NOTE="there is no CT or VM $1 on this host"
+    return 1
+  fi
+}
+
+# vm_exec <id> <command…>: run something short in a VM through its guest agent.
+# Prints its output, which has to be one line without quotes or backslashes.
+# qm itself exits 0 whatever the command did, and gives up after 30 s.
+vm_exec() {
+  local id=$1 out
+  shift
+  out=$(qm guest exec "$id" -- "$@" </dev/null 2>/dev/null) || return 255
+  [[ $out =~ \"exitcode\"[[:space:]]*:[[:space:]]*([0-9]{1,3}) ]] || return 255
+  local code=${BASH_REMATCH[1]}
+  printf '%s\n' "$out" | sed -n 's/^.*"out-data"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p'
+  return "$code"
+}
+
+# guest_ask <id> <script> [arguments]: its output and exit code.
+guest_ask() {
+  local id=$1 script=$2
+  shift 2
+  if [[ $G_KIND == vm ]]; then
+    vm_exec "$id" ${G_SUDO[@]+"${G_SUDO[@]}"} sh -c "$script" sh "$@"
+  else
+    ct "$id" ${G_SUDO[@]+"${G_SUDO[@]}"} sh -c "$script" sh "$@" 2>/dev/null
+  fi
+}
+
+# guest_apt <id> <update|upgrade>: prints what apt prints, and returns its exit code.
+guest_apt() {
+  local id=$1 step=$2 out state data at=1 misses=0
+  if [[ $G_KIND == ct ]]; then
+    ct "$id" ${G_SUDO[@]+"${G_SUDO[@]}"} sh -c "$APT_SCRIPT" sh "$step" 2>&1
+    return
+  fi
+  if ! guest_ask "$id" "$VM_START" "$APT_SCRIPT" "$VM_JOB" "$step" >/dev/null; then
+    say "could not start apt in VM $id"
+    return 1
+  fi
+  while :; do
+    out=$(guest_ask "$id" "$VM_READ" "$step" "$at") || out=""
+    if [[ $out =~ ^(run|gone|[0-9]{1,3})\ ([A-Za-z0-9+/=]*)$ ]]; then
+      misses=0
+      state=${BASH_REMATCH[1]}
+      data=${BASH_REMATCH[2]}
+      if [[ -n $data ]]; then
+        printf '%s' "$data" | base64 -d
+        at=$((at + $(printf '%s' "$data" | base64 -d | wc -c)))
+      fi
+      if [[ $state == gone ]]; then
+        say "apt stopped in VM $id before it was done"
+        return 1
+      fi
+      # It's over, but there may be more in the log.
+      if [[ $state != run && -n $data ]]; then continue; fi
+      if [[ $state != run ]]; then return "$state"; fi
+    else
+      # The agent is away for a moment when apt upgrades it.
+      misses=$((misses + 1))
+      if ((misses >= VM_MISSES)); then
+        say "VM $id stopped answering, and apt may still be running in it"
+        return 1
+      fi
+    fi
+    sleep "$HEALTH_INTERVAL"
+  done
+}
+
+# Whether apt can run there. Changes nothing. The reason is in APT_NOTE.
+apt_check() {
+  local id=$1 sudo=$2 state
+  APT_NOTE="" G_SUDO=()
+  find_guest "$id" || return 1
+  # Rolling back later would undo the upgrade too, without saying so.
+  if [[ -f $(restore_file "$id") ]]; then
+    APT_NOTE="$G_NAME has an open restore point: keep or roll back first"
+    return 1
+  fi
+  if [[ $G_KIND == ct ]]; then
+    state=$(ct_state "$id")
+  else
+    state=$(qm status "$id" </dev/null 2>/dev/null) || state=unknown
+    state=${state#status: }
+  fi
+  if [[ $state != running ]]; then
+    APT_NOTE="$G_NAME is $state, not running"
+    return 1
+  fi
+  if [[ $G_KIND == vm ]] && ! qm guest cmd "$id" ping </dev/null >/dev/null 2>&1; then
+    APT_NOTE="the guest agent of VM $id doesn't answer: install qemu-guest-agent in it, and turn on QEMU Guest Agent in its options in Proxmox"
+    return 1
+  fi
+  if ! guest_ask "$id" 'command -v apt-get' >/dev/null; then
+    APT_NOTE="$G_NAME has no apt, so it isn't Debian, Ubuntu or the like"
+    return 1
+  fi
+  if [[ $sudo == sudo ]]; then
+    G_SUDO=(sudo -n)
+    if ! guest_ask "$id" 'exit 0' >/dev/null; then
+      APT_NOTE="sudo isn't installed in $G_NAME, or it asks for a password"
+      return 1
+    fi
+  fi
+  if [[ $G_KIND == vm ]]; then
+    if ! guest_ask "$id" 'command -v systemd-run' >/dev/null; then
+      APT_NOTE="VM $id has no systemd, which Atlas needs to run apt in a VM"
+      return 1
+    fi
+    if guest_ask "$id" 'systemctl is-active --quiet atlas-apt-update || systemctl is-active --quiet atlas-apt-upgrade' >/dev/null; then
+      APT_NOTE="apt still runs in VM $id from an earlier job"
+      return 1
+    fi
+  fi
+}
+
+# "12 packages", "1 package", or "packages" when nobody knows how many.
+packages() {
+  case $1 in
+    1) printf '1 package' ;;
+    '?') printf 'packages' ;;
+    *) printf '%s packages' "$1" ;;
+  esac
+}
+
+# Sets PENDING and REBOOT. Not knowing is no reason to stop.
+PENDING="" REBOOT=""
+count_packages() {
+  local out
+  out=$(guest_ask "$1" "$APT_COUNT") || out=""
+  PENDING="?" REBOOT=no
+  if [[ $out =~ ^([0-9]{1,6}|\?)\ (yes|no)$ ]]; then
+    PENDING=${BASH_REMATCH[1]}
+    REBOOT=${BASH_REMATCH[2]}
+  fi
+}
+
+APT_OUT=""
+
+job_apt() {
+  local id=$1 mode=$2 sudo=${3:-} what=$2 missed="" n
+  if [[ $mode == full ]]; then what="update and upgrade"; fi
+  say "apt $what in $id${sudo:+ with sudo}"
+  if ! apt_check "$id" "$sudo"; then
+    finish error "$APT_NOTE"
+    return 0
+  fi
+
+  if [[ $mode != upgrade ]]; then
+    say "updating the package lists"
+    APT_OUT=$(mktemp)
+    if ! guest_apt "$id" update | tee "$APT_OUT"; then
+      finish error "apt update failed"
+      return 0
+    fi
+    # apt only warns about a server it can't reach, and uses the old list.
+    if grep -q '^W: Some index files failed to download' "$APT_OUT"; then
+      missed="some package lists could not be downloaded"
+    fi
+  fi
+
+  count_packages "$id"
+  n=$PENDING
+  if [[ $mode == update ]]; then
+    if [[ -n $missed ]]; then
+      finish error "$missed"
+    elif [[ $n == '?' ]]; then
+      finish listed "package lists updated"
+    elif ((n == 0)); then
+      finish listed "package lists updated, nothing to upgrade"
+    else
+      finish listed "package lists updated, $(packages "$n") can be upgraded"
+    fi
+    return 0
+  fi
+  if [[ $n == 0 ]]; then
+    if [[ -n $missed ]]; then
+      finish error "$missed, and the others have nothing new"
+    else
+      finish up-to-date "no packages to upgrade"
+    fi
+    return 0
+  fi
+
+  say "upgrading $(packages "$n")"
+  if ! guest_apt "$id" upgrade; then
+    finish failed "apt upgrade failed"
+    return 0
+  fi
+  count_packages "$id"
+  if [[ $REBOOT == yes ]]; then missed="${missed:+$missed; }$G_NAME needs a reboot"; fi
+  finish upgraded "$(packages "$n") upgraded${missed:+; $missed}"
+}
+
 job_exit() {
   local rc=$1
+  if [[ -n $APT_OUT ]]; then rm -f -- "$APT_OUT"; fi
   [[ $J_STATUS == running ]] || return 0
   if ((QUIESCED)); then
     compose "$J_ID" start || true
@@ -1277,6 +1545,8 @@ job_exit() {
   fi
   if [[ $J_KIND == rollback ]]; then
     finish rollback-failed "atlas-ctl stopped unexpectedly (exit $rc)"
+  elif [[ $J_KIND == apt ]]; then
+    finish failed "atlas-ctl stopped unexpectedly (exit $rc)"
   elif [[ -f $(restore_file "$J_ID") ]]; then
     finish failed "atlas-ctl stopped unexpectedly (exit $rc); restore point kept"
   else
@@ -1289,11 +1559,12 @@ job_main() {
   case $1 in
     update) job_update "$2" ;;
     shrink) job_shrink "$2" "$3" ;;
+    apt) job_apt "$2" "$3" "${4:-}" ;;
     rollback) job_rollback "$2" ;;
   esac
 }
 
-# run_job <kind> <id> [gib]. Started by systemd-run, so it outlives the SSH
+# run_job <kind> <id> [options]. Started by systemd-run, so it outlives the SSH
 # connection.
 run_job() {
   local kind=$1 id=$2 lock
@@ -1303,14 +1574,14 @@ run_job() {
   flock -n 9 || die 1 "another job holds $lock"
   load_job "$id"
   if [[ $J_STATUS != queued || $J_KIND != "$kind" ]]; then
-    die 1 "no queued $kind job for CT $id"
+    die 1 "no queued $kind job for $id"
   fi
   J_STATUS=running
   save_job
   job_main "$@" 2>&1 | redact >>"$J_LOG"
 }
 
-# start_job <kind> <id> [gib]
+# start_job <kind> <id> [options]
 start_job() {
   local kind=$1 id=$2 ts unit err
   mkdir -p -- "$STATE_DIR" "$LOG_DIR"
@@ -1321,7 +1592,7 @@ start_job() {
   save_job
   unit="atlas-$kind-$id"
   if ! err=$(systemd-run --unit="$unit" --collect --quiet \
-    --description="Atlas $kind CT $id" "$SELF" job "$@" </dev/null 2>&1 >/dev/null); then
+    --description="Atlas $kind of $id" "$SELF" job "$@" </dev/null 2>&1 >/dev/null); then
     J_STATUS=error J_MSG="could not start $unit" J_FINISHED=$(date +%s)
     save_job
     die 1 "could not start $unit: $err"
@@ -1452,6 +1723,13 @@ cmd_shrink() {
   start_job shrink "$id" "$gib"
 }
 
+cmd_apt() {
+  local id=$1 mode=$2 sudo=${3:-}
+  lock_free "$id" || die 1 "a job is already running for $id"
+  apt_check "$id" "$sudo" || die 1 "$APT_NOTE"
+  start_job apt "$@"
+}
+
 cmd_update() {
   local id=$1
   lock_free "$id" || die 1 "a job is already running for CT $id"
@@ -1536,10 +1814,12 @@ main() {
     inventory | version) (($# == 1)) || usage ;;
     update | shrink-plan | status | log | rollback | finalize) (($# == 2)) || usage ;;
     shrink) (($# == 3)) && [[ $3 =~ ^${GIB_RE}$ ]] || usage ;;
+    apt) (($# == 3 || $# == 4)) && [[ $3 =~ ^${APT_RE}$ && ${4:-sudo} == sudo ]] || usage ;;
     job)
       case ${2:-} in
         update | rollback) (($# == 3)) || usage ;;
         shrink) (($# == 4)) && [[ $4 =~ ^${GIB_RE}$ ]] || usage ;;
+        apt) (($# == 4 || $# == 5)) && [[ $4 =~ ^${APT_RE}$ && ${5:-sudo} == sudo ]] || usage ;;
         *) usage ;;
       esac
       ;;
@@ -1571,6 +1851,11 @@ main() {
     shrink)
       valid_id "$2"
       cmd_shrink "$2" "$3"
+      ;;
+    apt)
+      valid_id "$2"
+      shift
+      cmd_apt "$@"
       ;;
     shrink-plan)
       valid_id "$2"

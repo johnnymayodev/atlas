@@ -1,0 +1,4 @@
+#!/bin/bash
+# Test stub for systemctl, in a VM (see qm and systemd-run).
+set -u
+[[ $1 == is-active && -e $STUB_GUEST/active ]]

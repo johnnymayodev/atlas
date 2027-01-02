@@ -13,7 +13,7 @@ panel over the page it was opened from.
 | `/` | Guests: the host's usage, and a table of all containers and VMs |
 | `/updates` | Containers with something to do, and those that couldn't be checked |
 | `/activity` | The latest events |
-| `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the disks of VMs |
+| `/host` | CPU and memory over time, the containers that use the most, details, `atlas-ctl`, and the VMs: their disks and package updates |
 | `/ct/:id` | One container, in the panel. The page behind it is Guests when the link is opened directly |
 
 Links from older versions with `/images`, `/updates` or `/power` after the ID
@@ -32,15 +32,16 @@ as `PageProps` (`components/page.ts`) and only show them.
 | `components/nav.tsx` | The menu |
 | `components/pages/` | One file per page |
 | `components/guest-table.tsx`, `lib/guest-list.ts` | The table, and its filters, search and order |
-| `components/ct-panel.tsx`, `components/ct/` | The panel, and its parts: callout, job, power, usage, images, facts, history |
+| `components/ct-panel.tsx`, `components/ct/` | The panel, and its parts: callout, job, power, usage, images, facts, history. The job part also shows a VM's job on the Host page |
 | `components/usage-chart.tsx`, `lib/chart.ts` | Charts, and the numbers behind them |
 | `components/quick-search.tsx`, `lib/commands.ts` | Quick search, and what it finds |
 | `components/app-notices.tsx` | What went wrong, above every page: no connection, Proxmox, a failed check or power action, an `atlas-ctl` that doesn't match |
-| `components/job-notices.tsx` | An update or shrink that failed and left no restore point, as part of those notices |
+| `components/job-notices.tsx` | An update, shrink or package update that failed and left no restore point, as part of those notices. Also for VMs |
 | `components/disk-notices.tsx`, `lib/disk.ts` | Which disks are getting full, as part of those notices, and the words for it |
 | `components/self-notices.tsx` | Atlas is restarting, or was updated. Above every page, or in the panel of Atlas's own CT |
-| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking. Updating or rolling back a critical CT asks for the same tick as rebooting it; only the power actions are also checked by the server |
+| `components/action-dialog.tsx` | The confirm dialog of every action but shrinking and updating packages. Updating or rolling back a critical CT asks for the same tick as rebooting it; only the power actions are also checked by the server |
 | `components/shrink-dialog.tsx`, `lib/shrink.ts` | The dialog that asks for a new disk size, and the check of that number |
+| `components/apt-dialog.tsx`, `lib/apt.ts` | The dialog that asks which apt commands to run, and the words for them |
 | `components/docker-updates-dialog.tsx` | One-command Proxmox host pairing dialog for enabling Docker updates, or for updating `atlas-ctl` |
 | `components/login.tsx` | Sign-in form, and first-run admin password creation when no password is set |
 | `components/start-screen.tsx` | The card of sign-in and of errors without a page, and the loading text |
@@ -59,11 +60,12 @@ Rows are in ID order, so nothing moves when a state changes. A click on a column
 sorts by it, a second click turns the order around, and a third goes back to ID
 order. Usage starts with the highest. Rows without a value go last.
 
-VMs are in the same table, with a screen icon and "VM" before their ID. Atlas only shows
-them: they have no apps, updates or power actions. Their disk is the fullest
+VMs are in the same table, with a screen icon and "VM" before their ID. They have no
+apps, image updates or power actions here. Their system packages are updated on the
+Host page (see [below](#updating-system-packages)). Their disk is the fullest
 filesystem their guest agent reports, or a dash without one. Pointing at it shows the
 path, or why there's nothing. Their memory is never marked as too high, because it
-counts the guest's own file cache. A click on a VM opens its disks on the Host page. When
+counts the guest's own file cache. A click on a VM opens the Virtual machines box on the Host page. When
 only the VMs can't be read, a line above the table says why they're missing.
 
 Search looks at the name, ID, address and images. Every word has to match.
@@ -116,8 +118,9 @@ the box only names VM disks that are getting full: the rows, the Storage cell an
 line on all containers already show the rest there.
 
 The storage bar on the Guests page also says when the guests are allotted more
-than the storage holds. The Host page has every filesystem of each VM when its
-guest agent says so, otherwise its allocated size and why there's no usage.
+than the storage holds. The Virtual machines box on the Host page has every filesystem
+of each VM when its guest agent says so, otherwise its allocated size and why there's
+no usage.
 
 ## Charts
 
@@ -139,7 +142,7 @@ and highest value.
 | This app | The CT in `ATLAS_SELF_CT`, when it isn't in `cts.conf`. Otherwise it gets the pills below. It never has power buttons |
 | Updates not set up / Not checked yet | The host isn't paired, or there was no check yet, so nobody knows which CTs are in `cts.conf` |
 | Not managed | Not in `/etc/atlas/cts.conf`. Power still works |
-| Updating / Shrinking disk / Rolling back | A job runs. Power buttons are off |
+| Updating / Shrinking disk / Updating packages / Rolling back | A job runs. Power buttons are off |
 | Checking the app… | A job just ended, or the CT booted (also when it was restarted in Proxmox), and Atlas hasn't looked at the Docker containers since. What the check before saw isn't shown as the state now. Atlas looks again by itself, and Update isn't offered until it has. An update that was found before stays on the Updates page without its button. With a restore point open, Keep and Roll back are both quiet buttons until Atlas has seen the app again, and the Keep dialog says the app's state isn't known. The same goes while its health check is still starting, and when the last check found no Docker containers in it ("No containers seen"). Keep is also a quiet button while the container is off. After Keep, a green line says that the restore point was deleted, because on the Updates page the row goes away with it. With the container's panel open, the line is in the panel. It goes away on another page, when the panel closes and in another container's panel |
 | App starting | A Docker container's health check hadn't answered yet at the last check. Blue, not green: it may still fail. Update is a quiet button then, and its dialog warns that the restore point may contain a broken app |
 | Keep or roll back | The update is healthy, or the disk is smaller, and the restore point is still on disk. If the app was unhealthy or not running at a later check, the pill is that instead, and Roll back is the main button. Whenever something went wrong, Roll back comes first |
@@ -186,7 +189,7 @@ buttons and above every page until it's dismissed, because it can fail after you
 closed the panel.
 
 An update or shrink that stopped before any change, or failed and was rolled back,
-leaves no restore point, and the row looks as it did before. So a notice above
+and a package update that failed, leaves no restore point, and the row looks as it did before. So a notice above
 every page says so for a day, with Review and Dismiss. What was dismissed is kept
 in the browser.
 
@@ -227,6 +230,28 @@ isn't in `cts.conf`.
 An update of Atlas doesn't update `atlas-ctl`. If that's too old to shrink disks,
 the dialog says so and has a button that shows the setup command, which installs
 the one that belongs to this version.
+
+## Updating system packages
+
+"Update packages" runs apt in a container or a VM. For a container it's in the
+panel, under System packages. For a VM it's in the Virtual machines box on the Host
+page, because VMs have no panel. It's there for every container and VM that runs,
+also for those that aren't in `cts.conf`, and not while a job runs, while there's an
+open restore point, or while the host isn't paired. Quick search and the row menu
+don't offer it. Atlas can't know beforehand whether a guest has apt: the host
+checks, and the dialog shows the reason when it refuses.
+
+The dialog has three choices: both, only update the package lists, or only upgrade the
+packages. Under it are a box for sudo and the command it amounts to. It also says
+that there's no restore point, that services may restart, and that changed
+configuration files stay as they are. For a container in `ATLAS_CRITICAL_CTS`, an
+upgrade needs a ticked box; only getting the package lists doesn't. The server
+doesn't check that box.
+
+The steps, log and result are shown like those of an update, without Keep or Roll
+back. When the packages ask for a reboot, the result says so, and Atlas leaves that
+to you. If `atlas-ctl` is too old for this, the dialog has the same button as for
+shrinking.
 
 ## atlas-ctl
 
@@ -291,6 +316,7 @@ from docker's output. If you change those lines in `host/atlas-ctl`, update
 `lib/steps.ts`; `lib/web.test.ts` fails when they no longer match. An update or
 shrink that rolled itself back gets "Roll back" as an extra step. A shrink leaves
 out some steps for a CT that was off or isn't in `cts.conf`; they show as skipped.
+A package update only lists the steps that were asked for.
 
 ## Look
 
@@ -315,7 +341,11 @@ fails when text on any surface drops below 4.5:1.
   CT 201 is marked as critical.
 - CT 202 has a bind mount, CT 205 isn't in `cts.conf` and is stopped, and CT 208
   doesn't start after a shrink. All three have room to shrink.
-- `ATLAS_STUB=old-ctl` has an `atlas-ctl` that's too old to shrink disks.
+- Packages can be updated in everything that runs. The upgrade fails in CT 204, CT
+  203 has no sudo, CT 208 can't download all its package lists, VM 303 needs a
+  reboot afterwards, and VM 302 is refused.
+- `ATLAS_STUB=old-ctl` has an `atlas-ctl` that's too old to shrink disks or update
+  packages.
 - CT 211 is Atlas. Its update stops the stub server for a few seconds and starts
   it as a newer version. `ATLAS_STUB=bad-release` makes that update fail and roll
   back.

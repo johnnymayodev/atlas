@@ -193,7 +193,7 @@ export function GuestTable({ cts, vms, limits, checks, open, filter, onFilter, a
   );
 }
 
-/** A VM's row. Atlas doesn't look inside or change it, so there's nothing about apps, and no actions. */
+/** A VM's row. Atlas doesn't check its apps, so there's nothing about them. Its packages are updated on the Host page, where the row leads. */
 function VmRow({ vm, limits, onClick }: { vm: VmView; limits: DiskThresholds; onClick: (e: MouseEvent) => void }) {
   const on = vm.status === "running";
   const disk = vmDisk(vm);

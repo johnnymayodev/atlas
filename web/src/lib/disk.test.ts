@@ -26,7 +26,7 @@ test("a warning names the disk, its percent and its size", () => {
 test("the disk of a VM is its fullest filesystem, and unknown without its guest agent", () => {
   const vm: VmView = {
     id: 303, name: "nas", status: "running", cpu: 0, cpus: 1, mem: 1, maxmem: 2, uptime: 1, maxdisk: 100,
-    usage: "live", filesystems: [{ mount: "/srv", used: 939, total: 1000 }, { mount: "/", used: 1, total: 2 }],
+    usage: "live", filesystems: [{ mount: "/srv", used: 939, total: 1000 }, { mount: "/", used: 1, total: 2 }], job: null,
   };
   expect(vmDisk(vm)).toEqual({ mount: "/srv", percent: 93 });
   expect(vmDisk({ ...vm, filesystems: [] })).toBeNull();
@@ -43,10 +43,10 @@ describe("the overview", () => {
     expect(await api.overview()).toMatchObject({ version: "v0.5.0", vms: [], vmsError: null, disk: NO_DISK_REPORT });
   });
 
-  test("of an Atlas that only had the disks of VMs leaves their use unknown", async () => {
+  test("of an Atlas that only had the disks of VMs leaves their use unknown, and has no job in them", async () => {
     answer({ cts: [], vms: [{ id: 301, name: "nas", status: "running", maxdisk: 1, usage: "no-agent", filesystems: [] }] });
     expect((await api.overview()).vms).toEqual([
-      { id: 301, name: "nas", status: "running", maxdisk: 1, usage: "no-agent", filesystems: [], cpu: null, cpus: null, mem: null, maxmem: null, uptime: null },
+      { id: 301, name: "nas", status: "running", maxdisk: 1, usage: "no-agent", filesystems: [], cpu: null, cpus: null, mem: null, maxmem: null, uptime: null, job: null },
     ]);
   });
 

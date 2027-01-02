@@ -4,7 +4,8 @@ import { withJob } from "./api";
 import { ago, bytes, duration, percent, shortDigest, shortImage } from "./format";
 import { checkSize, defaultSize, fullAfter } from "./shrink";
 import { sortByAttention } from "./guest-list";
-import { blockedReason, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, stillChecking, undoneJob, updateLists } from "./status";
+import { blockedReason, canOfferApt, canOfferShrink, canOfferUpdate, ctStatus, ctSummary, decision, isProblem, needsAttention, recheckPending, rolledBack, selfJob, stillChecking, undoneJob, updateLists, vmName } from "./status";
+import { aptCommand } from "./apt";
 import { jobSteps, type StepState } from "./steps";
 
 const GiB = 1024 ** 3;
@@ -236,6 +237,41 @@ describe("shrink", () => {
   });
 });
 
+describe("apt", () => {
+  test("offered for a CT or a VM that runs, unless something else has to end first", () => {
+    expect(canOfferApt(ct(null), true)).toBe(true);
+    expect(canOfferApt(ct({}, { self: true }), true)).toBe(true);
+    expect(canOfferApt({ status: "running", job: job("upgraded", "apt") }, true)).toBe(true);
+    expect(canOfferApt(ct({}), false)).toBe(false);
+    expect(canOfferApt(ct({ restore }), true)).toBe(false);
+    for (const status of ["stopped", null]) expect(canOfferApt(ct({}, { status }), true)).toBe(false);
+    for (const status of ["queued", "running"]) expect(canOfferApt(ct({ job: job(status) }), true)).toBe(false);
+  });
+
+  test("the command shown is the one that would do the same", () => {
+    expect(aptCommand("full", false)).toBe("apt update && apt upgrade -y");
+    expect(aptCommand("full", true)).toBe("sudo apt update && sudo apt upgrade -y");
+    expect(aptCommand("update", true)).toBe("sudo apt update");
+    expect(aptCommand("upgrade", false)).toBe("apt upgrade -y");
+  });
+
+  test("while it runs, and after: only what was installed makes Atlas look at the apps again", () => {
+    expect(ctStatus(ct({ job: job("running", "apt") }))).toEqual({ tone: "info", text: "Updating packages" });
+    const after = (status: string) => ct({ checkedAt: 1000, job: { ...job(status, "apt"), finished: 100 } });
+    for (const status of ["upgraded", "failed"]) expect(recheckPending(after(status))).toBe(true);
+    for (const status of ["listed", "up-to-date", "error"]) expect(recheckPending(after(status))).toBe(false);
+  });
+
+  test("one that went wrong is reported, in a VM too", () => {
+    const ended = (status: string, message: string): Job => ({ ...job(status, "apt"), finished: 100, message });
+    const now = 100_000 + 3600_000;
+    expect(undoneJob(ct(null, { job: ended("error", "apt update failed") }), now)).toBe("Package update of gitea stopped. Apt update failed.");
+    const vm = { id: 301, name: "", job: ended("failed", "apt upgrade failed") };
+    expect(undoneJob(vm, now, vmName(vm))).toBe("Package update of VM 301 failed. Apt upgrade failed. Its log says more.");
+    for (const status of ["upgraded", "listed", "up-to-date"]) expect(undoneJob(ct({ job: ended(status, "x") }), now)).toBeNull();
+  });
+});
+
 describe("CT summary", () => {
   const failed = { ...job("failed"), message: "not healthy after 180s; restore point kept" };
   test.each([
@@ -462,6 +498,23 @@ describe("job steps", () => {
     expect(states("shrink", "rolled-back", ...undone)).toEqual([...failed, "done"]);
   });
 
+  test("apt only has the steps that were asked for", () => {
+    const names = (...lines: string[]) => jobSteps({ kind: "apt", status: "running" }, lines.map((l) => `[2026-12-21 10:00:00] ${l}`).join("\n")).map((s) => s.name);
+    expect(names("apt update and upgrade in 207")).toEqual(["Preflight", "Update package lists", "Upgrade packages"]);
+    expect(names("apt update in 301 with sudo")).toEqual(["Preflight", "Update package lists"]);
+    expect(names("apt upgrade in 207")).toEqual(["Preflight", "Upgrade packages"]);
+
+    const full = ["apt update and upgrade in 207 with sudo", "updating the package lists", ">Get:1 http://deb.example.com"];
+    expect(states("apt", "running", ...full)).toEqual(["done", "running", "waiting"]);
+    expect(states("apt", "up-to-date", ...full)).toEqual(["done", "done", "skipped"]);
+    expect(states("apt", "error", ...full)).toEqual(["done", "failed", "skipped"]);
+    expect(states("apt", "failed", ...full, "upgrading 12 packages")).toEqual(["done", "done", "failed"]);
+    expect(states("apt", "upgraded", ...full, "upgrading packages")).toEqual(["done", "done", "done"]);
+    expect(states("apt", "listed", "apt update in 207", "updating the package lists")).toEqual(["done", "done"]);
+    // What apt prints can't fake a step.
+    expect(states("apt", "running", "apt upgrade in 207", ">upgrading everything")).toEqual(["running", "waiting"]);
+  });
+
   test("nothing new, healthy, and rollback", () => {
     expect(states("update", "up-to-date", "CT 210 has bind mounts, so …", "pulling images")).toEqual([
       "done",
@@ -497,8 +550,11 @@ describe("job steps", () => {
       "restoring CT $id onto",
       "restoring CT $id from",
       "starting CT $id\"",
+      "apt $what in $id",
+      "updating the package lists",
+      "upgrading $(",
     ]) {
-      expect(script).toMatch(new RegExp(`say "[^"]*${text.replace("$", "\\$")}`));
+      expect(script).toMatch(new RegExp(`say "[^"]*${text.replace(/[$(]/g, "\\$&")}`));
     }
   });
 });

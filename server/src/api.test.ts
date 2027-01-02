@@ -54,6 +54,7 @@ function fakes() {
     giteaId: GITEA_OLD,
     restore207: null as string | null,
     status207: { ct: 207, job: null, restore: null } as CtStatus,
+    status301: { ct: 301, job: null, restore: null } as CtStatus,
     /** CT 204 isn't in cts.conf. */
     status204: { ct: 204, job: null, restore: null } as CtStatus,
     other: [] as string[],
@@ -89,13 +90,18 @@ function fakes() {
       if (state.refuse) throw state.refuse;
       return { ct: id, job: "shrink", unit: `atlas-shrink-${id}` };
     },
+    apt: async (id, mode, sudo) => {
+      calls.push(`apt ${id} ${mode}${sudo ? " sudo" : ""}`);
+      if (state.refuse) throw state.refuse;
+      return { ct: id, job: "apt", unit: `atlas-apt-${id}` };
+    },
     rollback: async (id) => {
       calls.push(`rollback ${id}`);
       return { ct: id, job: "rollback", unit: `atlas-rollback-${id}` };
     },
     status: async (id) => {
       calls.push(`status ${id}`);
-      return id === 207 ? state.status207 : id === 204 ? state.status204 : { ct: id, job: null, restore: null };
+      return id === 207 ? state.status207 : id === 204 ? state.status204 : id === 301 ? state.status301 : { ct: id, job: null, restore: null };
     },
     log: async (id) => {
       calls.push(`log ${id}`);
@@ -459,7 +465,7 @@ describe("disk warnings in the overview", () => {
     expect((await overview(s)).vms).toEqual([
       {
         id: 301, name: "vm301", status: "running", cpu: 0.5, cpus: 2, mem: 3, maxmem: 4, uptime: 60, maxdisk: 50,
-        usage: "live", filesystems: [{ mount: "/", used: 1, total: 100 }],
+        usage: "live", filesystems: [{ mount: "/", used: 1, total: 100 }], job: null,
       },
     ]);
   });
@@ -788,6 +794,112 @@ describe("shrink", () => {
     const { app, calls } = await setup();
     expect((await app.request("/api/cts/204/shrink", {}, IP)).status).toBe(401);
     const res = await app.request("/api/cts/204/shrink", { method: "POST", headers: { Origin: ORIGIN }, body: '{"gib":16}' }, IP);
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("apt", () => {
+  const job = { kind: "apt" as const, started: 1797800000, finished: null, message: "", resolution: null };
+  const overview = async (get: (path: string) => Response | Promise<Response>) => (await (await get("/api/overview")).json()) as Json;
+  const vm301: VmSummary = { vmid: 301, name: "nas", status: "running", maxdisk: 32 * 1024 ** 3, cpus: 2, cpu: 0, mem: 1, maxmem: 2, uptime: 1 };
+  const messages = async (get: (path: string) => Response | Promise<Response>, id: number) =>
+    ((await (await get(`/api/events?ct=${id}`)).json()) as Json).events.map((e: Json) => e.message);
+
+  test("in a VM: start → poll → done, without it turning into a container", async () => {
+    const { get, post, state, calls } = await setup();
+    state.vms = [vm301];
+    state.agents = { 301: async () => [] };
+    await post("/api/check");
+    expect((await overview(get)).vms[0]).toMatchObject({ id: 301, job: null });
+    expect((await get("/api/cts/301/job")).status).toBe(404); // nothing to show yet
+
+    state.status301 = { ct: 301, job: { ...job, status: "running" }, restore: null };
+    const started = await post("/api/guests/301/apt", { mode: "full" });
+    expect(started.status).toBe(202);
+    expect(await started.json()).toEqual({ ct: 301, job: "apt", unit: "atlas-apt-301" });
+    expect(calls).toContain("apt 301 full");
+    // A Check now meanwhile doesn't lose the job.
+    await post("/api/check");
+    const o = await overview(get);
+    expect(o.vms[0].job).toMatchObject({ kind: "apt", status: "running" });
+    expect(o.cts.map((c: Json) => c.id)).toEqual([201, 204, 207, 211]);
+
+    const inventories = calls.filter((c) => c === "inventory").length;
+    state.status301 = { ct: 301, job: { ...job, status: "upgraded", finished: 1797800060, message: "12 packages upgraded; VM 301 needs a reboot" }, restore: null };
+    expect((await get("/api/cts/301/job")).status).toBe(200);
+    expect(await (await get("/api/cts/301/log")).text()).toBe("== preflight\nok\n");
+    expect((await overview(get)).vms[0].job.status).toBe("upgraded");
+    expect(calls.filter((c) => c === "inventory")).toHaveLength(inventories);
+    expect(await messages(get, 301)).toEqual([
+      "Packages: 12 packages upgraded; VM 301 needs a reboot.",
+      "Package update and upgrade started.",
+    ]);
+  });
+
+  test("only update, only upgrade, and sudo", async () => {
+    const { get, post, calls } = await setup();
+    for (const body of [{ mode: "update" }, { mode: "upgrade", sudo: false }, { mode: "full", sudo: true }]) {
+      expect((await post("/api/guests/204/apt", body)).status).toBe(202);
+    }
+    expect(calls.filter((c) => c.startsWith("apt"))).toEqual(["apt 204 update", "apt 204 upgrade", "apt 204 full sudo"]);
+    expect(await messages(get, 204)).toEqual([
+      "Package update and upgrade started with sudo.",
+      "Package upgrade started.",
+      "Package lists update started.",
+    ]);
+  });
+
+  test("anything else is a 400 and never reaches the host", async () => {
+    const { post, calls } = await setup();
+    const bodies = [undefined, {}, [], { mode: "remove" }, { mode: "full; id" }, { mode: ["full"] }, { mode: "full", sudo: "yes" }, { mode: "full", sudo: null }];
+    for (const body of bodies) expect((await post("/api/guests/204/apt", body)).status).toBe(400);
+    expect((await post("/api/guests/0204/apt", { mode: "full" })).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  test("a refusal is a 409 and leaves no trace of a job", async () => {
+    const { get, post, state } = await setup();
+    for (const kind of ["refused", "outdated"] as const) {
+      state.refuse = new AtlasCtlError("CT 204 is stopped, not running", kind);
+      const res = await post("/api/guests/204/apt", { mode: "full" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "CT 204 is stopped, not running", kind });
+    }
+    expect((await overview(get)).cts.find((c: Json) => c.id === 204).job).toBeNull();
+    expect(await messages(get, 204)).toEqual([]);
+  });
+
+  test("after an upgrade Atlas looks at the apps of a managed CT again, after an update it doesn't", async () => {
+    const { post, state, calls } = await setup(undefined, { recheckAfterPowerMs: 1 });
+    await post("/api/check");
+    const inventories = () => calls.filter((c) => c === "inventory").length;
+    state.status207 = { ct: 207, job: { ...job, status: "listed", finished: 2 }, restore: null };
+    await post("/api/guests/207/apt", { mode: "update" });
+    await Bun.sleep(20);
+    expect(inventories()).toBe(1);
+    state.status207 = { ct: 207, job: { ...job, started: 1797800100, status: "upgraded", finished: 3 }, restore: null };
+    await post("/api/guests/207/apt", { mode: "upgrade" });
+    for (let i = 0; i < 100 && inventories() < 2; i++) await Bun.sleep(1);
+    expect(inventories()).toBe(2);
+  });
+
+  test.each([
+    ["listed", "package lists updated, 3 packages can be upgraded", "Packages: package lists updated, 3 packages can be upgraded."],
+    ["up-to-date", "no packages to upgrade", "Packages: no packages to upgrade."],
+    ["error", "apt update failed", "Package update stopped: apt update failed"],
+    ["failed", "apt upgrade failed", "Package update failed: apt upgrade failed"],
+    ["interrupted", "", "Package update interrupted"],
+  ])("the event of one that ended as %s", async (status, message, text) => {
+    const { get, post, state } = await setup();
+    state.status204 = { ct: 204, job: { ...job, status, finished: 2, message }, restore: null };
+    await post("/api/guests/204/apt", { mode: "full" });
+    expect((await messages(get, 204))[0]).toBe(text);
+  });
+
+  test("without a session nothing is started", async () => {
+    const { app, calls } = await setup();
+    const res = await app.request("/api/guests/204/apt", { method: "POST", headers: { Origin: ORIGIN }, body: '{"mode":"full"}' }, IP);
     expect(res.status).toBe(401);
     expect(calls).toEqual([]);
   });

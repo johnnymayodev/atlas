@@ -75,7 +75,7 @@ export function AppNotices({ overview, atlas, selfOpen, now, openId, page, onUpd
           The atlas-ctl on your Proxmox host doesn't match this version of Atlas. Some features may not work until you update it there.
         </Notice>
       )}
-      <JobNotices cts={overview.cts} openId={openId} now={now} />
+      <JobNotices cts={overview.cts} vms={overview.vms} openId={openId} now={now} />
       {atlas.checkError && (
         <Notice tone="bad" role="alert" actions={dismiss(atlas.dismissCheckError)}>
           The check for updates failed: {atlas.checkError}

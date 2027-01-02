@@ -8,7 +8,7 @@ export type Guest = CtView | VmView;
 
 export const isVm = (guest: Guest): guest is VmView => "filesystems" in guest;
 
-/** Atlas only shows VMs, so all it can find is a filesystem that's almost full. */
+/** Atlas doesn't check the apps of VMs, so all it can find is a filesystem that's almost full. */
 const vmAlmostFull = (vm: VmView, limits: DiskThresholds) => usageLevel(vmDisk(vm)?.percent ?? null, limits) === "critical";
 
 export type GuestFilter = "all" | "running" | "stopped" | "attention";

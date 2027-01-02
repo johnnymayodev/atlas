@@ -4,7 +4,7 @@ import { CheckButton } from "@/components/check-updates";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { PowerAction } from "@/lib/api";
-import { checksOf, ctSummary, isActive, POWER_LABEL, powerActions, sentence, startingApps } from "@/lib/status";
+import { checksOf, ctSummary, isActive, JOB_NAME, POWER_LABEL, powerActions, sentence, startingApps } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import type { CtProps } from "./types";
 
@@ -66,7 +66,7 @@ export function CtPower({ ct, atlas, onAction }: CtProps) {
           {POWER_LABEL[power.action]} failed: {sentence(power.error)} The full log is in Proxmox, under this container's Task History.
         </Notice>
       )}
-      {busy && <Hint className="w-full">Power is locked until the {ct.job?.kind} finishes.</Hint>}
+      {busy && ct.job && <Hint className="w-full">Power is locked until the {JOB_NAME[ct.job.kind]} finishes.</Hint>}
       {powerActions(ct).map((action) => {
         const Icon = POWER_ICON[action];
         return (

@@ -1,13 +1,14 @@
-# Update and shrink flow
+# Update, shrink and package update flow
 
 `atlas-ctl` (source: `host/atlas-ctl`, installed as
 `/usr/local/sbin/atlas-ctl` on the Proxmox host) does every change Atlas makes
-to a CT, apart from power actions. Atlas reaches it only through the
+to a CT or a VM, apart from power actions. Atlas reaches it only through the
 forced-command SSH key (see `security.md`).
 
 The CTs it may update, and how, are listed in the root-owned
 `/etc/atlas/cts.conf` (`host/cts.conf.example` documents every key). Shrinking a
-root disk needs no entry there: it works for every CT except Atlas's own.
+root disk needs no entry there: it works for every CT except Atlas's own. Updating
+system packages with apt needs none either, and works for VMs too.
 
 ## Verbs
 
@@ -18,6 +19,7 @@ root disk needs no entry there: it works for every CT except Atlas's own.
 | `update <id>` | Runs preflight, then starts a detached update job | `{"ct":207,"job":"update","unit":"atlas-update-207"}` |
 | `shrink-plan <id>` | How small the root disk can get, or why it can't. Changes nothing | See below |
 | `shrink <id> <gib>` | Runs the same checks, then starts a detached job that moves the CT onto a root disk of `<gib>` GiB | `{"ct":207,"job":"shrink","unit":"atlas-shrink-207"}` |
+| `apt <id> <update\|upgrade\|full> [sudo]` | Checks that apt can run there, then starts a detached job that runs it in the CT or VM | `{"ct":207,"job":"apt","unit":"atlas-apt-207"}` |
 | `status <id>` | Last job and open restore point | `{"ct":207,"job":{…}\|null,"restore":{…}\|null}` |
 | `log <id>` | The last job's log, secrets redacted | Plain text |
 | `rollback <id>` | Starts a detached job that restores the restore point | `{"ct":207,"job":"rollback","unit":"atlas-rollback-207"}` |
@@ -25,6 +27,8 @@ root disk needs no entry there: it works for every CT except Atlas's own.
 
 Only `update` needs the CT in `cts.conf`. `status`, `log`, `rollback` and
 `finalize` take any CT ID, but only touch what atlas-ctl has its own record of.
+After `apt` in a VM, `status` and `log` take the VM's ID. Proxmox gives a CT and a
+VM never the same ID. The JSON calls it `ct` for a VM too.
 
 Inventory lines:
 
@@ -57,22 +61,22 @@ because Atlas drops CTs that aren't listed.
 `blocked` is the first reason the CT can't be shrunk now. The numbers are still
 there when it could read them, and `null` when it couldn't.
 
-`status` job object: `kind` (`update`, `shrink` or `rollback`), `status`, `started` and
+`status` job object: `kind` (`update`, `shrink`, `rollback` or `apt`), `status`, `started` and
 `finished` (Unix seconds, `finished` is `null` while running), `message`, and
 `resolution` (`kept`, `rolled-back` or `null`). The restore object is
 `{"kind":"snapshot"|"vzdump","name":…,"created":…}`.
 
 Exit codes: `0` ok, `1` refused (preflight failed, a job is running, no
-restore point), `2` bad command or an update of a CT that isn't in `cts.conf`,
+restore point, apt can't run there), `2` bad command or an update of a CT that isn't in `cts.conf`,
 `3` bad config or internal error. The reason is on stderr.
 
 ## Jobs
 
-`update`, `shrink` and `rollback` return at once. The work runs in a transient systemd
+`update`, `shrink`, `rollback` and `apt` return at once. The work runs in a transient systemd
 unit (`systemd-run --unit=atlas-<kind>-<id> --collect`), so it survives the
 SSH session ending. Atlas polls `status <id>` and reads `log <id>`.
 
-- One job per CT at a time: the job holds `flock` on
+- One job per CT or VM at a time: the job holds `flock` on
   `/run/lock/atlas-<id>.lock`, and systemd refuses a second unit with the same
   name. `finalize` takes the same lock.
 - State lives in `/var/lib/atlas-ctl/<id>.job` and `<id>.restore` (key=value
@@ -92,6 +96,8 @@ Job statuses:
 | `failed` | Recreate, health check or quiesce restart failed, or the CT didn't start on its smaller disk | open |
 | `rolled-back` | Rollback finished, or an update with `auto_rollback` or a shrink failed and was undone | dropped |
 | `rollback-failed` | Rollback failed | kept |
+| `listed` | `apt … update` finished: the package lists are new, and nothing was installed | none |
+| `upgraded` | `apt … upgrade` or `full` finished and packages were upgraded | none |
 | `interrupted` | Derived by `status`: the record says running (or queued for over 60 s) but no process holds the lock, e.g. after a host reboot | as left |
 
 ## Update steps
@@ -223,6 +229,54 @@ restore, `pct rescan --vmid <id>` lists a disk that's left over as unused.
 If you deleted a CT on purpose, its restore point can't be kept, and rolling back
 brings the CT back. To clear it, delete the archive in `dump_dir` and
 `/var/lib/atlas-ctl/<id>.restore` on the host.
+
+`apt` uses some of the others too: `up-to-date` when there was nothing to upgrade,
+`error` when it stopped before any package was upgraded, and `failed` when the
+upgrade itself failed.
+
+## Package update steps
+
+`apt <id> <mode> [sudo]` does what these commands do in the CT or VM:
+
+| Mode | Same as |
+|---|---|
+| `full` | `apt update && apt upgrade -y` |
+| `update` | `apt update` |
+| `upgrade` | `apt upgrade -y`, with the package lists that are there |
+
+With `sudo`, every command in the CT or VM runs through `sudo -n`. atlas-ctl is
+root there anyway, so it's only needed where a sudo rule or log matters.
+
+**There's no restore point.** An upgrade can't be rolled back with Atlas. Take a
+snapshot in Proxmox first if you want one.
+
+1. **Checks**, run before the job starts and again inside it. Any of these stops it:
+   - There's no such CT or VM on this host, or it isn't running.
+   - It has an open restore point. A rollback would undo the upgrade as well.
+   - It has no `apt-get`.
+   - `sudo` was asked for, and isn't installed there or wants a password.
+   - For a VM: its guest agent doesn't answer, it has no systemd, or apt still runs
+     in it from an earlier job.
+2. **Update the package lists** (`update` and `full`): `apt-get update`. When it
+   fails, the job ends `error`. apt only warns when it can't reach one of its
+   servers, and uses the old list. Then `update` ends `error`, and `full` goes on
+   and says so at the end.
+3. **Count** what can be upgraded, with a simulated upgrade. `update` ends here,
+   `listed`. With nothing to upgrade, the others end `up-to-date`.
+4. **Upgrade** (`upgrade` and `full`): `apt-get -y --with-new-pkgs upgrade`, which is
+   what `apt upgrade -y` does. It never removes a package. apt asks nothing
+   (`DEBIAN_FRONTEND=noninteractive`), and a configuration file someone changed
+   stays as it is (`--force-confdef --force-confold`). When another apt runs, it
+   waits up to 5 minutes for it. A failure ends the job `failed`.
+5. The job ends `upgraded`. The message has the number of packages, and says when
+   `/var/run/reboot-required` is there. Atlas never reboots anything by itself.
+
+A CT is reached with `pct exec`. A VM is reached with `qm guest exec`, through the
+QEMU guest agent. In a VM apt runs in its own systemd unit
+(`atlas-apt-update` or `atlas-apt-upgrade`), because an upgrade of the guest agent would otherwise
+take apt down with it. atlas-ctl reads its output from `/run/atlas-apt` in the VM
+every few seconds. When the VM doesn't answer for 5 minutes, the job ends `error`
+or `failed`, and its log says that apt may still be running.
 
 ## Atlas updates itself
 

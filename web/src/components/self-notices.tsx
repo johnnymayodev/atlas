@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Atlas } from "@/hooks/use-atlas";
 import { NOT_ANSWERING, type Overview } from "@/lib/api";
-import { selfJob } from "@/lib/status";
+import { JOB_NAME, selfJob } from "@/lib/status";
 
 /** While Atlas updates itself: why it doesn't answer, and later that this page is from the old version. */
 export function SelfNotices({ overview, atlas }: { overview: Overview; atlas: Atlas }) {
@@ -18,7 +18,7 @@ export function SelfNotices({ overview, atlas }: { overview: Overview; atlas: At
       )}
       {away && (
         <Notice tone="info" role="status">
-          Atlas is restarting for its {own.job.kind}. This page reconnects by itself.
+          Atlas is restarting for its {JOB_NAME[own.job.kind]}. This page reconnects by itself.
           {own.job.kind === "update" && (
             <>
               {" "}
